@@ -6,6 +6,12 @@ import { dateOfUnixTimestamp } from "@devbie/newbie/utilities/datetime.util";
 
 export enum CookieName {
   REFRESH_TOKEN = "refreshToken",
+  // Short-lived access token for browser-initiated OAuth flows. The SPA still
+  // reads the access token from the JSON body and attaches it as an
+  // Authorization header; this cookie is only a fallback so that a top-level
+  // browser redirect to `/oauth/authorize` carries identity without JS
+  // involvement (RFC 6749 §3.1.2).
+  ACCESS_TOKEN = "access_token",
   // Short-lived state binding the Google OAuth start and callback requests.
   GOOGLE_OAUTH_STATE = "googleOAuthState",
   // Short-lived state binding the Lark OAuth start and callback requests.
@@ -32,6 +38,26 @@ export class CookieService {
       value: refreshToken,
       expires: dateOfUnixTimestamp(refreshTokenInfo.exp),
     });
+  }
+
+  /**
+   * Build the short-lived access-token cookie. SameSite=Lax (not Strict) so
+   * the browser sends it on top-level navigation to `/oauth/authorize`, which
+   * is the exact flow this cookie exists for. TTL matches the access token
+   * lifetime so the cookie never outlives the token it carries.
+   */
+  generateForAccessToken(accessToken: string) {
+    const accessTokenInfo = this.tokenService.verifyUserAccessToken(accessToken);
+
+    return {
+      name: CookieName.ACCESS_TOKEN,
+      value: accessToken,
+      options: {
+        ...this.defaultCookieOptions(),
+        sameSite: "lax" as const,
+        expires: dateOfUnixTimestamp(accessTokenInfo.exp),
+      },
+    };
   }
 
   /**

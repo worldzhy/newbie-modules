@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
+import { Request } from "express";
 import { OAuthClient, Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { generateHash } from "@devbie/newbie/utilities/common.util";
@@ -46,6 +47,50 @@ export class OAuthService {
     private readonly sessionService: SessionService,
     private readonly auditLogService: AuditLogService,
   ) {}
+
+  // ---------------------------------------------------------------------------
+  // Browser session resolution (used by authorize when NoGuard lets the
+  // request reach the controller without an upstream guard having populated
+  // req.user)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Resolve the logged-in user for a browser request. Header takes priority
+   * (SPA / API callers), then the `access_token` HttpOnly cookie set at login
+   * (top-level browser redirects to `/oauth/authorize`). Returns null when
+   * neither source yields a valid access token — the controller then 302s to
+   * the login page.
+   */
+  async resolveUserFromRequest(req: Request): Promise<{ userId: string; sessionId: number } | null> {
+    const header = req.headers.authorization;
+    const headerToken = header?.startsWith("Bearer ") ? header.slice(7) : null;
+    const cookieToken = (req.cookies?.["access_token"] as string | undefined) ?? null;
+    const rawToken = headerToken ?? cookieToken;
+    if (!rawToken) {
+      return null;
+    }
+
+    let payload: { userId?: string; sid?: number };
+    try {
+      payload = this.tokenService.verifyUserAccessToken(rawToken);
+    } catch {
+      return null;
+    }
+    if (typeof payload.userId !== "string" || typeof payload.sid !== "number") {
+      return null;
+    }
+
+    // Access tokens name the live session through `sid` (ADR-051). A session
+    // row that no longer exists (revoked) means the token is no longer valid.
+    const session = await this.prisma.session.findUnique({
+      where: { id: payload.sid },
+      select: { id: true, userId: true },
+    });
+    if (!session) {
+      return null;
+    }
+    return { userId: session.userId, sessionId: session.id };
+  }
 
   // ---------------------------------------------------------------------------
   // Admin client management (IAM; permission gate lives on the controller)

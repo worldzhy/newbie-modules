@@ -12,6 +12,7 @@ import {
   Res,
   Headers,
 } from "@nestjs/common";
+import { Request } from "express";
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { Response } from "express";
 import { Prisma } from "@generated/prisma/client";
@@ -109,12 +110,16 @@ export class OAuthController {
    * otherwise it returns the challenge so the front-end can render the consent
    * page.
    */
+  @NoGuard()
   @ApiBearerAuth()
   @Get("oauth/authorize")
   @ApiOperation({ summary: "Start the OAuth authorize flow" })
-  @ApiResponse({ status: 302, description: "Redirect back to the client with code & state, or to the consent page" })
+  @ApiResponse({
+    status: 302,
+    description: "Redirect back to the client with code & state, or to the consent page, or to the login page",
+  })
   async authorize(
-    @Req() req: UserRequest,
+    @Req() req: Request,
     @Res() res: Response,
     @Query("client_id") clientId: string,
     @Query("redirect_uri") redirectUri: string,
@@ -123,8 +128,21 @@ export class OAuthController {
     @Query("code_challenge_method") codeChallengeMethod: string,
     @Query("state") state: string,
   ) {
+    // NoGuard() lets unlogged browsers reach this handler. We manually
+    // extract the access token from the Authorization header or the
+    // access_token cookie (set at login) and resolve the session. If both are
+    // absent / invalid, 302 to the front-end login page carrying the original
+    // authorize URL so the browser returns here after signing in.
+    const user = await this.oauthService.resolveUserFromRequest(req);
+    if (!user) {
+      const frontendUrl = process.env.APP_FRONTEND_URL ?? "http://localhost:3001";
+      const originalUrl = `${req.originalUrl.startsWith("/") ? "" : "/"}${req.originalUrl}`;
+      const loginUrl = `${frontendUrl}/login?redirect=${encodeURIComponent(originalUrl)}`;
+      return res.redirect(302, loginUrl);
+    }
+
     const result = await this.oauthService.authorize({
-      userId: req.user.userId,
+      userId: user.userId,
       clientId,
       redirectUri,
       scope,

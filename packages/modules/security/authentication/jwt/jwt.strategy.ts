@@ -8,8 +8,19 @@ import { NewbieException, NewbieExceptionType } from "@devbie/newbie/exceptions/
 import { TokenSubject } from "../../token/token.constants";
 import { ACCESS_TOKEN_SESSION_RESOLVER, AccessTokenSessionResolver } from "../../ports/access-token-session.resolver";
 
-/** Bearer extractor shared by the passport option and validate(). */
-const extractBearerToken = ExtractJwt.fromAuthHeaderAsBearerToken();
+/**
+ * Bearer extractor shared by the passport option and validate().
+ *
+ * Header (`Authorization: Bearer ...`) takes priority for SPA / API clients.
+ * Cookie (`access_token`) is the fallback for browser-initiated OAuth flows
+ * (RFC 6749 §3.1.2): when a 302 redirect carries the browser to
+ * `/oauth/authorize`, the browser cannot attach an Authorization header, so
+ * the access token must be readable from an HttpOnly cookie set at login.
+ * The cookie is only read when the header is absent — existing callers that
+ * send the header are unaffected.
+ */
+const extractBearerToken = (req: Request): string | null =>
+  ExtractJwt.fromAuthHeaderAsBearerToken()(req) ?? (req.cookies?.["access_token"] as string | undefined) ?? null;
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {

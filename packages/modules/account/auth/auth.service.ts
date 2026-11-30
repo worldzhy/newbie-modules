@@ -173,9 +173,15 @@ export class AuthService {
     // do not lock out a user who finally authenticated successfully.
     await this.limitLoginByUserService.delete(params.userId);
 
-    // [step 4] Set the refresh token cookie for browser clients.
+    // [step 4] Set the refresh token cookie for browser clients, plus a
+    // short-lived access-token cookie. The latter lets a top-level browser
+    // redirect (e.g. to `/oauth/authorize` for third-party desktop clients
+    // such as ledger) authenticate without JS reading the body token and
+    // attaching an Authorization header. The body still returns both tokens
+    // unchanged for SPA / API consumers.
     if (params.response) {
       this.cookieService.set(params.response, this.cookieService.generateForRefreshToken(session.refreshToken));
+      this.cookieService.set(params.response, this.cookieService.generateForAccessToken(session.accessToken));
     }
 
     // [step 5] Record the login.
