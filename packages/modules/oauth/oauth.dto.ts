@@ -1,14 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import {
-  ArrayMaxSize,
-  ArrayUnique,
-  IsArray,
-  IsNotEmpty,
-  IsOptional,
-  IsString,
-  IsUrl,
-  MaxLength,
-} from "class-validator";
+import { ArrayMaxSize, ArrayUnique, IsArray, IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
+
+import { IsOAuthRedirectUri } from "./is-oauth-redirect-uri.validator";
 
 /**
  * Client registration is admin-only and irreversible in the credential sense:
@@ -29,13 +22,14 @@ export class CreateOAuthClientDto {
   @ApiProperty({
     type: String,
     isArray: true,
-    example: ["client-app://oauth/callback"],
-    description: "Allowed redirect URIs; authorize rejects anything not exactly matching one entry",
+    example: ["ledger://oauth/callback", "https://app.example.com/callback"],
+    description:
+      "Allowed redirect URIs. Accepts https:// web URLs, http://localhost/ or http://127.0.0.1/ dev URLs, and native app schemes like ledger://oauth/callback. authorize rejects anything not exactly matching one entry.",
   })
   @IsArray()
   @ArrayUnique()
   @ArrayMaxSize(10)
-  @IsUrl({}, { each: true })
+  @IsOAuthRedirectUri({ each: true })
   @IsNotEmpty()
   redirectUris!: string[];
 
