@@ -137,7 +137,9 @@ export class OAuthController {
     if (!user) {
       const frontendUrl = process.env.APP_FRONTEND_URL ?? "http://localhost:3001";
       const originalUrl = `${req.originalUrl.startsWith("/") ? "" : "/"}${req.originalUrl}`;
-      const loginUrl = `${frontendUrl}/login?redirect=${encodeURIComponent(originalUrl)}`;
+      // The nw-frontend login page reads `redirectUrl` (not `redirect`) and
+      // validates it as a same-origin relative path before router.push().
+      const loginUrl = `${frontendUrl}/account/login?redirectUrl=${encodeURIComponent(originalUrl)}`;
       return res.redirect(302, loginUrl);
     }
 
