@@ -139,7 +139,17 @@ export class OAuthController {
       const originalUrl = `${req.originalUrl.startsWith("/") ? "" : "/"}${req.originalUrl}`;
       // The nw-frontend login page reads `redirectUrl` (not `redirect`) and
       // validates it as a same-origin relative path before router.push().
-      const loginUrl = `${frontendUrl}/account/login?redirectUrl=${encodeURIComponent(originalUrl)}`;
+      //
+      // The post-login bounce must re-enter *this* backend origin through the
+      // frontend dev proxy (`/api/oauth/authorize?...`): the access_token
+      // cookie is scoped to the browser's login origin. In local dev the
+      // user logs in on http://localhost:3001 (same-origin /api calls), so a
+      // bounce to http://localhost:3000/oauth/authorize would never carry
+      // the cookie and would redirect to the login page in a loop. Proxying
+      // the authorize endpoint keeps the whole OAuth handshake on the login
+      // origin; in production the edge proxy owns /api identically.
+      const proxyUrl = `/api${originalUrl}`;
+      const loginUrl = `${frontendUrl}/account/login?redirectUrl=${encodeURIComponent(proxyUrl)}`;
       return res.redirect(302, loginUrl);
     }
 
