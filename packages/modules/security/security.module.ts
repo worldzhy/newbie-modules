@@ -32,6 +32,7 @@ import {
   LimitTotpLoginByUserService,
 } from "./rate-limiter/rate-limiter.service";
 import { OwnershipGuard } from "./authorization/ownership.guard";
+import { ScopeGuard } from "./authorization/scope.guard";
 import { InstallationBudgetService } from "./installation/installation-budget.service";
 import { InstallationCredentialService } from "./installation/installation-credential.service";
 import { InstallationKindRegistry } from "./installation/installation-kind";
@@ -60,9 +61,10 @@ import { InstallationVerifier } from "./installation/installation-verifier";
   providers: [
     { provide: APP_GUARD, useClass: RateLimiterGuard }, // 1st priority guard.
     { provide: APP_GUARD, useClass: AuthenticationGuard }, // 2nd priority guard.
-    { provide: APP_GUARD, useClass: AuthorizationGuard }, // 3rd priority guard.
+    { provide: APP_GUARD, useClass: ScopeGuard }, // 3rd priority guard.
+    { provide: APP_GUARD, useClass: AuthorizationGuard }, // 4th priority guard.
     OwnershipGuard,
-    { provide: APP_GUARD, useExisting: OwnershipGuard }, // 4th priority guard.
+    { provide: APP_GUARD, useExisting: OwnershipGuard }, // 5th priority guard.
     NoAuthGuard,
     ApiKeyAuthGuard,
     GoogleAuthGuard,

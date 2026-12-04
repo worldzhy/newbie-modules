@@ -67,13 +67,14 @@ function buildServices(opts: { scopes?: string[] } = {}) {
         return consents[key];
       },
     },
-    session: {
-      update: async () => ({}),
-    },
   };
 
+  const generateCalls: any[] = [];
   const sessionService: any = {
-    generate: async () => ({ id: 42, userId: "user-1", accessToken: "access", refreshToken: "refresh" }),
+    generate: async (params: any) => {
+      generateCalls.push(params);
+      return { id: 42, userId: "user-1", accessToken: "access", refreshToken: "refresh" };
+    },
     revokeByRefreshToken: async () => "current",
     // 默认拒绝：refresh grant 的用例按需覆盖为返回具体 session。
     refresh: async () => {
@@ -93,7 +94,7 @@ function buildServices(opts: { scopes?: string[] } = {}) {
   const auditLogService: any = { record: async () => {} };
 
   const service = new OAuthService(prisma, tokenService, sessionService, auditLogService);
-  return { service, client, codes, consents, idTokenCalls, sessionService };
+  return { service, client, codes, consents, idTokenCalls, sessionService, generateCalls };
 }
 
 test("authorize rejects a redirect_uri outside the client whitelist", async () => {
@@ -200,7 +201,7 @@ test("authorize with a standing covering consent skips the page and redirects", 
 });
 
 test("exchangeCodeForToken mints tokens for a valid code and correct PKCE verifier", async () => {
-  const { service, codes } = buildServices();
+  const { service, codes, generateCalls } = buildServices();
   const issued = await service.approveConsent({
     userId: "user-1",
     clientId: "client-app",
@@ -223,6 +224,9 @@ test("exchangeCodeForToken mints tokens for a valid code and correct PKCE verifi
   // 非 openid scope 不签发 id_token。
   assert.equal(token.idToken, undefined);
   assert.equal(codes[issued.code].usedAt !== null, true, "code is marked single-use");
+  assert.equal(generateCalls.length, 1);
+  assert.equal(generateCalls[0].oauthClientId, "client-app");
+  assert.equal(generateCalls[0].oauthScope, "identity");
 });
 
 test("exchangeCodeForToken rejects a wrong PKCE verifier", async () => {

@@ -2,6 +2,7 @@ import { Controller, ForbiddenException, Get, Req, UnauthorizedException } from 
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { UserRequest } from "../security.interface";
+import { AllowOAuth } from "../authorization/scope.guard";
 
 /**
  * OIDC UserInfo 端点（nightwatch-backend ADR-039 阶段 2）。
@@ -16,6 +17,7 @@ export class OidcUserinfoController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get("userinfo")
+  @AllowOAuth()
   @ApiBearerAuth()
   @ApiOperation({ summary: "OIDC UserInfo: return the authenticated end-user's claims" })
   @ApiResponse({ status: 200, description: "OIDC UserInfo claims: sub, and optionally email/name" })

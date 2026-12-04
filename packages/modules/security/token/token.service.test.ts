@@ -111,7 +111,7 @@ test("refresh tokens stay symmetric and round-trip", () => {
 });
 
 test("access tokens are signed with RS256 and carry the configured kid", () => {
-  const token = buildTokenService().signUserAccessToken({ userId: "user-1", sessionId: 42 });
+  const token = buildTokenService().signUserAccessToken({ userId: "user-1", sessionId: 42, audience: "nw-web" });
   const header = decode(token, { complete: true })?.header;
   assert.equal(header?.alg, "RS256");
   assert.equal(header?.kid, "test-1");
@@ -119,10 +119,18 @@ test("access tokens are signed with RS256 and carry the configured kid", () => {
 
 test("an access token round-trips through verification", () => {
   const tokenService = buildTokenService();
-  const token = tokenService.signUserAccessToken({ userId: "user-1", sessionId: 42 });
+  const token = tokenService.signUserAccessToken({ userId: "user-1", sessionId: 42, audience: "nw-web" });
   const payload = tokenService.verifyUserAccessToken(token);
   assert.equal(payload.userId, "user-1");
   assert.equal(payload.sid, 42);
+  assert.equal(payload.aud, "nw-web");
+});
+
+test("an OAuth access token carries its client_id as the audience", () => {
+  const tokenService = buildTokenService();
+  const token = tokenService.signUserAccessToken({ userId: "user-1", sessionId: 42, audience: "ledger" });
+  const payload = decode(token) as { aud: string };
+  assert.equal(payload.aud, "ledger");
 });
 
 test("an HS256 access token is rejected even when it claims the current kid", () => {

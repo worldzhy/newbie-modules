@@ -18,6 +18,7 @@ import { Response } from "express";
 import { Prisma } from "@generated/prisma/client";
 import { PermissionAction } from "@generated/prisma/client";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
+import { AllowOAuth } from "@modules/security/authorization/scope.guard";
 import { NoGuard } from "@modules/security/authentication/public/public.decorator";
 import { UserRequest } from "@modules/security/security.interface";
 import {
@@ -267,6 +268,7 @@ export class OAuthController {
   }
 
   /** RFC 7009 revoke. The bearer access token authenticates the caller. */
+  @AllowOAuth()
   @ApiBearerAuth()
   @Post("oauth/revoke")
   @ApiOperation({ summary: "Revoke a refresh token" })

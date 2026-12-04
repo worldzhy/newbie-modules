@@ -24,6 +24,7 @@ export class AccountAccessTokenSessionResolver implements AccessTokenSessionReso
       select: {
         id: true,
         oauthScope: true,
+        oauthClientId: true,
         user: {
           select: {
             id: true,
@@ -48,6 +49,12 @@ export class AccountAccessTokenSessionResolver implements AccessTokenSessionReso
     }
 
     const roles = session.user.roles.map((ur) => ur.role.name);
-    return { userId: session.user.id, sessionId: session.id, roles, oauthScope: session.oauthScope };
+    return {
+      userId: session.user.id,
+      sessionId: session.id,
+      roles,
+      oauthScope: session.oauthScope,
+      oauthClientId: session.oauthClientId,
+    };
   }
 }

@@ -6,6 +6,7 @@ import { UAParser } from "ua-parser-js";
 import { NewbieException, NewbieExceptionType } from "@devbie/newbie/exceptions/newbie.exception";
 import { secondsUntilUnixTimestamp } from "@devbie/newbie/utilities/datetime.util";
 import { TokenService } from "@modules/security/token/token.service";
+import { WEB_ACCESS_TOKEN_AUDIENCE } from "@modules/security/token/token.constants";
 import { AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
 
 /**
@@ -42,7 +43,13 @@ export class SessionService {
     private readonly auditLogService: AuditLogService,
   ) {}
 
-  async generate(params: { ipAddress: string; userAgent: string; userId: string }): Promise<SessionWithCredentials> {
+  async generate(params: {
+    ipAddress: string;
+    userAgent: string;
+    userId: string;
+    oauthClientId?: string;
+    oauthScope?: string;
+  }): Promise<SessionWithCredentials> {
     // `PrismaService` is a structurally loose client (see ExtendedPrismaClient),
     // so it needs the cast to stand in for the generated transaction client.
     return this.generateWithTransaction(this.prisma as unknown as Prisma.TransactionClient, params);
@@ -50,7 +57,13 @@ export class SessionService {
 
   async generateWithTransaction(
     tx: Prisma.TransactionClient,
-    params: { ipAddress: string; userAgent: string; userId: string },
+    params: {
+      ipAddress: string;
+      userAgent: string;
+      userId: string;
+      oauthClientId?: string;
+      oauthScope?: string;
+    },
   ): Promise<SessionWithCredentials> {
     const ua = new UAParser(params.userAgent);
     const location = await this.geolocationService.getLocation(params.ipAddress);
@@ -67,6 +80,8 @@ export class SessionService {
         timezone: location?.location?.time_zone,
         countryCode: location?.country?.iso_code,
         userAgent: params.userAgent,
+        oauthClientId: params.oauthClientId,
+        oauthScope: params.oauthScope,
         browser: `${ua.getBrowser().name ?? ""} ${ua.getBrowser().version ?? ""}`.trim() || undefined,
         operatingSystem:
           `${ua.getOS().name ?? ""} ${ua.getOS().version ?? ""}`.replace("Mac OS", "macOS").trim() || undefined,
@@ -204,7 +219,11 @@ export class SessionService {
     return matched;
   }
 
-  private mintAccessToken(session: { id: number; userId: string }) {
-    return this.tokenService.signUserAccessToken({ userId: session.userId, sessionId: session.id });
+  private mintAccessToken(session: { id: number; userId: string; oauthClientId: string | null }) {
+    return this.tokenService.signUserAccessToken({
+      userId: session.userId,
+      sessionId: session.id,
+      audience: session.oauthClientId ?? WEB_ACCESS_TOKEN_AUDIENCE,
+    });
   }
 }

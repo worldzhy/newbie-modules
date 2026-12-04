@@ -7,7 +7,7 @@ import { decode } from "jsonwebtoken";
 import { Request } from "express";
 import { NewbieException, NewbieExceptionType } from "@devbie/newbie/exceptions/newbie.exception";
 import { AccessTokenKeyConfig, AccessTokenKeyring } from "../../token/access-token-keyring";
-import { TokenSubject } from "../../token/token.constants";
+import { TokenSubject, WEB_ACCESS_TOKEN_AUDIENCE } from "../../token/token.constants";
 import { ACCESS_TOKEN_SESSION_RESOLVER, AccessTokenSessionResolver } from "../../ports/access-token-session.resolver";
 
 /**
@@ -75,7 +75,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
    * The live session/role lookup is delegated to the identity provider via
    * the AccessTokenSessionResolver port: security must not know session tables.
    */
-  async validate(req: Request, payload: { userId?: string; sid?: number }) {
+  async validate(req: Request, payload: { userId?: string; sid?: number; aud?: string }) {
     // A request without a bearer token never reaches validate(): passport fails
     // it first and JwtAuthGuard reports that as Session_Missing (1105). An
     // empty extraction here therefore means the strategy and its extractor
@@ -100,6 +100,13 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
     }
 
     const session = await this.sessionResolver.resolve(sid);
+
+    // aud 必须与实时会话绑定：第一方只接受 nw-web，OAuth 只接受签发时的
+    // client_id。缺失或跨 client 的 audience 一律按无效凭证拒绝。
+    const expectedAudience = session.oauthClientId ?? WEB_ACCESS_TOKEN_AUDIENCE;
+    if (payload.aud !== expectedAudience) {
+      throw new NewbieException(NewbieExceptionType.Session_Revoked);
+    }
 
     // Unified request.user shape across every authenticated strategy:
     // { userId, sessionId, roles, oauthScope }. userId comes from the resolved

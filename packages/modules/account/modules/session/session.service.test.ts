@@ -22,6 +22,8 @@ function buildServices() {
     1: {
       id: 1,
       userId: "user-1",
+      oauthClientId: null,
+      oauthScope: null,
       refreshTokenHash: hash("old-refresh"),
       previousRefreshTokenHash: null,
       rotatedAt: null,
@@ -32,6 +34,8 @@ function buildServices() {
     2: {
       id: 2,
       userId: "user-2",
+      oauthClientId: null,
+      oauthScope: null,
       refreshTokenHash: hash("current-token"),
       previousRefreshTokenHash: hash("previous-token"),
       rotatedAt: null,
@@ -49,6 +53,11 @@ function buildServices() {
 
   const prisma: any = {
     session: {
+      create: async ({ data }: any) => {
+        const id = Math.max(...Object.keys(db).map(Number)) + 1;
+        db[id] = { id, ...data };
+        return { ...db[id] };
+      },
       updateMany: async ({ where, data }: any) => {
         const row = Object.values(db).find((s) => s.refreshTokenHash === where.refreshTokenHash);
         if (!row) return { count: 0 };
@@ -71,13 +80,17 @@ function buildServices() {
     },
   };
 
+  const accessTokenCalls: any[] = [];
   const tokenService: any = {
     verifyUserRefreshToken: (_token: string) => ({
       userId: "user-1",
       iat: 0,
       exp: Math.floor(Date.now() / 1000) + 3600,
     }),
-    signUserAccessToken: () => "new-access",
+    signUserAccessToken: (payload: any) => {
+      accessTokenCalls.push(payload);
+      return "new-access";
+    },
     signUserRefreshToken: () => "new-refresh",
     hashToken: hash,
     // Mirrors the real service: the value at rest is not the raw credential.
@@ -87,9 +100,34 @@ function buildServices() {
 
   const auditLogService: any = { record: async () => {} };
 
-  const service = new SessionService(prisma, null as any, tokenService, auditLogService);
-  return { service, db, auditLogService };
+  const service = new SessionService(
+    prisma,
+    { getLocation: async () => undefined } as any,
+    tokenService,
+    auditLogService,
+  );
+  return { service, db, auditLogService, accessTokenCalls };
 }
+
+test("generate signs web and OAuth access tokens with their own audiences", async () => {
+  const { service, db, accessTokenCalls } = buildServices();
+
+  await service.generate({ ipAddress: "127.0.0.1", userAgent: "test", userId: "web-user" });
+  await service.generate({
+    ipAddress: "127.0.0.1",
+    userAgent: "test",
+    userId: "oauth-user",
+    oauthClientId: "client-app",
+    oauthScope: "openid account.read",
+  });
+
+  assert.deepEqual(
+    accessTokenCalls.map((call) => call.audience),
+    ["nw-web", "client-app"],
+  );
+  assert.equal(db[4].oauthClientId, "client-app");
+  assert.equal(db[4].oauthScope, "openid account.read");
+});
 
 test("refresh rotates tokens via CAS and returns the new raw refresh token", async () => {
   const { service, db } = buildServices();
@@ -105,6 +143,16 @@ test("refresh rotates tokens via CAS and returns the new raw refresh token", asy
   // Refreshing must not touch a stored access token: the credential names the
   // session by id and is never persisted (devbie ADR-051).
   assert.equal(db[1].accessToken, undefined);
+});
+
+test("refresh keeps the OAuth client_id as the new access-token audience", async () => {
+  const { service, db, accessTokenCalls } = buildServices();
+  db[1].oauthClientId = "client-app";
+  db[1].oauthScope = "openid account.read";
+
+  await service.refresh("old-refresh");
+
+  assert.equal(accessTokenCalls[0].audience, "client-app");
 });
 
 test("a retried refresh within the idempotency window returns the same minted token", async () => {

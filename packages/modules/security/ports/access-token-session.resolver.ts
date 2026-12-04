@@ -18,6 +18,8 @@ export interface ResolvedAccessTokenSession {
    * it without knowing how sessions are stored.
    */
   oauthScope?: string | null;
+  /** OAuth client_id；空值表示第一方 Web 会话，用于校验 access token 的 aud。 */
+  oauthClientId?: string | null;
 }
 
 export interface AccessTokenSessionResolver {

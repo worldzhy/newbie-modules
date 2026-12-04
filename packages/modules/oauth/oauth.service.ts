@@ -367,16 +367,14 @@ export class OAuthService {
       throw oauthError("authorization code is invalid, expired, or already used");
     }
 
-    // Mint a session carrying the OAuth context. SessionService owns token
-    // signing + refresh rotation; we only attach the OAuth columns.
+    // 创建会话时就写入 OAuth 上下文，确保首次签发的 access token 以 client_id
+    // 作为 aud；不能先签成 Web token 再补写会话列。
     const session = await this.sessionService.generate({
       ipAddress: params.ipAddress,
       userAgent: params.userAgent,
       userId: codeRow.userId,
-    });
-    await this.prisma.session.update({
-      where: { id: session.id },
-      data: { oauthClientId: codeRow.clientId, oauthScope: codeRow.scope },
+      oauthClientId: codeRow.clientId,
+      oauthScope: codeRow.scope,
     });
 
     await this.auditLogService.record(AuditEvent.OAUTH_TOKEN_ISSUED, {

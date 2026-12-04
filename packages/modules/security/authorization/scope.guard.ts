@@ -3,6 +3,13 @@ import { Reflector } from "@nestjs/core";
 import type { UserRequest } from "../security.interface";
 
 export const OAUTH_SCOPE_KEY = "oauth-scope";
+export const OAUTH_ALLOWED_KEY = "oauth-allowed";
+
+/**
+ * 显式允许 OAuth 会话访问协议端点，不要求业务 scope。
+ * 仅用于 /userinfo、/oauth/revoke 这类自带 OAuth 语义检查的端点。
+ */
+export const AllowOAuth = () => SetMetadata(OAUTH_ALLOWED_KEY, true);
 
 /**
  * Marks a route as requiring an OAuth scope.
@@ -22,24 +29,41 @@ export class ScopeGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const required = this.reflector.get<string[]>(OAUTH_SCOPE_KEY, context.getHandler());
-    if (!required || required.length === 0) {
-      return true;
-    }
-
     const req = context.switchToHttp().getRequest<UserRequest>();
     const user = req.user;
 
-    // Web-UI sessions carry oauthScope === null. They are not OAuth clients,
-    // so the OAuth scope restriction does not apply.
+    // Web 会话不是 OAuth 客户端，不受 scope 限制。
     if (user.oauthScope === null || user.oauthScope === undefined) {
       return true;
+    }
+
+    const allowed = this.reflector.getAllAndOverride<boolean>(OAUTH_ALLOWED_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (allowed) {
+      return true;
+    }
+
+    const required = this.reflector.getAllAndOverride<string[]>(OAUTH_SCOPE_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    // OAuth 会话默认拒绝：未声明 scope 的业务路由不能隐式继承用户全权。
+    if (!required || required.length === 0) {
+      throw new ForbiddenException({
+        error: "insufficient_scope",
+        error_description: "this route does not allow OAuth access tokens",
+      });
     }
 
     const granted = new Set(user.oauthScope.split(/\s+/).filter(Boolean));
     const missing = required.filter((s) => !granted.has(s));
     if (missing.length > 0) {
-      throw new ForbiddenException(`OAuth scope missing: ${missing.join(", ")}`);
+      throw new ForbiddenException({
+        error: "insufficient_scope",
+        error_description: `OAuth scope missing: ${missing.join(", ")}`,
+      });
     }
     return true;
   }

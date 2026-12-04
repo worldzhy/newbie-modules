@@ -126,11 +126,12 @@ export class TokenService {
    * one credential a third party verifies, and it does so against
    * `/.well-known/jwks.json` (nightwatch-backend ADR-039).
    */
-  signUserAccessToken(payload: { userId: string; sessionId: number }) {
+  signUserAccessToken(payload: { userId: string; sessionId: number; audience: string }) {
     return sign({ userId: payload.userId, sid: payload.sessionId }, this.accessTokenKeyring.signingKeyPem, {
       algorithm: "RS256",
       keyid: this.accessTokenKeyring.kid,
       subject: TokenSubject.USER_ACCESS_TOKEN,
+      audience: payload.audience,
       expiresIn: SECURITY_TOKEN_EXPIRES_IN.userAccess,
       // Unique per issuance so repeated signings in the same second still
       // produce distinct tokens, even though several of them now name the
@@ -196,7 +197,7 @@ export class TokenService {
       return verify(token, publicKeyPem, {
         algorithms: ["RS256"],
         subject: TokenSubject.USER_ACCESS_TOKEN,
-      }) as { userId: string; sid?: number; iat: number; exp: number };
+      }) as { userId: string; sid?: number; aud: string; iat: number; exp: number };
     } catch {
       throw new UnauthorizedException(INVALID_TOKEN);
     }
