@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { UnauthorizedException } from "@nestjs/common";
+import { decode, sign } from "jsonwebtoken";
+import { AccessTokenKeyConfig } from "./access-token-keyring";
 import { TokenService } from "./token.service";
 
 /**
@@ -8,13 +11,39 @@ import { TokenService } from "./token.service";
  * but the database must not hold it. sealToken/openSealedToken provide a
  * reversible, domain-separated AES-256-GCM envelope; these tests pin the
  * round trip and the fail-closed paths.
+ *
+ * ADR-039: access tokens are RS256 and verified through the published public
+ * key, so the access-token cases below pin the algorithm, the `kid` header and
+ * the refusal paths (HS256, foreign key, unknown kid).
  */
 
-function buildTokenService(refreshSecret = "b".repeat(40)): TokenService {
+const CURRENT = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  publicKeyEncoding: { type: "spki", format: "pem" },
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+});
+const RETIRED = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  publicKeyEncoding: { type: "spki", format: "pem" },
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+});
+const RETIRED_KEYS = JSON.stringify([{ kid: "test-0", publicKey: RETIRED.publicKey }]);
+
+const DEFAULT_SECRET = "d".repeat(40);
+
+function buildTokenService(
+  refreshSecret = "b".repeat(40),
+  userAccess: Partial<AccessTokenKeyConfig> = {},
+): TokenService {
   const config = {
     getOrThrow: () => ({
-      defaultSecret: "d".repeat(40),
-      userAccess: { secret: "a".repeat(40) },
+      defaultSecret: DEFAULT_SECRET,
+      userAccess: {
+        kid: "test-1",
+        privateKey: CURRENT.privateKey,
+        retiredPublicKeys: "",
+        ...userAccess,
+      },
       userRefresh: { secret: refreshSecret },
     }),
   };
@@ -71,4 +100,73 @@ test("TOTP and refresh-token seals are not interchangeable", () => {
 
   assert.throws(() => tokenService.openSealedToken(sealedSecret), UnauthorizedException);
   assert.throws(() => tokenService.openTotpSecret(sealedToken), UnauthorizedException);
+});
+
+test("refresh tokens stay symmetric and round-trip", () => {
+  const tokenService = buildTokenService();
+  const refreshToken = tokenService.signUserRefreshToken({ userId: "user-1" });
+  assert.equal(tokenService.verifyUserRefreshToken(refreshToken).userId, "user-1");
+});
+
+test("access tokens are signed with RS256 and carry the configured kid", () => {
+  const token = buildTokenService().signUserAccessToken({ userId: "user-1", sessionId: 42 });
+  const header = decode(token, { complete: true })?.header;
+  assert.equal(header?.alg, "RS256");
+  assert.equal(header?.kid, "test-1");
+});
+
+test("an access token round-trips through verification", () => {
+  const tokenService = buildTokenService();
+  const token = tokenService.signUserAccessToken({ userId: "user-1", sessionId: 42 });
+  const payload = tokenService.verifyUserAccessToken(token);
+  assert.equal(payload.userId, "user-1");
+  assert.equal(payload.sid, 42);
+});
+
+test("an HS256 access token is rejected even when it claims the current kid", () => {
+  const forged = sign({ userId: "user-1", sid: 42 }, DEFAULT_SECRET, {
+    subject: "USER_ACCESS_TOKEN",
+    keyid: "test-1",
+    expiresIn: "10m",
+  });
+  assert.throws(() => buildTokenService().verifyUserAccessToken(forged), UnauthorizedException);
+});
+
+test("an access token signed by a foreign key is rejected", () => {
+  const forged = sign({ userId: "user-1", sid: 42 }, RETIRED.privateKey, {
+    algorithm: "RS256",
+    subject: "USER_ACCESS_TOKEN",
+    keyid: "test-1",
+    expiresIn: "10m",
+  });
+  assert.throws(() => buildTokenService().verifyUserAccessToken(forged), UnauthorizedException);
+});
+
+test("an access token whose kid is unknown is rejected", () => {
+  const token = sign({ userId: "user-1", sid: 42 }, CURRENT.privateKey, {
+    algorithm: "RS256",
+    subject: "USER_ACCESS_TOKEN",
+    keyid: "unknown",
+    expiresIn: "10m",
+  });
+  assert.throws(() => buildTokenService().verifyUserAccessToken(token), UnauthorizedException);
+});
+
+test("a retired key still verifies its own tokens during the rotation window", () => {
+  const tokenService = buildTokenService(undefined, { retiredPublicKeys: RETIRED_KEYS });
+  const token = sign({ userId: "user-1", sid: 42 }, RETIRED.privateKey, {
+    algorithm: "RS256",
+    subject: "USER_ACCESS_TOKEN",
+    keyid: "test-0",
+    expiresIn: "10m",
+  });
+  assert.equal(tokenService.verifyUserAccessToken(token).userId, "user-1");
+});
+
+test("a missing access-token private key fails at construction", () => {
+  assert.throws(() => buildTokenService(undefined, { privateKey: "" }), /userAccess\.privateKey must be set/);
+});
+
+test("a missing access-token kid fails at construction", () => {
+  assert.throws(() => buildTokenService(undefined, { kid: "" }), /userAccess\.kid must be set/);
 });

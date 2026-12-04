@@ -2,17 +2,18 @@ import { Injectable, UnauthorizedException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "crypto";
 import cryptoRandomString from "crypto-random-string";
-import { JwtPayload, sign, SignOptions, verify } from "jsonwebtoken";
+import { decode, JwtPayload, sign, SignOptions, verify } from "jsonwebtoken";
 import { v4 } from "uuid";
 import { INVALID_TOKEN } from "@devbie/newbie/exceptions/errors.constants";
 import { SECURITY_TOKEN_EXPIRES_IN } from "../security-config.constants";
+import { AccessTokenKeyConfig, AccessTokenKeyring } from "./access-token-keyring";
 import { TokenSubject } from "./token.constants";
 import express from "express";
 
 /** Shape of the `modules.security.token` configuration subtree. */
 interface TokenModuleConfig {
   defaultSecret: string;
-  userAccess: { secret: string };
+  userAccess: AccessTokenKeyConfig;
   userRefresh: { secret: string };
 }
 
@@ -46,10 +47,14 @@ function assertUsableSecret(secret: unknown, key: string, minimumLength = 32): a
 @Injectable()
 export class TokenService {
   private tokenConfig: TokenModuleConfig;
+  private accessTokenKeyring: AccessTokenKeyring;
 
   constructor(private config: ConfigService) {
     this.tokenConfig = this.config.getOrThrow("modules.security.token");
     assertUsableSecret(this.tokenConfig.defaultSecret, "modules.security.token.defaultSecret");
+    // Asymmetric key material for access tokens: invalid or missing keys stop
+    // the process here rather than letting every token be unverifiable later.
+    this.accessTokenKeyring = AccessTokenKeyring.load(this.tokenConfig.userAccess);
   }
 
   /**
@@ -116,19 +121,21 @@ export class TokenService {
    * Sign user access token. The payload carries the session id as the standard
    * `sid` claim, so authentication resolves the session by id instead of by the
    * token string (devbie ADR-051).
+   *
+   * Signed with RS256 and stamped with the key's `kid`: access tokens are the
+   * one credential a third party verifies, and it does so against
+   * `/.well-known/jwks.json` (nightwatch-backend ADR-039).
    */
   signUserAccessToken(payload: { userId: string; sessionId: number }) {
-    return this.sign({
-      payload: { userId: payload.userId, sid: payload.sessionId },
-      secret: this.tokenConfig.userAccess.secret || this.tokenConfig.defaultSecret,
-      options: {
-        subject: TokenSubject.USER_ACCESS_TOKEN,
-        expiresIn: SECURITY_TOKEN_EXPIRES_IN.userAccess,
-        // Unique per issuance so repeated signings in the same second still
-        // produce distinct tokens, even though several of them now name the
-        // same session through `sid`.
-        jwtid: this.generateUuid(),
-      },
+    return sign({ userId: payload.userId, sid: payload.sessionId }, this.accessTokenKeyring.signingKeyPem, {
+      algorithm: "RS256",
+      keyid: this.accessTokenKeyring.kid,
+      subject: TokenSubject.USER_ACCESS_TOKEN,
+      expiresIn: SECURITY_TOKEN_EXPIRES_IN.userAccess,
+      // Unique per issuance so repeated signings in the same second still
+      // produce distinct tokens, even though several of them now name the
+      // same session through `sid`.
+      jwtid: this.generateUuid(),
     });
   }
 
@@ -140,13 +147,24 @@ export class TokenService {
    * If the token is invalid, it throws an UnauthorizedException
    */
   verifyUserAccessToken(token: string) {
-    return this.verify<{ userId: string; sid?: number; iat: number; exp: number }>({
-      token,
-      secret: this.tokenConfig.userAccess.secret || this.tokenConfig.defaultSecret,
-      options: {
+    // The key is selected by the header `kid`, and only RS256 is accepted:
+    // an HS256 token cannot be verified with a public key, and an unknown kid
+    // fails closed rather than falling back to the current key.
+    const header = decode(token, { complete: true })?.header as { kid?: unknown } | undefined;
+    const kid = typeof header?.kid === "string" ? header.kid : undefined;
+    const publicKeyPem = this.accessTokenKeyring.verificationKeyPem(kid);
+    if (!publicKeyPem) {
+      throw new UnauthorizedException(INVALID_TOKEN);
+    }
+
+    try {
+      return verify(token, publicKeyPem, {
+        algorithms: ["RS256"],
         subject: TokenSubject.USER_ACCESS_TOKEN,
-      },
-    });
+      }) as { userId: string; sid?: number; iat: number; exp: number };
+    } catch {
+      throw new UnauthorizedException(INVALID_TOKEN);
+    }
   }
 
   /**

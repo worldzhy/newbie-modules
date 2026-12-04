@@ -13,6 +13,7 @@ reports through. `security` is a mandatory base module — collectors declare it
 | `authorization`  | permission and ownership guards, `@RequirePermission` / `@RequireOwner`                             |
 | `cookie`         | cookie reading/writing and redirect-path sanitisation                                               |
 | `token`          | access / refresh / API-key signing and verification                                                 |
+| `oidc`           | `/.well-known/openid-configuration` and `/.well-known/jwks.json` (public discovery)                 |
 | `rate-limiter`   | request throttling primitives and the `@RateLimit` guard                                            |
 | `installation`   | installation identity, credential verification, reporting budget, receipts, presence and snapshot   |
 | `prisma`         | the module's Prisma schema fragment                                                                 |
@@ -55,9 +56,12 @@ never a default (devbie ADR-033): the example only seeds `.env.example` and the 
 explicitly — `newbie secrets check` fails the deploy when a `.env.example` key is absent
 from that environment's secret. An empty example renders `KEY=` for the operator to fill.
 
-| variable                              | example | runtime contract                                                                                                                                           |
-| ------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SECURITY_DEFAULT_TOKEN_SECRET`       | empty   | required: `TokenService` asserts a non-public secret of at least 32 characters and fails startup otherwise                                                 |
-| `SECURITY_USER_ACCESS_TOKEN_SECRET`   | empty   | optional: falls back to `SECURITY_DEFAULT_TOKEN_SECRET`                                                                                                    |
-| `SECURITY_USER_REFRESH_TOKEN_SECRET`  | empty   | optional: falls back to `SECURITY_DEFAULT_TOKEN_SECRET`                                                                                                    |
-| `SECURITY_INSTALLATION_TRUSTED_PROXY` | `false` | only `"true"` trusts `x-real-ip` / `x-forwarded-for`; otherwise the socket peer feeds the per-IP budget and startup warns when such a budget is registered |
+| variable                                         | example | runtime contract                                                                                                                                           |
+| ------------------------------------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SECURITY_DEFAULT_TOKEN_SECRET`                  | empty   | required: `TokenService` asserts a non-public secret of at least 32 characters and fails startup otherwise                                                 |
+| `SECURITY_USER_ACCESS_TOKEN_KID`                 | empty   | required: key id stamped on access tokens and published in the JWKS; startup fails when empty                                                              |
+| `SECURITY_USER_ACCESS_TOKEN_PRIVATE_KEY`         | empty   | required: PEM-encoded RSA private key used to sign access tokens with RS256 (literal `\n` accepted); the matching public key is derived, never configured  |
+| `SECURITY_USER_ACCESS_TOKEN_RETIRED_PUBLIC_KEYS` | empty   | optional: JSON array `[{ "kid", "publicKey" }]` still published and accepted during a rotation window                                                      |
+| `SECURITY_USER_REFRESH_TOKEN_SECRET`             | empty   | optional: falls back to `SECURITY_DEFAULT_TOKEN_SECRET`                                                                                                    |
+| `SECURITY_OIDC_ISSUER`                           | empty   | required: public base URL of this API; discovery derives every endpoint from it and startup fails when empty                                               |
+| `SECURITY_INSTALLATION_TRUSTED_PROXY`            | `false` | only `"true"` trusts `x-real-ip` / `x-forwarded-for`; otherwise the socket peer feeds the per-IP budget and startup warns when such a budget is registered |

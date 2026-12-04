@@ -3,8 +3,10 @@ import { Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PassportStrategy } from "@nestjs/passport";
 import { ExtractJwt, Strategy } from "passport-jwt";
+import { decode } from "jsonwebtoken";
 import { Request } from "express";
 import { NewbieException, NewbieExceptionType } from "@devbie/newbie/exceptions/newbie.exception";
+import { AccessTokenKeyConfig, AccessTokenKeyring } from "../../token/access-token-keyring";
 import { TokenSubject } from "../../token/token.constants";
 import { ACCESS_TOKEN_SESSION_RESOLVER, AccessTokenSessionResolver } from "../../ports/access-token-session.resolver";
 
@@ -30,19 +32,33 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
     @Inject(ACCESS_TOKEN_SESSION_RESOLVER)
     private readonly sessionResolver?: AccessTokenSessionResolver,
   ) {
-    const tokenConfig = config.getOrThrow<{
-      defaultSecret: string;
-      userAccess: { secret: string };
-    }>("modules.security.token");
+    const tokenConfig = config.getOrThrow<{ userAccess: AccessTokenKeyConfig }>("modules.security.token");
+    // Same key material the TokenService signs with: verification is by the
+    // header `kid` against the published public keys, and only RS256 is
+    // accepted. Loading it here also fails startup on unusable key material.
+    const keyring = AccessTokenKeyring.load(tokenConfig.userAccess);
 
     super({
       jwtFromRequest: extractBearerToken,
       ignoreExpiration: false,
       passReqToCallback: true, // Pass request via the first parameter of validate
-      secretOrKey: tokenConfig.userAccess.secret || tokenConfig.defaultSecret,
-      // Access tokens are the only subject accepted here. When userAccess and
-      // userRefresh both fall back to defaultSecret, the subject is the only
-      // discriminator between the two token kinds, so passport must enforce it.
+      algorithms: ["RS256"],
+      // Key selection follows the token header so a rotation window (old kid
+      // retired but still published) keeps verifying already-issued tokens.
+      secretOrKeyProvider: (
+        _request: Request,
+        rawJwtToken: string,
+        done: (err: Error | null, key?: string) => void,
+      ) => {
+        const header = decode(rawJwtToken, { complete: true })?.header as { kid?: unknown } | undefined;
+        const kid = typeof header?.kid === "string" ? header.kid : undefined;
+        // An empty key makes jsonwebtoken reject the token, which passport
+        // reports as a failed authentication (401) instead of a server error.
+        done(null, keyring.verificationKeyPem(kid) ?? "");
+      },
+      // Access tokens are the only subject accepted here. The subject check
+      // keeps a refresh token (still HS256, signed with a shared secret) from
+      // being replayed as a bearer credential even though both are JWTs.
       jsonWebTokenOptions: { subject: TokenSubject.USER_ACCESS_TOKEN },
     });
   }
