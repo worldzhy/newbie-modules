@@ -12,7 +12,6 @@ import { AuditLogService, AuditEvent } from "@modules/audit/audit-log.service";
 import { LimitLoginByIp } from "@modules/security/rate-limiter/rate-limiter.decorator";
 import { NoGuard } from "@modules/security/authentication/public/public.decorator";
 import { RequireOwner } from "@modules/security/authorization/require-owner.decorator";
-import { RequireScope } from "@modules/security/authorization/scope.guard";
 import {
   ChangePasswordDto,
   GetCurrentUserResponseDto,
@@ -32,7 +31,6 @@ export class AccountController {
   ) {}
 
   @Get("me")
-  @RequireScope("account.read")
   @RequireOwner()
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get current user information" })
