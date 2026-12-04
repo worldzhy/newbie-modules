@@ -1,8 +1,9 @@
-import { Controller, Get, Header } from "@nestjs/common";
+import { Controller, Get, Header, Res } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { ApiExcludeController } from "@nestjs/swagger";
+import type { Response } from "express";
 import { NoGuard } from "../authentication/public/public.decorator";
-import { AccessTokenJwk, AccessTokenKeyConfig, AccessTokenKeyring } from "../token/access-token-keyring";
+import { AccessTokenKeyConfig, AccessTokenKeyring } from "../token/access-token-keyring";
 
 /** OIDC discovery document (RFC 8414 §3 / OpenID Connect Discovery §3). */
 export interface OpenIdConfiguration {
@@ -56,8 +57,9 @@ export class OidcController {
   @NoGuard()
   @Get("openid-configuration")
   @Header("Cache-Control", "public, max-age=300")
-  getConfiguration(): OpenIdConfiguration {
-    return {
+  getConfiguration(@Res() response: Response): void {
+    // 标准发现文档必须是顶层 JSON，不能进入业务 {code,error,data} 信封。
+    const configuration: OpenIdConfiguration = {
       issuer: this.issuer,
       authorization_endpoint: `${this.issuer}/oauth/authorize`,
       token_endpoint: `${this.issuer}/oauth/token`,
@@ -72,6 +74,7 @@ export class OidcController {
       id_token_signing_alg_values_supported: ["RS256"],
       claims_supported: ["sub", "iss", "aud", "exp", "iat", "nonce", "email", "name"],
     };
+    response.json(configuration);
   }
 
   /**
@@ -81,7 +84,7 @@ export class OidcController {
   @NoGuard()
   @Get("jwks.json")
   @Header("Cache-Control", "public, max-age=300")
-  getJwks(): { keys: readonly AccessTokenJwk[] } {
-    return { keys: this.keyring.jwks };
+  getJwks(@Res() response: Response): void {
+    response.json({ keys: this.keyring.jwks });
   }
 }

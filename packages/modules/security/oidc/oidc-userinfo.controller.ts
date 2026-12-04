@@ -1,5 +1,6 @@
-import { Controller, ForbiddenException, Get, Req, UnauthorizedException } from "@nestjs/common";
+import { Controller, ForbiddenException, Get, Req, Res, UnauthorizedException } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import type { Response } from "express";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { UserRequest } from "../security.interface";
 import { AllowOAuth } from "../authorization/scope.guard";
@@ -21,7 +22,7 @@ export class OidcUserinfoController {
   @ApiBearerAuth()
   @ApiOperation({ summary: "OIDC UserInfo: return the authenticated end-user's claims" })
   @ApiResponse({ status: 200, description: "OIDC UserInfo claims: sub, and optionally email/name" })
-  async userinfo(@Req() request: UserRequest) {
+  async userinfo(@Req() request: UserRequest, @Res() response: Response): Promise<void> {
     // OAuth 会话受 openid scope 约束；普通 Web 会话（oauthScope 为空）放行。
     const oauthScope = request.user.oauthScope;
     if (oauthScope && !oauthScope.split(/\s+/).filter(Boolean).includes("openid")) {
@@ -40,10 +41,11 @@ export class OidcUserinfoController {
       throw new UnauthorizedException({ error: "invalid_token", error_description: "user not found" });
     }
 
-    return {
+    // UserInfo 同样必须返回标准顶层 claims，不能套业务响应信封。
+    response.json({
       sub: user.id,
       ...(user.email ? { email: user.email } : {}),
       ...(user.name ? { name: user.name } : {}),
-    };
+    });
   }
 }

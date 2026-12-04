@@ -2,7 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { sign, verify } from "jsonwebtoken";
+import type { Response } from "express";
 import { OidcController } from "./oidc.controller";
+import type { OpenIdConfiguration } from "./oidc.controller";
+import type { AccessTokenJwk } from "../token/access-token-keyring";
 
 /**
  * ADR-039 phase 1: a relying party discovers the issuer, the endpoints and the
@@ -42,8 +45,21 @@ function buildController(options: { issuer?: string; retiredPublicKeys?: string 
   return new OidcController(config as never);
 }
 
+function captureJson<T>(invoke: (response: Response) => void): T {
+  let body!: T;
+  const response = {
+    json(value: T): void {
+      body = value;
+    },
+  };
+  invoke(response as unknown as Response);
+  return body;
+}
+
 test("discovery derives absolute endpoints from the issuer", () => {
-  const configuration = buildController({ issuer: "https://api.example.test/" }).getConfiguration();
+  const configuration = captureJson<OpenIdConfiguration>((response) =>
+    buildController({ issuer: "https://api.example.test/" }).getConfiguration(response),
+  );
 
   assert.equal(configuration.issuer, "https://api.example.test");
   assert.equal(configuration.authorization_endpoint, "https://api.example.test/oauth/authorize");
@@ -66,7 +82,7 @@ test("a missing issuer fails closed instead of serving relative endpoints", () =
 });
 
 test("jwks publishes the current signing key as an RS256 signature key", () => {
-  const { keys } = buildController().getJwks();
+  const { keys } = captureJson<{ keys: readonly AccessTokenJwk[] }>((response) => buildController().getJwks(response));
 
   assert.equal(keys.length, 1);
   const [key] = keys;
@@ -80,7 +96,7 @@ test("jwks publishes the current signing key as an RS256 signature key", () => {
 });
 
 test("the published JWK verifies a token signed with the configured private key", () => {
-  const { keys } = buildController().getJwks();
+  const { keys } = captureJson<{ keys: readonly AccessTokenJwk[] }>((response) => buildController().getJwks(response));
   const [jwk] = keys;
   const publicKey = createPublicKey({ key: { kty: "RSA", n: jwk.n, e: jwk.e }, format: "jwk" });
   const token = sign({ userId: "user-1", sid: 42 }, CURRENT.privateKey, {
@@ -95,9 +111,11 @@ test("the published JWK verifies a token signed with the configured private key"
 });
 
 test("jwks keeps retired keys published for the rotation window", () => {
-  const { keys } = buildController({
-    retiredPublicKeys: JSON.stringify([{ kid: "test-0", publicKey: RETIRED.publicKey }]),
-  }).getJwks();
+  const { keys } = captureJson<{ keys: readonly AccessTokenJwk[] }>((response) =>
+    buildController({
+      retiredPublicKeys: JSON.stringify([{ kid: "test-0", publicKey: RETIRED.publicKey }]),
+    }).getJwks(response),
+  );
 
   assert.deepEqual(
     keys.map((key) => key.kid),
