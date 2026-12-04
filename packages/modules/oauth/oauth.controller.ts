@@ -22,7 +22,7 @@ import { NoGuard } from "@modules/security/authentication/public/public.decorato
 import { UserRequest } from "@modules/security/security.interface";
 import {
   CreateOAuthClientDto,
-  ExchangeCodeForTokenDto,
+  OAuthTokenRequestDto,
   OAuthClientResponseDto,
   OAuthTokenResponseDto,
   RevokeOAuthTokenDto,
@@ -226,28 +226,44 @@ export class OAuthController {
    */
   @NoGuard()
   @Post("oauth/token")
-  @ApiOperation({ summary: "Exchange an authorization code for an access token" })
+  @ApiOperation({ summary: "Token endpoint: authorization_code exchange or refresh_token rotation" })
   @ApiResponse({ type: OAuthTokenResponseDto })
   async exchangeCode(
-    @Body() body: ExchangeCodeForTokenDto,
+    @Body() body: OAuthTokenRequestDto,
     @Ip() ipAddress: string,
     @Headers("user-agent") userAgent: string,
   ): Promise<OAuthTokenResponseDto> {
-    if (body.grantType !== "authorization_code") {
-      throw new BadRequestException({
-        error: "unsupported_grant_type",
-        error_description: 'only "authorization_code" is supported',
+    if (body.grantType === "authorization_code") {
+      const { code, redirectUri, codeVerifier, clientId } = body;
+      if (!code || !redirectUri || !codeVerifier) {
+        throw new BadRequestException({
+          error: "invalid_request",
+          error_description: "code, redirectUri and codeVerifier are required for authorization_code",
+        });
+      }
+      const result = await this.oauthService.exchangeCodeForToken({
+        code,
+        redirectUri,
+        clientId,
+        codeVerifier,
+        ipAddress,
+        userAgent,
       });
+      return { tokenType: "Bearer", ...result };
     }
-    const result = await this.oauthService.exchangeCodeForToken({
-      code: body.code,
-      redirectUri: body.redirectUri,
-      clientId: body.clientId,
-      codeVerifier: body.codeVerifier,
-      ipAddress,
-      userAgent,
+    if (body.grantType === "refresh_token") {
+      const result = await this.oauthService.refreshTokenGrant({
+        refreshToken: body.refreshToken ?? "",
+        clientId: body.clientId,
+        ipAddress,
+        userAgent,
+      });
+      return { tokenType: "Bearer", ...result };
+    }
+    throw new BadRequestException({
+      error: "unsupported_grant_type",
+      error_description: 'supported grant types: "authorization_code", "refresh_token"',
     });
-    return { tokenType: "Bearer", ...result };
   }
 
   /** RFC 7009 revoke. The bearer access token authenticates the caller. */

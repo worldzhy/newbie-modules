@@ -92,35 +92,48 @@ export class OAuthClientResponseDto {
 }
 
 /**
- * Authorization-code grant request (RFC 6749 §4.1.3). The token endpoint is
- * public: it authenticates the caller by presenting a one-time code, not by a
- * client secret, so no guard decorator is attached.
+ * Token-endpoint request (RFC 6749 §4.1.3 authorization_code + §6
+ * refresh_token). The token endpoint is public: the authorization_code grant
+ * authenticates the caller with a one-time code + PKCE verifier, the
+ * refresh_token grant with the refresh token itself, so no guard decorator is
+ * attached. Grant-specific required fields are enforced per branch in the
+ * controller/service, since they differ by `grantType`.
  */
-export class ExchangeCodeForTokenDto {
-  @ApiProperty({ type: String, example: "authorization_code" })
+export class OAuthTokenRequestDto {
+  @ApiProperty({ type: String, example: "authorization_code", description: "authorization_code | refresh_token" })
   @IsString()
   @IsNotEmpty()
   grantType!: string;
-
-  @ApiProperty({ type: String, description: "The code received at the end of the authorize flow" })
-  @IsString()
-  @IsNotEmpty()
-  code!: string;
-
-  @ApiProperty({ type: String, description: "Must be identical to the redirect_uri used at authorize time" })
-  @IsString()
-  @IsNotEmpty()
-  redirectUri!: string;
 
   @ApiProperty({ type: String })
   @IsString()
   @IsNotEmpty()
   clientId!: string;
 
-  @ApiProperty({ type: String, description: "PKCE verifier; S256(code_verifier) must equal the stored challenge" })
+  // --- authorization_code grant fields ---
+  @ApiPropertyOptional({ type: String, description: "The code received at the end of the authorize flow" })
   @IsString()
-  @IsNotEmpty()
-  codeVerifier!: string;
+  @IsOptional()
+  code?: string;
+
+  @ApiPropertyOptional({ type: String, description: "Must be identical to the redirect_uri used at authorize time" })
+  @IsString()
+  @IsOptional()
+  redirectUri?: string;
+
+  @ApiPropertyOptional({
+    type: String,
+    description: "PKCE verifier; S256(code_verifier) must equal the stored challenge",
+  })
+  @IsString()
+  @IsOptional()
+  codeVerifier?: string;
+
+  // --- refresh_token grant field ---
+  @ApiPropertyOptional({ type: String, description: "Refresh token to rotate (refresh_token grant)" })
+  @IsString()
+  @IsOptional()
+  refreshToken?: string;
 }
 
 /** RFC 6749 §5.1 token response. */

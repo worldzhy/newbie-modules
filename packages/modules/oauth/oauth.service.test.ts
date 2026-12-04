@@ -75,6 +75,10 @@ function buildServices(opts: { scopes?: string[] } = {}) {
   const sessionService: any = {
     generate: async () => ({ id: 42, userId: "user-1", accessToken: "access", refreshToken: "refresh" }),
     revokeByRefreshToken: async () => "current",
+    // 默认拒绝：refresh grant 的用例按需覆盖为返回具体 session。
+    refresh: async () => {
+      throw new Error("refresh not configured for this test");
+    },
   };
 
   // 捕获 signIdToken 调用，便于断言 id_token 的签发参数（ADR-039 阶段 2）。
@@ -89,7 +93,7 @@ function buildServices(opts: { scopes?: string[] } = {}) {
   const auditLogService: any = { record: async () => {} };
 
   const service = new OAuthService(prisma, tokenService, sessionService, auditLogService);
-  return { service, client, codes, consents, idTokenCalls };
+  return { service, client, codes, consents, idTokenCalls, sessionService };
 }
 
 test("authorize rejects a redirect_uri outside the client whitelist", async () => {
@@ -398,4 +402,75 @@ test("exchangeCodeForToken returns an id_token when the granted scope includes o
     clientId: "client-app",
     nonce: "nonce-123",
   });
+});
+
+// ---------------------------------------------------------------------------
+// refresh_token grant（RFC 6749 §6，ADR-039 阶段 3 回补）
+// ---------------------------------------------------------------------------
+
+// refreshTokenGrant 用到的 session 形状：Session 行 + 新签发的凭据。
+const refreshedSession = (over: Record<string, any> = {}) => ({
+  id: 42,
+  userId: "user-1",
+  oauthClientId: "client-app",
+  oauthScope: "openid account.read",
+  accessToken: "new-access",
+  refreshToken: "new-refresh",
+  ...over,
+});
+
+test("refreshTokenGrant returns a fresh id_token for an openid session", async () => {
+  const { service, sessionService, idTokenCalls } = buildServices();
+  sessionService.refresh = async () => refreshedSession();
+  const token = await service.refreshTokenGrant({ refreshToken: "valid-refresh", clientId: "client-app" });
+  assert.equal(token.accessToken, "new-access");
+  assert.equal(token.refreshToken, "new-refresh");
+  assert.equal(token.scope, "openid account.read");
+  assert.equal(typeof token.idToken, "string");
+  // 刷新的 id_token 不带 nonce：session 不保留原始 nonce，仅校验 sub/aud。
+  assert.deepEqual(idTokenCalls[0], { userId: "user-1", clientId: "client-app" });
+});
+
+test("refreshTokenGrant omits the id_token when the session scope lacks openid", async () => {
+  const { service, sessionService } = buildServices();
+  sessionService.refresh = async () => refreshedSession({ oauthScope: "account.read" });
+  const token = await service.refreshTokenGrant({ refreshToken: "r", clientId: "client-app" });
+  assert.equal(token.idToken, undefined);
+});
+
+test("refreshTokenGrant rejects a refresh token issued to another client", async () => {
+  const { service, sessionService } = buildServices();
+  sessionService.refresh = async () => refreshedSession({ oauthClientId: "other-client" });
+  await assert.rejects(
+    () => service.refreshTokenGrant({ refreshToken: "r", clientId: "client-app" }),
+    (err: any) => err.getResponse?.().error === "invalid_grant",
+  );
+});
+
+test("refreshTokenGrant rejects a web session (no oauthClientId)", async () => {
+  const { service, sessionService } = buildServices();
+  sessionService.refresh = async () => refreshedSession({ oauthClientId: null });
+  await assert.rejects(
+    () => service.refreshTokenGrant({ refreshToken: "r", clientId: "client-app" }),
+    (err: any) => err.getResponse?.().error === "invalid_grant",
+  );
+});
+
+test("refreshTokenGrant collapses a rejected rotation to invalid_grant", async () => {
+  const { service, sessionService } = buildServices();
+  sessionService.refresh = async () => {
+    throw new Error("refresh token reuse detected");
+  };
+  await assert.rejects(
+    () => service.refreshTokenGrant({ refreshToken: "stolen", clientId: "client-app" }),
+    (err: any) => err.getResponse?.().error === "invalid_grant",
+  );
+});
+
+test("refreshTokenGrant requires a refresh token", async () => {
+  const { service } = buildServices();
+  await assert.rejects(
+    () => service.refreshTokenGrant({ refreshToken: "", clientId: "client-app" }),
+    (err: any) => err.getResponse?.().error === "invalid_request",
+  );
 });

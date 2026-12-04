@@ -411,6 +411,84 @@ export class OAuthService {
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // refresh_token grant (RFC 6749 §6)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Rotates a refresh token into a new access/refresh pair. 复用
+   * SessionService.refresh 的 CAS 旋转 / 幂等重放 / 重用即吊销语义；此处只
+   * 叠加 OAuth 维度：该 refresh token 必须属于 `clientId` 的 OAuth 会话
+   * （web 会话没有 oauthClientId，一律拒绝）。
+   *
+   * 返回的 id_token 仅在授予 scope 含 openid 时签发。OIDC Core §12.2：刷新
+   * 得到的 id_token 不强制携带 nonce——nonce 存于已消费的授权码上，session
+   * 不保留，故此处省略 nonce claim（依赖方刷新时只校验 sub/iss/aud/exp/签名，
+   * nonce 仅在首次回调校验）。
+   */
+  async refreshTokenGrant(params: {
+    refreshToken: string;
+    clientId: string;
+    ipAddress?: string;
+    userAgent?: string;
+  }): Promise<{
+    accessToken: string;
+    refreshToken: string;
+    expiresIn: number;
+    scope: string;
+    idToken?: string;
+  }> {
+    if (!params.refreshToken) {
+      throw new BadRequestException({
+        error: "invalid_request",
+        error_description: "refreshToken is required for the refresh_token grant",
+      });
+    }
+
+    // 与授权码交换一致：所有失败路径折叠为通用 invalid_grant，避免探测。
+    let session;
+    try {
+      session = await this.sessionService.refresh(params.refreshToken);
+    } catch {
+      throw new BadRequestException({
+        error: "invalid_grant",
+        error_description: "refresh token is invalid, expired, or revoked",
+      });
+    }
+
+    // 仅接受签发給该 client 的 OAuth 会话。web 会话（oauthClientId 为空）或
+    // 跨 client 的 refresh token 一律拒绝。
+    if (!session.oauthClientId || session.oauthClientId !== params.clientId) {
+      throw new BadRequestException({
+        error: "invalid_grant",
+        error_description: "refresh token was not issued to this client",
+      });
+    }
+
+    const scope = session.oauthScope ?? "";
+    const idToken = scope.split(/\s+/).filter(Boolean).includes("openid")
+      ? this.tokenService.signIdToken({ userId: session.userId, clientId: session.oauthClientId })
+      : undefined;
+
+    await this.auditLogService.record(AuditEvent.OAUTH_TOKEN_ISSUED, {
+      actorType: AuditActorType.USER,
+      actorId: session.userId,
+      resourceType: "oauth-client",
+      resourceId: session.oauthClientId,
+      ipAddress: params.ipAddress,
+      userAgent: params.userAgent,
+      detail: { scope, sessionId: session.id, grant: "refresh_token" },
+    });
+
+    return {
+      accessToken: session.accessToken,
+      refreshToken: session.refreshToken,
+      expiresIn: 600, // SECURITY_TOKEN_EXPIRES_IN.userAccess ("10m") in seconds
+      scope,
+      ...(idToken ? { idToken } : {}),
+    };
+  }
+
   /**
    * RFC 7009 revoke: invalidate the session named by a presented refresh
    * token. The caller is authenticated by the bearer access token (guard), so
