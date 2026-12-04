@@ -13,12 +13,13 @@ import { OAuthService } from "./oauth.service";
 
 const S256 = (verifier: string) => createHash("sha256").update(verifier).digest("base64url");
 
-function buildServices() {
+function buildServices(opts: { scopes?: string[] } = {}) {
+  const scopes = opts.scopes ?? ["identity"];
   const client = {
     clientId: "client-app",
     clientSecretHash: null,
     redirectUris: ["client-app://oauth/callback"],
-    scopes: ["identity"],
+    scopes,
     description: "Client desktop app",
     revokedAt: null,
     createdBy: "admin-1",
@@ -76,11 +77,19 @@ function buildServices() {
     revokeByRefreshToken: async () => "current",
   };
 
-  const tokenService: any = { generateRandomString: async () => "hashed-secret" };
+  // 捕获 signIdToken 调用，便于断言 id_token 的签发参数（ADR-039 阶段 2）。
+  const idTokenCalls: Array<{ userId: string; clientId: string; nonce?: string | null }> = [];
+  const tokenService: any = {
+    generateRandomString: async () => "hashed-secret",
+    signIdToken: (p: { userId: string; clientId: string; nonce?: string | null }) => {
+      idTokenCalls.push(p);
+      return `id-token:${p.userId}${p.nonce ? `:${p.nonce}` : ""}`;
+    },
+  };
   const auditLogService: any = { record: async () => {} };
 
   const service = new OAuthService(prisma, tokenService, sessionService, auditLogService);
-  return { service, client, codes, consents };
+  return { service, client, codes, consents, idTokenCalls };
 }
 
 test("authorize rejects a redirect_uri outside the client whitelist", async () => {
@@ -207,6 +216,8 @@ test("exchangeCodeForToken mints tokens for a valid code and correct PKCE verifi
   assert.equal(token.accessToken, "access");
   assert.equal(token.refreshToken, "refresh");
   assert.equal(token.scope, "identity");
+  // 非 openid scope 不签发 id_token。
+  assert.equal(token.idToken, undefined);
   assert.equal(codes[issued.code].usedAt !== null, true, "code is marked single-use");
 });
 
@@ -301,4 +312,90 @@ test("createClient rejects a duplicate clientId", async () => {
       }),
     (err: any) => err.getResponse?.().error === "invalid_client",
   );
+});
+
+// ---------------------------------------------------------------------------
+// OIDC 阶段 2：openid scope + nonce + id_token（ADR-039）
+// ---------------------------------------------------------------------------
+
+test("authorize requires a nonce when the openid scope is requested", async () => {
+  const { service } = buildServices({ scopes: ["openid", "account.read"] });
+  await assert.rejects(
+    () =>
+      service.authorize({
+        userId: "user-1",
+        clientId: "client-app",
+        redirectUri: "client-app://oauth/callback",
+        scope: "openid account.read",
+        codeChallenge: S256("verifier"),
+        codeChallengeMethod: "S256",
+        state: "s",
+        // 故意不传 nonce
+      }),
+    (err: any) => err.getResponse?.().error === "invalid_request",
+  );
+});
+
+test("authorize with a standing consent persists the nonce on the issued code", async () => {
+  const { service, codes, consents } = buildServices({ scopes: ["openid", "account.read"] });
+  consents["user-1:client-app"] = {
+    userId: "user-1",
+    clientId: "client-app",
+    scopeGranted: "openid account.read",
+    revokedAt: null,
+  };
+  const result = await service.authorize({
+    userId: "user-1",
+    clientId: "client-app",
+    redirectUri: "client-app://oauth/callback",
+    scope: "openid account.read",
+    codeChallenge: S256("verifier"),
+    codeChallengeMethod: "S256",
+    state: "s",
+    nonce: "nonce-abc",
+  });
+  assert.equal(result.requireConsent, false);
+  assert.equal(codes[result.code].nonce, "nonce-abc");
+});
+
+test("approveConsent persists the nonce on the issued code", async () => {
+  const { service, codes } = buildServices({ scopes: ["openid", "account.read"] });
+  const result = await service.approveConsent({
+    userId: "user-1",
+    clientId: "client-app",
+    scope: "openid account.read",
+    redirectUri: "client-app://oauth/callback",
+    codeChallenge: S256("verifier"),
+    state: "s",
+    nonce: "nonce-xyz",
+  });
+  assert.equal(codes[result.code].nonce, "nonce-xyz");
+});
+
+test("exchangeCodeForToken returns an id_token when the granted scope includes openid", async () => {
+  const { service, idTokenCalls } = buildServices({ scopes: ["openid", "account.read"] });
+  const issued = await service.approveConsent({
+    userId: "user-1",
+    clientId: "client-app",
+    scope: "openid account.read",
+    redirectUri: "client-app://oauth/callback",
+    codeChallenge: S256("verifier"),
+    state: "s",
+    nonce: "nonce-123",
+  });
+  const token = await service.exchangeCodeForToken({
+    code: issued.code,
+    redirectUri: "client-app://oauth/callback",
+    clientId: "client-app",
+    codeVerifier: "verifier",
+    ipAddress: "127.0.0.1",
+    userAgent: "test",
+  });
+  assert.equal(typeof token.idToken, "string");
+  assert.equal(idTokenCalls.length, 1);
+  assert.deepEqual(idTokenCalls[0], {
+    userId: "user-1",
+    clientId: "client-app",
+    nonce: "nonce-123",
+  });
 });

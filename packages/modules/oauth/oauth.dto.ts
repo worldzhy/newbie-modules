@@ -139,6 +139,14 @@ export class OAuthTokenResponseDto {
 
   @ApiProperty({ type: String })
   scope!: string;
+
+  // OIDC id_token（ADR-039 阶段 2）：仅当授予 scope 含 openid 时出现在响应中。
+  // 框架会把控制器返回包进 { data } 信封并保持 camelCase，即 data.idToken。
+  @ApiPropertyOptional({
+    type: String,
+    description: "OIDC id_token (JWT, RS256); present only when the granted scope includes openid",
+  })
+  idToken?: string;
 }
 
 /** RFC 7009 revoke request. The body token is the refresh token to invalidate. */

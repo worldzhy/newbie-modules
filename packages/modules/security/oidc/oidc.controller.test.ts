@@ -54,10 +54,11 @@ test("discovery derives absolute endpoints from the issuer", () => {
   assert.deepEqual(configuration.code_challenge_methods_supported, ["S256"]);
   assert.deepEqual(configuration.token_endpoint_auth_methods_supported, ["none"]);
   assert.deepEqual(configuration.id_token_signing_alg_values_supported, ["RS256"]);
-  // Phase 2 adds the openid scope and the userinfo endpoint; phase 1 must not
-  // advertise either.
-  assert.deepEqual(configuration.scopes_supported, ["account.read"]);
-  assert.equal("userinfo_endpoint" in configuration, false);
+  // 阶段 2（ADR-039）：discovery 必须声明 openid scope、userinfo 端点与支持的 claims。
+  assert.deepEqual(configuration.scopes_supported, ["openid", "account.read"]);
+  assert.equal(configuration.userinfo_endpoint, "https://api.example.test/userinfo");
+  assert.ok(configuration.claims_supported.includes("sub"));
+  assert.ok(configuration.claims_supported.includes("nonce"));
 });
 
 test("a missing issuer fails closed instead of serving relative endpoints", () => {

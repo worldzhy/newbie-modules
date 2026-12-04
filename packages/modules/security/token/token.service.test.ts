@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { UnauthorizedException } from "@nestjs/common";
-import { decode, sign } from "jsonwebtoken";
+import { decode, sign, verify } from "jsonwebtoken";
 import { AccessTokenKeyConfig } from "./access-token-keyring";
 import { TokenService } from "./token.service";
 
@@ -46,6 +46,8 @@ function buildTokenService(
       },
       userRefresh: { secret: refreshSecret },
     }),
+    // signIdToken 运行时读取 issuer（ADR-039 阶段 2）。
+    get: (path: string) => (path === "modules.security.oidc.issuer" ? "https://api.example.test" : undefined),
   };
   return new TokenService(config as never);
 }
@@ -169,4 +171,55 @@ test("a missing access-token private key fails at construction", () => {
 
 test("a missing access-token kid fails at construction", () => {
   assert.throws(() => buildTokenService(undefined, { kid: "" }), /userAccess\.kid must be set/);
+});
+
+// ---------------------------------------------------------------------------
+// OIDC 阶段 2：id_token 签发（ADR-039）
+// ---------------------------------------------------------------------------
+
+test("an OIDC id_token is RS256, carries sub/aud/iss/nonce and verifies with the public key", () => {
+  const tokenService = buildTokenService();
+  const idToken = tokenService.signIdToken({ userId: "user-1", clientId: "ledger", nonce: "nonce-1" });
+
+  const decoded = decode(idToken, { complete: true }) as {
+    header: { alg: string; kid: string };
+    payload: { sub: string; aud: string; iss: string; nonce?: string; exp?: number; iat?: number };
+  };
+  assert.equal(decoded.header.alg, "RS256");
+  assert.equal(decoded.header.kid, "test-1");
+  // sub 必须是终端用户 id（不是 token 类型常量）——OIDC Core 硬性要求。
+  assert.equal(decoded.payload.sub, "user-1");
+  assert.equal(decoded.payload.aud, "ledger");
+  assert.equal(decoded.payload.iss, "https://api.example.test");
+  assert.equal(decoded.payload.nonce, "nonce-1");
+  assert.ok(decoded.payload.exp, "id_token 必须携带 exp");
+  assert.ok(decoded.payload.iat, "id_token 必须携带 iat");
+
+  // 依赖方正是用公钥（JWKS）这样验签的。
+  const publicKey = createPublicKey(CURRENT.publicKey);
+  const verified = verify(idToken, publicKey, { algorithms: ["RS256"] }) as { sub: string };
+  assert.equal(verified.sub, "user-1");
+});
+
+test("an OIDC id_token omits the nonce claim when none is supplied", () => {
+  const tokenService = buildTokenService();
+  const idToken = tokenService.signIdToken({ userId: "user-1", clientId: "ledger" });
+  const payload = decode(idToken) as { nonce?: string };
+  assert.equal("nonce" in payload, false);
+});
+
+test("signIdToken fails closed when the issuer is not configured", () => {
+  const config = {
+    getOrThrow: () => ({
+      defaultSecret: DEFAULT_SECRET,
+      userAccess: { kid: "test-1", privateKey: CURRENT.privateKey, retiredPublicKeys: "" },
+      userRefresh: { secret: "b".repeat(40) },
+    }),
+    get: () => undefined,
+  };
+  const tokenService = new TokenService(config as never);
+  assert.throws(
+    () => tokenService.signIdToken({ userId: "user-1", clientId: "ledger" }),
+    /modules\.security\.oidc\.issuer is required/,
+  );
 });

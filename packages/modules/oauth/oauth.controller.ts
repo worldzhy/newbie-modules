@@ -127,6 +127,7 @@ export class OAuthController {
     @Query("code_challenge") codeChallenge: string,
     @Query("code_challenge_method") codeChallengeMethod: string,
     @Query("state") state: string,
+    @Query("nonce") nonce?: string,
   ) {
     // NoGuard() lets unlogged browsers reach this handler. We manually
     // extract the access token from the Authorization header or the
@@ -161,6 +162,7 @@ export class OAuthController {
       codeChallenge,
       codeChallengeMethod,
       state,
+      nonce,
     });
 
     if (!result.requireConsent) {
@@ -179,6 +181,8 @@ export class OAuthController {
       code_challenge: codeChallenge ?? "",
       code_challenge_method: codeChallengeMethod ?? "",
       state: state ?? "",
+      // OIDC nonce 透传给 consent 页，由其在 approveConsent 时回传（ADR-039 阶段 2）。
+      nonce: nonce ?? "",
     });
     return res.redirect(302, `${frontendUrl}/oauth/consent?${params.toString()}`);
   }
@@ -201,6 +205,8 @@ export class OAuthController {
       redirectUri: string;
       codeChallenge: string;
       state: string;
+      // OIDC nonce 由 consent 页回传（ADR-039 阶段 2）。
+      nonce?: string;
     },
   ) {
     const result = await this.oauthService.approveConsent({

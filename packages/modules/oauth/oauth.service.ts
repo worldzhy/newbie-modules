@@ -28,6 +28,8 @@ export type AuthorizeChallenge = {
   requireConsent: true;
   client: OAuthClient;
   requestedScope: string;
+  // OIDC nonce 需随 consent 页重定向透传给 approveConsent（ADR-039 阶段 2）。
+  nonce?: string;
 };
 
 /** Shape returned to the controller when authorize can redirect immediately. */
@@ -177,6 +179,7 @@ export class OAuthService {
     codeChallenge: string;
     codeChallengeMethod: string;
     state: string;
+    nonce?: string;
   }): Promise<AuthorizeChallenge | AuthorizeRedirect> {
     const client = await this.getActiveClient(params.clientId);
 
@@ -193,6 +196,15 @@ export class OAuthService {
       throw new BadRequestException({
         error: "invalid_scope",
         error_description: `scope(s) outside client whitelist: ${scopeOutsideWhitelist.join(" ")}`,
+      });
+    }
+
+    // OIDC（ADR-039 阶段 2）：请求 openid scope 时必须携带 nonce，用于在
+    // id_token 中回传以防重放。非 openid 流程下 nonce 可缺省。
+    if (requestedScopeSet.includes("openid") && !params.nonce) {
+      throw new BadRequestException({
+        error: "invalid_request",
+        error_description: "nonce is required when requesting the openid scope",
       });
     }
 
@@ -215,11 +227,12 @@ export class OAuthService {
         scope: params.scope,
         redirectUri: params.redirectUri,
         codeChallenge: params.codeChallenge,
+        nonce: params.nonce,
       });
       return { requireConsent: false, redirectUri: params.redirectUri, code, state: params.state };
     }
 
-    return { requireConsent: true, client, requestedScope: params.scope };
+    return { requireConsent: true, client, requestedScope: params.scope, nonce: params.nonce };
   }
 
   /**
@@ -233,6 +246,7 @@ export class OAuthService {
     redirectUri: string;
     codeChallenge: string;
     state: string;
+    nonce?: string;
   }): Promise<AuthorizeRedirect> {
     const client = await this.getActiveClient(params.clientId);
     if (!client.redirectUris.includes(params.redirectUri)) {
@@ -260,6 +274,7 @@ export class OAuthService {
       scope: grantedScope,
       redirectUri: params.redirectUri,
       codeChallenge: params.codeChallenge,
+      nonce: params.nonce,
     });
     return { requireConsent: false, redirectUri: params.redirectUri, code, state: params.state };
   }
@@ -270,6 +285,7 @@ export class OAuthService {
     scope: string;
     redirectUri: string;
     codeChallenge: string;
+    nonce?: string;
   }): Promise<string> {
     const code = randomBytes(32).toString("hex");
     await this.prisma.oAuthAuthorizationCode.create({
@@ -280,6 +296,8 @@ export class OAuthService {
         codeChallenge: params.codeChallenge,
         codeChallengeMethod: PKCE_METHOD_S256,
         scope: params.scope,
+        // OIDC nonce 透传：非 openid 流程写 NULL（ADR-039 阶段 2）。
+        nonce: params.nonce ?? null,
         redirectUri: params.redirectUri,
         expiresAt: new Date(Date.now() + CODE_TTL_MS),
       },
@@ -298,7 +316,14 @@ export class OAuthService {
     codeVerifier: string;
     ipAddress: string;
     userAgent: string;
-  }): Promise<{ accessToken: string; refreshToken: string; expiresIn: number; scope: string }> {
+  }): Promise<{
+    accessToken: string;
+    refreshToken: string;
+    expiresIn: number;
+    scope: string;
+    // 仅当授予 scope 含 openid 时签发并返回（ADR-039 阶段 2）。
+    idToken?: string;
+  }> {
     const oauthError = (description: string) =>
       new BadRequestException({ error: "invalid_grant", error_description: description });
 
@@ -366,11 +391,23 @@ export class OAuthService {
 
     // RFC 6749 §5.1: `expires_in` is the lifetime in seconds. The config stores
     // a human "10m" string, so we convert it.
+    const grantedScopes = codeRow.scope.split(/\s+/).filter(Boolean);
+    // OIDC（ADR-039 阶段 2）：授予 scope 含 openid 时签发 id_token，claims 中的
+    // nonce 取自授权码记录，依赖方回调时比对以防护重放。
+    const idToken = grantedScopes.includes("openid")
+      ? this.tokenService.signIdToken({
+          userId: codeRow.userId,
+          clientId: codeRow.clientId,
+          nonce: codeRow.nonce,
+        })
+      : undefined;
+
     return {
       accessToken: session.accessToken,
       refreshToken: session.refreshToken,
       expiresIn: 600, // SECURITY_TOKEN_EXPIRES_IN.userAccess ("10m") in seconds
       scope: codeRow.scope,
+      ...(idToken ? { idToken } : {}),
     };
   }
 

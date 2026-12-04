@@ -58,6 +58,9 @@ model OAuthAuthorizationCode {
   // The scope subset actually granted (intersection of requested with the
   // client whitelist). Carried into the minted Session row.
   scope               String
+  // OIDC `nonce` 透传自 authorize 请求，签发 id_token 时写入 nonce claim
+  // （ADR-039 阶段 2）。非 openid scope 的授权码此处为 NULL。
+  nonce               String?
   // The redirect_uri used at authorize time. Token exchange must present
   // the identical value.
   redirectUri         String

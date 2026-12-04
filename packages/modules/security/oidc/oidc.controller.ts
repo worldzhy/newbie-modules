@@ -9,6 +9,7 @@ export interface OpenIdConfiguration {
   issuer: string;
   authorization_endpoint: string;
   token_endpoint: string;
+  userinfo_endpoint: string;
   revocation_endpoint: string;
   jwks_uri: string;
   scopes_supported: string[];
@@ -17,6 +18,7 @@ export interface OpenIdConfiguration {
   token_endpoint_auth_methods_supported: string[];
   code_challenge_methods_supported: string[];
   id_token_signing_alg_values_supported: string[];
+  claims_supported: string[];
 }
 
 /**
@@ -27,8 +29,8 @@ export interface OpenIdConfiguration {
  * entry points it is given. Both are unauthenticated by definition — a client
  * fetches them before it holds any credential.
  *
- * Only facts that are true today are advertised: `openid` / `id_token` /
- * `userinfo` arrive with the next phase, so they are not listed yet.
+ * 阶段 2（ADR-039）起：`openid` scope、`id_token`（RS256）与 `userinfo`
+ * 端点已上线，discovery 如实声明。
  */
 @ApiExcludeController()
 @Controller(".well-known")
@@ -59,14 +61,16 @@ export class OidcController {
       issuer: this.issuer,
       authorization_endpoint: `${this.issuer}/oauth/authorize`,
       token_endpoint: `${this.issuer}/oauth/token`,
+      userinfo_endpoint: `${this.issuer}/userinfo`,
       revocation_endpoint: `${this.issuer}/oauth/revoke`,
       jwks_uri: `${this.issuer}/.well-known/jwks.json`,
-      scopes_supported: ["account.read"],
+      scopes_supported: ["openid", "account.read"],
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       token_endpoint_auth_methods_supported: ["none"],
       code_challenge_methods_supported: ["S256"],
       id_token_signing_alg_values_supported: ["RS256"],
+      claims_supported: ["sub", "iss", "aud", "exp", "iat", "nonce", "email", "name"],
     };
   }
 

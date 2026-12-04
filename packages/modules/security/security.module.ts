@@ -3,6 +3,7 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 
 import { CookieModule } from "./cookie/cookie.module";
 import { OidcController } from "./oidc/oidc.controller";
+import { OidcUserinfoController } from "./oidc/oidc-userinfo.controller";
 import { TokenModule } from "./token/token.module";
 
 import { RateLimiterGuard } from "./rate-limiter/rate-limiter.guard";
@@ -55,7 +56,7 @@ import { InstallationVerifier } from "./installation/installation-verifier";
 @Global()
 @Module({
   imports: [CookieModule, TokenModule],
-  controllers: [OidcController],
+  controllers: [OidcController, OidcUserinfoController],
   providers: [
     { provide: APP_GUARD, useClass: RateLimiterGuard }, // 1st priority guard.
     { provide: APP_GUARD, useClass: AuthenticationGuard }, // 2nd priority guard.
