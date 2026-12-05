@@ -137,7 +137,10 @@ describe("penetration-testing authorization", () => {
       level: "L4" as const,
       roeDocumentRef: "doc-1",
       requestedBy: { id: "alice", via: "session" as const },
-      validUntil: new Date("2026-12-01T00:00:00.000Z"),
+      // Relative, never a fixed date: validFrom defaults to "now", so a pinned
+      // validUntil makes this window assertion start failing the day that date
+      // passes and the ISO-8601 branch is never reached.
+      validUntil: new Date(Date.now() + 24 * 60 * 60 * 1000),
     };
 
     await assert.rejects(
