@@ -289,6 +289,13 @@ export class AuthService {
     // [step 2] Set refresh token in cookie.
     this.cookieService.set(params.response, this.cookieService.generateForRefreshToken(session.refreshToken));
 
+    // [step 2b] Keep the short-lived access_token cookie fresh across refreshes.
+    // It is set once at login and never rotated by the SPA's header-based
+    // refreshes, so without this it expires after one access-token lifetime and
+    // a later top-level browser navigation to /oauth/authorize carries no
+    // identity (ADR-084). SameSite=Lax so it rides the top-level redirect.
+    this.cookieService.set(params.response, this.cookieService.generateForAccessToken(session.accessToken));
+
     // [step 3] Return access token.
     const accessTokenInfo = this.tokenService.verifyUserAccessToken(session.accessToken);
     return {
