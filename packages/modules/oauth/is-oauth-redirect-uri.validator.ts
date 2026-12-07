@@ -7,7 +7,7 @@ import { registerDecorator, ValidationArguments, ValidationOptions } from "class
  * Accepted forms:
  * 1. Web redirects: `https://<host>/...`
  * 2. Local dev redirects: `http://localhost[:port]/...` or `http://127.0.0.1[:port]/...`
- * 3. Native app redirects: custom scheme URIs like `ledger://oauth/callback`
+ * 3. Native app redirects: custom scheme URIs like `com.example.app://oauth/callback`
  *
  * Rejected:
  * - Any URL with userinfo (`user:pass@host`) — never valid for OAuth.
@@ -80,7 +80,7 @@ export function IsOAuthRedirectUri(validationOptions?: ValidationOptions) {
           return rest.length >= 2;
         },
         defaultMessage(args: ValidationArguments): string {
-          return `"${args.value}" is not a valid OAuth redirect URI. Must be an https:// URL, http://localhost/ or http://127.0.0.1/ dev URL, or a native scheme like ledger://oauth/callback.`;
+          return `"${args.value}" is not a valid OAuth redirect URI. Must be an https:// URL, http://localhost/ or http://127.0.0.1/ dev URL, or a native scheme like com.example.app://oauth/callback.`;
         },
       },
     });

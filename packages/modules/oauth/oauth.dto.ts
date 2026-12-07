@@ -22,9 +22,9 @@ export class CreateOAuthClientDto {
   @ApiProperty({
     type: String,
     isArray: true,
-    example: ["ledger://oauth/callback", "https://app.example.com/callback"],
+    example: ["com.example.app://oauth/callback", "https://app.example.com/callback"],
     description:
-      "Allowed redirect URIs. Accepts https:// web URLs, http://localhost/ or http://127.0.0.1/ dev URLs, and native app schemes like ledger://oauth/callback. authorize rejects anything not exactly matching one entry.",
+      "Allowed redirect URIs. Accepts https:// web URLs, http://localhost/ or http://127.0.0.1/ dev URLs, and native app schemes like com.example.app://oauth/callback. authorize rejects anything not exactly matching one entry.",
   })
   @IsArray()
   @ArrayUnique()

@@ -7,7 +7,7 @@ import { CreateOAuthClientDto } from "./oauth.dto";
 
 describe("CreateOAuthClientDto.redirectUris", () => {
   const base = {
-    clientId: "ledger",
+    clientId: "client-app",
     redirectUris: [] as string[],
     scopes: ["account.read"],
   };
@@ -22,8 +22,8 @@ describe("CreateOAuthClientDto.redirectUris", () => {
     return redirectErrors?.constraints ?? {};
   }
 
-  it("accepts a native app scheme like ledger://oauth/callback", async () => {
-    const constraints = await getRedirectErrors(["ledger://oauth/callback"]);
+  it("accepts a native app scheme like com.example.app://oauth/callback", async () => {
+    const constraints = await getRedirectErrors(["com.example.app://oauth/callback"]);
     assert.deepEqual(constraints, {});
   });
 
@@ -53,7 +53,7 @@ describe("CreateOAuthClientDto.redirectUris", () => {
   });
 
   it("rejects URLs with fragments", async () => {
-    const constraints = await getRedirectErrors(["ledger://oauth/callback#fragment"]);
+    const constraints = await getRedirectErrors(["com.example.app://oauth/callback#fragment"]);
     assert.notDeepEqual(constraints, {});
   });
 
@@ -62,13 +62,16 @@ describe("CreateOAuthClientDto.redirectUris", () => {
     assert.notDeepEqual(constraints, {});
   });
 
-  it("rejects ledger: without //", async () => {
-    const constraints = await getRedirectErrors(["ledger:oauth/callback"]);
+  it("rejects a native scheme without //", async () => {
+    const constraints = await getRedirectErrors(["com.example.app:oauth/callback"]);
     assert.notDeepEqual(constraints, {});
   });
 
   it("accepts mixed web and native URIs", async () => {
-    const constraints = await getRedirectErrors(["ledger://oauth/callback", "https://app.example.com/callback"]);
+    const constraints = await getRedirectErrors([
+      "com.example.app://oauth/callback",
+      "https://app.example.com/callback",
+    ]);
     assert.deepEqual(constraints, {});
   });
 });

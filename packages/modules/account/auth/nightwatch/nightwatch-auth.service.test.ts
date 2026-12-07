@@ -9,7 +9,7 @@ import { UserStatus } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { ApprovedSubnetService } from "@modules/account/modules/approved-subnet/approved-subnet.service";
 import { AuditLogService } from "@modules/audit/audit-log.service";
-import { AuthService } from "@modules/account/auth/auth.service";
+import { AuthService, PendingApprovalException } from "@modules/account/auth/auth.service";
 import { NightwatchAuthService } from "./nightwatch-auth.service";
 
 const CLIENT_ID = "test-client";
@@ -285,6 +285,10 @@ function createLoginHarness(options: LoginHarnessOptions = {}) {
   };
   const authService = {
     issueLoginSession: async (params: any) => {
+      const createdPendingUser = createdUsers.some(
+        (user) => user.status === UserStatus.PENDING_APPROVAL && params.userId === "pending-user-1",
+      );
+      if (createdPendingUser) throw new PendingApprovalException();
       issuedSessions.push(params);
       return { token: "host-access-token", tokenExpiresInSeconds: 600 };
     },
@@ -372,23 +376,24 @@ describe("Nightwatch account linking", () => {
     assert.deepEqual(createdUsers, []);
   });
 
-  it("creates a pending host user with an unverified local email when no account is linked", async () => {
+  it("creates a pending host user without issuing a session when no account is linked", async () => {
     const { service, createdUsers, approvedSubnets, issuedSessions } = createLoginHarness();
 
-    const result = await service.loginByNightwatch(loginParams);
+    await assert.rejects(() => service.loginByNightwatch(loginParams), PendingApprovalException);
 
     assert.equal(createdUsers[0].status, UserStatus.PENDING_APPROVAL);
     assert.equal(createdUsers[0].emails.create.isVerified, false);
     assert.deepEqual(approvedSubnets, ["pending-user-1"]);
-    assert.ok("token" in result);
-    assert.equal(result.token, "host-access-token");
-    assert.equal(issuedSessions[0].userId, "pending-user-1");
+    assert.deepEqual(issuedSessions, []);
   });
 
   it("does not invent an email binding when the provider omits email", async () => {
     const { service, createdUsers, createdExternalIdentities } = createLoginHarness();
 
-    await service.loginByNightwatch({ ...loginParams, email: undefined, emailVerified: false });
+    await assert.rejects(
+      () => service.loginByNightwatch({ ...loginParams, email: undefined, emailVerified: false }),
+      PendingApprovalException,
+    );
 
     assert.equal(createdUsers[0].emails, undefined);
     assert.equal(createdExternalIdentities[0].externalAccountId, SUBJECT);

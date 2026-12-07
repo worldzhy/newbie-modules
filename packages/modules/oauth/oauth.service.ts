@@ -183,30 +183,7 @@ export class OAuthService {
   }): Promise<AuthorizeChallenge | AuthorizeRedirect> {
     const client = await this.getActiveClient(params.clientId);
 
-    if (!client.redirectUris.includes(params.redirectUri)) {
-      throw new BadRequestException({
-        error: "invalid_redirect_uri",
-        error_description: "redirect_uri is not registered for this client",
-      });
-    }
-
-    const requestedScopeSet = params.scope.split(/\s+/).filter(Boolean);
-    const scopeOutsideWhitelist = requestedScopeSet.filter((s) => !client.scopes.includes(s));
-    if (scopeOutsideWhitelist.length > 0) {
-      throw new BadRequestException({
-        error: "invalid_scope",
-        error_description: `scope(s) outside client whitelist: ${scopeOutsideWhitelist.join(" ")}`,
-      });
-    }
-
-    // OIDC（ADR-039 阶段 2）：请求 openid scope 时必须携带 nonce，用于在
-    // id_token 中回传以防重放。非 openid 流程下 nonce 可缺省。
-    if (requestedScopeSet.includes("openid") && !params.nonce) {
-      throw new BadRequestException({
-        error: "invalid_request",
-        error_description: "nonce is required when requesting the openid scope",
-      });
-    }
+    const requestedScopeSet = this.validateClientAuthorization(client, params);
 
     if (params.codeChallengeMethod !== PKCE_METHOD_S256 || !params.codeChallenge) {
       throw new BadRequestException({
@@ -249,11 +226,15 @@ export class OAuthService {
     nonce?: string;
   }): Promise<AuthorizeRedirect> {
     const client = await this.getActiveClient(params.clientId);
-    if (!client.redirectUris.includes(params.redirectUri)) {
-      throw new BadRequestException({ error: "invalid_redirect_uri" });
+    const requestedScopeSet = this.validateClientAuthorization(client, params);
+    if (!params.codeChallenge) {
+      throw new BadRequestException({
+        error: "invalid_request",
+        error_description: "S256 PKCE code_challenge is required",
+      });
     }
 
-    const grantedScope = params.scope.trim();
+    const grantedScope = requestedScopeSet.join(" ");
     await this.prisma.oAuthConsent.upsert({
       where: { userId_clientId: { userId: params.userId, clientId: client.clientId } },
       create: { userId: params.userId, clientId: client.clientId, scopeGranted: grantedScope },
@@ -277,6 +258,36 @@ export class OAuthService {
       nonce: params.nonce,
     });
     return { requireConsent: false, redirectUri: params.redirectUri, code, state: params.state };
+  }
+
+  private validateClientAuthorization(
+    client: OAuthClient,
+    params: { redirectUri: string; scope: string; nonce?: string },
+  ): string[] {
+    if (!client.redirectUris.includes(params.redirectUri)) {
+      throw new BadRequestException({
+        error: "invalid_redirect_uri",
+        error_description: "redirect_uri is not registered for this client",
+      });
+    }
+
+    const requestedScopeSet = params.scope.split(/\s+/).filter(Boolean);
+    const scopeOutsideWhitelist = requestedScopeSet.filter((scope) => !client.scopes.includes(scope));
+    if (scopeOutsideWhitelist.length > 0) {
+      throw new BadRequestException({
+        error: "invalid_scope",
+        error_description: `scope(s) outside client whitelist: ${scopeOutsideWhitelist.join(" ")}`,
+      });
+    }
+
+    if (requestedScopeSet.includes("openid") && !params.nonce) {
+      throw new BadRequestException({
+        error: "invalid_request",
+        error_description: "nonce is required when requesting the openid scope",
+      });
+    }
+
+    return requestedScopeSet;
   }
 
   private async issueCode(params: {

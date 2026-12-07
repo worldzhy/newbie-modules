@@ -173,6 +173,63 @@ test("authorize rejects a scope outside the client whitelist", async () => {
   );
 });
 
+test("approveConsent rejects a scope outside the client whitelist without writing state", async () => {
+  const { service, consents, codes, auditRecords } = buildServices();
+  await assert.rejects(
+    () =>
+      service.approveConsent({
+        userId: "user-1",
+        clientId: "client-app",
+        redirectUri: "client-app://oauth/callback",
+        scope: "identity admin",
+        codeChallenge: S256("verifier"),
+        state: "s",
+      }),
+    (err: any) => err.getResponse?.().error === "invalid_scope",
+  );
+  assert.deepEqual(consents, {});
+  assert.deepEqual(codes, {});
+  assert.deepEqual(auditRecords, []);
+});
+
+test("approveConsent requires a nonce for the openid scope", async () => {
+  const { service, consents, codes } = buildServices({ scopes: ["openid"] });
+  await assert.rejects(
+    () =>
+      service.approveConsent({
+        userId: "user-1",
+        clientId: "client-app",
+        redirectUri: "client-app://oauth/callback",
+        scope: "openid",
+        codeChallenge: S256("verifier"),
+        state: "s",
+      }),
+    (err: any) =>
+      err.getResponse?.().error === "invalid_request" &&
+      err.getResponse?.().error_description === "nonce is required when requesting the openid scope",
+  );
+  assert.deepEqual(consents, {});
+  assert.deepEqual(codes, {});
+});
+
+test("approveConsent requires a PKCE challenge", async () => {
+  const { service, consents, codes } = buildServices();
+  await assert.rejects(
+    () =>
+      service.approveConsent({
+        userId: "user-1",
+        clientId: "client-app",
+        redirectUri: "client-app://oauth/callback",
+        scope: "identity",
+        codeChallenge: "",
+        state: "s",
+      }),
+    (err: any) => err.getResponse?.().error === "invalid_request",
+  );
+  assert.deepEqual(consents, {});
+  assert.deepEqual(codes, {});
+});
+
 test("authorize requires an S256 PKCE challenge", async () => {
   const { service } = buildServices();
   await assert.rejects(
