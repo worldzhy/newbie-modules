@@ -2,7 +2,6 @@ import { Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { createHash, randomBytes } from "crypto";
 import { Response } from "express";
-import { createRemoteJWKSet, jwtVerify } from "jose";
 import { UserStatus } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
@@ -28,7 +27,6 @@ interface NightwatchDiscovery {
   authorization_endpoint: string;
   token_endpoint: string;
   userinfo_endpoint: string;
-  jwks_uri: string;
 }
 
 interface NightwatchIdentity {
@@ -40,7 +38,6 @@ interface NightwatchIdentity {
 interface NightwatchTokenEnvelope {
   data?: {
     accessToken?: string;
-    idToken?: string;
   };
 }
 
@@ -64,12 +61,11 @@ export function parseNightwatchOAuthTransaction(value: unknown): NightwatchOAuth
   }
 }
 
-/** Nightwatch OAuth/OIDC relying-party adapter using Authorization Code + PKCE. */
+/** Nightwatch OAuth relying-party adapter using Authorization Code + PKCE. */
 @Injectable()
 export class NightwatchAuthService {
   private readonly logger = new Logger(NightwatchAuthService.name);
   private discoveryPromise?: Promise<NightwatchDiscovery>;
-  private remoteKeys?: { jwksUri: string; keys: ReturnType<typeof createRemoteJWKSet> };
 
   constructor(
     private readonly config: ConfigService,
@@ -114,7 +110,7 @@ export class NightwatchAuthService {
     return { authorizeUrl: authorizeUrl.toString(), transaction };
   }
 
-  /** Exchange the code and establish identity exclusively from verified OIDC claims. */
+  /** Exchange the code and establish identity from the access token's userinfo response. */
   async exchangeCodeForIdentity(
     code: string,
     transaction: NightwatchOAuthTransaction,
@@ -135,22 +131,8 @@ export class NightwatchAuthService {
       });
       const envelope = (await tokenResponse.json()) as NightwatchTokenEnvelope;
       const accessToken = envelope.data?.accessToken;
-      const idToken = envelope.data?.idToken;
-      if (!tokenResponse.ok || !accessToken || !idToken) {
+      if (!tokenResponse.ok || !accessToken) {
         this.logger.error(`Nightwatch token exchange failed with HTTP ${tokenResponse.status}.`);
-        return null;
-      }
-
-      if (!this.remoteKeys || this.remoteKeys.jwksUri !== discovery.jwks_uri) {
-        this.remoteKeys = { jwksUri: discovery.jwks_uri, keys: createRemoteJWKSet(new URL(discovery.jwks_uri)) };
-      }
-      const { payload } = await jwtVerify(idToken, this.remoteKeys.keys, {
-        issuer: discovery.issuer,
-        audience: this.clientId,
-        algorithms: ["RS256"],
-      });
-      if (!payload.sub || payload.nonce !== transaction.nonce) {
-        this.logger.error("Nightwatch ID token subject or nonce validation failed.");
         return null;
       }
 
@@ -159,12 +141,12 @@ export class NightwatchAuthService {
         signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
       });
       const userinfo = (await userinfoResponse.json()) as { sub?: string; email?: string; name?: string };
-      if (!userinfoResponse.ok || userinfo.sub !== payload.sub) {
+      if (!userinfoResponse.ok || !userinfo.sub) {
         this.logger.error("Nightwatch userinfo validation failed.");
         return null;
       }
       return {
-        subject: payload.sub,
+        subject: userinfo.sub,
         email: typeof userinfo.email === "string" && userinfo.email ? userinfo.email : undefined,
         displayName: typeof userinfo.name === "string" && userinfo.name ? userinfo.name : undefined,
       };
@@ -281,10 +263,9 @@ export class NightwatchAuthService {
       discovery.issuer !== this.issuer ||
       !discovery.authorization_endpoint ||
       !discovery.token_endpoint ||
-      !discovery.userinfo_endpoint ||
-      !discovery.jwks_uri
+      !discovery.userinfo_endpoint
     ) {
-      throw new Error("Nightwatch OIDC discovery is invalid or does not match the configured issuer.");
+      throw new Error("Nightwatch OAuth discovery is invalid or does not match the configured issuer.");
     }
     return discovery;
   }

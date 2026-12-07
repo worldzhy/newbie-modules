@@ -125,15 +125,20 @@ test("generate signs web and OAuth access tokens with their own audiences", asyn
     accessTokenCalls.map((call) => call.audience),
     ["nw-web", "client-app"],
   );
+  assert.equal(Object.hasOwn(db[3], "oauthClientId"), false);
+  assert.equal(Object.hasOwn(db[3], "oauthScope"), false);
   assert.equal(db[4].oauthClientId, "client-app");
   assert.equal(db[4].oauthScope, "openid account.read");
 });
 
 test("refresh rotates tokens via CAS and returns the new raw refresh token", async () => {
-  const { service, db } = buildServices();
+  const { service, db, accessTokenCalls } = buildServices();
+  delete db[1].oauthClientId;
+  delete db[1].oauthScope;
   const session = await service.refresh("old-refresh");
   assert.equal(session.refreshToken, "new-refresh");
   assert.equal(session.accessToken, "new-access");
+  assert.equal(accessTokenCalls[0].audience, "nw-web");
   // The old hash is now the previous hash; the new hash is current.
   assert.equal(db[1].refreshTokenHash, hash("new-refresh"));
   assert.equal(db[1].previousRefreshTokenHash, hash("old-refresh"));

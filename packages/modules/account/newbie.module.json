@@ -57,7 +57,6 @@
       "@larksuiteoapi/node-sdk": "^1.59.0",
       "@nestjs/passport": "latest",
       "ip-anonymize": "latest",
-      "jose": "^6.3.0",
       "otplib": "latest",
       "passport": "latest",
       "passport-custom": "latest",

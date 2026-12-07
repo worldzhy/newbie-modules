@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { createServer, Server } from "node:http";
 import { AddressInfo } from "node:net";
 import { ConfigService } from "@nestjs/config";
-import { exportJWK, generateKeyPair, JWK, SignJWT } from "jose";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { ApprovedSubnetService } from "@modules/account/modules/approved-subnet/approved-subnet.service";
 import { AuditLogService } from "@modules/audit/audit-log.service";
@@ -13,22 +12,15 @@ import { NightwatchAuthService } from "./nightwatch-auth.service";
 const CLIENT_ID = "test-client";
 const CALLBACK_URL = "http://127.0.0.1:3100/auth/login-by-nightwatch/redirect";
 
-describe("Nightwatch OAuth/OIDC relying party", () => {
+describe("Nightwatch OAuth relying party", () => {
   let server: Server;
   let issuer: string;
-  let privateKey: CryptoKey;
-  let publicJwk: JWK;
-  let signedNonce: string;
-  let tokenAudience = CLIENT_ID;
-  let userinfoSubject = "nightwatch-user-1";
+  let returnAccessToken = true;
+  let userinfoSubject: string | undefined = "nightwatch-user-1";
   let tokenRequestBody = "";
   let userinfoAuthorization = "";
 
   before(async () => {
-    const keyPair = await generateKeyPair("RS256");
-    privateKey = keyPair.privateKey;
-    publicJwk = { ...(await exportJWK(keyPair.publicKey)), kid: "test-key", alg: "RS256", use: "sig" };
-
     server = createServer(async (request, response) => {
       if (request.url === "/.well-known/openid-configuration") {
         response.setHeader("content-type", "application/json");
@@ -38,29 +30,22 @@ describe("Nightwatch OAuth/OIDC relying party", () => {
             authorization_endpoint: `${issuer}/oauth/authorize`,
             token_endpoint: `${issuer}/oauth/token`,
             userinfo_endpoint: `${issuer}/userinfo`,
-            jwks_uri: `${issuer}/.well-known/jwks.json`,
           }),
         );
-        return;
-      }
-      if (request.url === "/.well-known/jwks.json") {
-        response.setHeader("content-type", "application/json");
-        response.end(JSON.stringify({ keys: [publicJwk] }));
         return;
       }
       if (request.url === "/oauth/token" && request.method === "POST") {
         let body = "";
         for await (const chunk of request) body += chunk;
         tokenRequestBody = body;
-        const idToken = await new SignJWT({ sub: "nightwatch-user-1", nonce: signedNonce })
-          .setProtectedHeader({ alg: "RS256", kid: "test-key" })
-          .setIssuer(issuer)
-          .setAudience(tokenAudience)
-          .setIssuedAt()
-          .setExpirationTime("5m")
-          .sign(privateKey);
         response.setHeader("content-type", "application/json");
-        response.end(JSON.stringify({ code: 0, error: null, data: { accessToken: "upstream-access-token", idToken } }));
+        response.end(
+          JSON.stringify({
+            code: 0,
+            error: null,
+            data: { accessToken: returnAccessToken ? "upstream-access-token" : undefined },
+          }),
+        );
         return;
       }
       if (request.url === "/userinfo") {
@@ -96,12 +81,11 @@ describe("Nightwatch OAuth/OIDC relying party", () => {
     );
   }
 
-  it("uses PKCE and establishes identity from verified ID token and matching userinfo", async () => {
+  it("uses PKCE and establishes identity from access-token userinfo without an ID token", async () => {
+    returnAccessToken = true;
+    userinfoSubject = "nightwatch-user-1";
     const service = createService();
     const { authorizeUrl, transaction } = await service.createAuthorizationRequest();
-    signedNonce = transaction.nonce;
-    tokenAudience = CLIENT_ID;
-    userinfoSubject = "nightwatch-user-1";
     const authorization = new URL(authorizeUrl);
 
     assert.equal(authorization.origin + authorization.pathname, `${issuer}/oauth/authorize`);
@@ -128,32 +112,20 @@ describe("Nightwatch OAuth/OIDC relying party", () => {
     assert.equal(userinfoAuthorization, "Bearer upstream-access-token");
   });
 
-  it("rejects an ID token with an unexpected nonce", async () => {
+  it("rejects a token response without an access token", async () => {
+    returnAccessToken = false;
+    userinfoSubject = "nightwatch-user-1";
     const service = createService();
     const { transaction } = await service.createAuthorizationRequest();
-    signedNonce = "different-nonce";
-    tokenAudience = CLIENT_ID;
-    userinfoSubject = "nightwatch-user-1";
 
     assert.equal(await service.exchangeCodeForIdentity("one-time-code", transaction), null);
   });
 
-  it("rejects an ID token issued to another client", async () => {
+  it("rejects userinfo without a subject", async () => {
+    returnAccessToken = true;
+    userinfoSubject = undefined;
     const service = createService();
     const { transaction } = await service.createAuthorizationRequest();
-    signedNonce = transaction.nonce;
-    tokenAudience = "another-client";
-    userinfoSubject = "nightwatch-user-1";
-
-    assert.equal(await service.exchangeCodeForIdentity("one-time-code", transaction), null);
-  });
-
-  it("rejects userinfo belonging to another subject", async () => {
-    const service = createService();
-    const { transaction } = await service.createAuthorizationRequest();
-    signedNonce = transaction.nonce;
-    tokenAudience = CLIENT_ID;
-    userinfoSubject = "another-user";
 
     assert.equal(await service.exchangeCodeForIdentity("one-time-code", transaction), null);
   });

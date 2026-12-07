@@ -80,8 +80,11 @@ export class SessionService {
         timezone: location?.location?.time_zone,
         countryCode: location?.country?.iso_code,
         userAgent: params.userAgent,
-        oauthClientId: params.oauthClientId,
-        oauthScope: params.oauthScope,
+        // OAuth is optional. Only its authorization flow supplies these columns;
+        // hosts without the oauth module do not have them in Prisma's Session model.
+        ...(params.oauthClientId !== undefined || params.oauthScope !== undefined
+          ? { oauthClientId: params.oauthClientId, oauthScope: params.oauthScope }
+          : {}),
         browser: `${ua.getBrowser().name ?? ""} ${ua.getBrowser().version ?? ""}`.trim() || undefined,
         operatingSystem:
           `${ua.getOS().name ?? ""} ${ua.getOS().version ?? ""}`.replace("Mac OS", "macOS").trim() || undefined,
@@ -219,7 +222,7 @@ export class SessionService {
     return matched;
   }
 
-  private mintAccessToken(session: { id: number; userId: string; oauthClientId: string | null }) {
+  private mintAccessToken(session: { id: number; userId: string; oauthClientId?: string | null }) {
     return this.tokenService.signUserAccessToken({
       userId: session.userId,
       sessionId: session.id,

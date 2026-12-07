@@ -14,7 +14,7 @@ import {
   parseNightwatchOAuthTransaction,
 } from "@modules/account/auth/nightwatch/nightwatch-auth.service";
 
-/** Browser login through Nightwatch OAuth/OIDC Authorization Code + PKCE. */
+/** Browser login through Nightwatch OAuth Authorization Code + PKCE. */
 @ApiTags("Account / Auth")
 @Controller("auth")
 export class LoginByNightwatchController {
