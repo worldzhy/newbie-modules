@@ -39,6 +39,9 @@ export class ScopeGuard implements CanActivate {
     const req = context.switchToHttp().getRequest<UserRequest>();
     const user = req.user;
 
+    // Installation-token routes authenticate req.installation instead of req.user.
+    if (!user) return true;
+
     // Web 会话不是 OAuth 客户端，不受 scope 限制。
     if (user.oauthScope === null || user.oauthScope === undefined) {
       return true;

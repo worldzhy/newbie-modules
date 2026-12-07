@@ -36,6 +36,16 @@ test("public routes pass before reading an unauthenticated request user", async 
   assert.equal(await guard.canActivate(context), true);
 });
 
+test("installation-token routes pass without a request user", async () => {
+  const guard = buildGuard({});
+  const context = {
+    getHandler: () => () => undefined,
+    getClass: () => class {},
+    switchToHttp: () => ({ getRequest: () => ({ installation: { id: "installation-1" } }) }),
+  } as unknown as ExecutionContext;
+  assert.equal(await guard.canActivate(context), true);
+});
+
 test("web sessions pass without an OAuth scope declaration", async () => {
   const guard = buildGuard({});
   assert.equal(await guard.canActivate(contextWithScope(null)), true);
