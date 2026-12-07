@@ -164,7 +164,7 @@ export class NightwatchAuthService {
             error_description: "A verified upstream email is required before linking this existing account.",
           });
         }
-        user = await this.prisma.$transaction(async (transaction) => {
+        const linkedUser = await this.prisma.$transaction(async (transaction) => {
           await transaction.accountExternalIdentity.create({
             data: {
               userId: existing.id,
@@ -178,6 +178,7 @@ export class NightwatchAuthService {
             data: { name: existing.name ?? displayName ?? undefined },
           });
         });
+        user = linkedUser;
       }
     }
 
@@ -212,14 +213,15 @@ export class NightwatchAuthService {
       });
       throw inactiveAccountError();
     } else {
+      const currentUser = user!;
       await this.prisma.$transaction(async (transaction) => {
         await transaction.accountExternalIdentity.update({
           where: { platform_externalAccountId: { platform: NIGHTWATCH_PLATFORM, externalAccountId: subject } },
           data: { displayName },
         });
         await transaction.user.update({
-          where: { id: user.id },
-          data: { name: user.name ?? displayName ?? undefined },
+          where: { id: currentUser.id },
+          data: { name: currentUser.name ?? displayName ?? undefined },
         });
       });
     }

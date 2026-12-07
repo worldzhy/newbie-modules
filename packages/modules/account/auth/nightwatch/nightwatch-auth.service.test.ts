@@ -329,6 +329,7 @@ describe("Nightwatch account linking", () => {
 
     const result = await service.loginByNightwatch(loginParams);
 
+    assert.ok("token" in result);
     assert.equal(result.token, "host-access-token");
     assert.equal(createdExternalIdentities[0].externalAccountId, SUBJECT);
     assert.equal(issuedSessions[0].userId, "host-user-1");
@@ -357,6 +358,7 @@ describe("Nightwatch account linking", () => {
       emailVerified: false,
     });
 
+    assert.ok("token" in result);
     assert.equal(result.token, "host-access-token");
     assert.equal(issuedSessions[0].userId, linkedUser.id);
     assert.deepEqual(createdUsers, []);
@@ -370,6 +372,7 @@ describe("Nightwatch account linking", () => {
     assert.equal(createdUsers[0].status, UserStatus.PENDING_APPROVAL);
     assert.equal(createdUsers[0].emails.create.isVerified, false);
     assert.deepEqual(approvedSubnets, ["pending-user-1"]);
+    assert.ok("token" in result);
     assert.equal(result.token, "host-access-token");
     assert.equal(issuedSessions[0].userId, "pending-user-1");
   });
