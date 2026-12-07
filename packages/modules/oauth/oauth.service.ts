@@ -488,25 +488,36 @@ export class OAuthService {
   }
 
   /**
-   * RFC 7009 revoke: invalidate the session named by a presented refresh
-   * token. The caller is authenticated by the bearer access token (guard), so
-   * we only need to resolve and delete the session holding this refresh token.
+   * RFC 7009 public-client revoke. Unknown tokens and tokens owned by another
+   * client are indistinguishable and never delete a session. The audit actor is
+   * resolved from the matched session, not from an additional bearer token.
    */
-  async revokeToken(params: { refreshToken: string; actorId: string; ipAddress?: string; userAgent?: string }) {
-    const matched = await this.sessionService.revokeByRefreshToken(params.refreshToken, {
-      allowPrevious: true,
-      auditReason: "oauth_revoke",
+  async revokeToken(params: { refreshToken: string; clientId: string; ipAddress?: string; userAgent?: string }) {
+    const tokenHash = this.tokenService.hashToken(params.refreshToken);
+    const session = await this.prisma.session.findFirst({
+      where: { OR: [{ refreshTokenHash: tokenHash }, { previousRefreshTokenHash: tokenHash }] },
+      select: { id: true, userId: true, oauthClientId: true, refreshTokenHash: true },
     });
-    await this.auditLogService.record(AuditEvent.OAUTH_TOKEN_REVOKED, {
+    if (!session || session.oauthClientId !== params.clientId) return;
+
+    await this.sessionService.revokeSession(session.id);
+    const matched = session.refreshTokenHash === tokenHash ? "current" : "previous";
+    await this.auditLogService.record(AuditEvent.SESSION_REVOKED, {
       actorType: AuditActorType.USER,
-      actorId: params.actorId,
+      actorId: session.userId,
       resourceType: "session",
-      detail: { matched },
+      detail: { reason: "oauth_revoke", sessionId: session.id, matched },
       ipAddress: params.ipAddress,
       userAgent: params.userAgent,
     });
-    // RFC 7009: always 200 even when the token was unknown.
-    return { revoked: true };
+    await this.auditLogService.record(AuditEvent.OAUTH_TOKEN_REVOKED, {
+      actorType: AuditActorType.USER,
+      actorId: session.userId,
+      resourceType: "session",
+      detail: { matched, sessionId: session.id, clientId: params.clientId },
+      ipAddress: params.ipAddress,
+      userAgent: params.userAgent,
+    });
   }
 
   // ---------------------------------------------------------------------------

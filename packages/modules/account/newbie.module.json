@@ -58,6 +58,7 @@
       "@nestjs/passport": "latest",
       "ip-anonymize": "latest",
       "otplib": "latest",
+      "openid-client": "^6.9.1",
       "passport": "latest",
       "passport-custom": "latest",
       "passport-google-oauth20": "latest",

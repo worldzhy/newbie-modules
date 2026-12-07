@@ -11,6 +11,7 @@ import {
   Req,
   Res,
   Headers,
+  UseFilters,
 } from "@nestjs/common";
 import { Request } from "express";
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
@@ -18,7 +19,6 @@ import { Response } from "express";
 import { Prisma } from "@generated/prisma/client";
 import { PermissionAction } from "@generated/prisma/client";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
-import { AllowOAuth } from "@modules/security/authorization/scope.guard";
 import { NoGuard } from "@modules/security/authentication/public/public.decorator";
 import { UserRequest } from "@modules/security/security.interface";
 import {
@@ -29,6 +29,26 @@ import {
   RevokeOAuthTokenDto,
 } from "./oauth.dto";
 import { OAuthService } from "./oauth.service";
+import { OAuthProtocolExceptionFilter } from "./oauth-protocol.exception-filter";
+
+const TOKEN_RESPONSE_HEADERS = { "Cache-Control": "no-store", Pragma: "no-cache" } as const;
+
+function tokenResponse(result: {
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+  scope: string;
+  idToken?: string;
+}) {
+  return {
+    access_token: result.accessToken,
+    refresh_token: result.refreshToken,
+    token_type: "Bearer",
+    expires_in: result.expiresIn,
+    scope: result.scope,
+    ...(result.idToken ? { id_token: result.idToken } : {}),
+  };
+}
 
 /**
  * Two endpoint families:
@@ -223,43 +243,49 @@ export class OAuthController {
 
   /**
    * Public token endpoint (RFC 6749 §4.1.3). No guard: the one-time code +
-   * PKCE verifier authenticate the caller.
+   * PKCE verifier authenticate the caller. The wire is standard form input and
+   * raw JSON output, outside the host's business response envelope.
    */
   @NoGuard()
   @Post("oauth/token")
+  @UseFilters(OAuthProtocolExceptionFilter)
   @ApiOperation({ summary: "Token endpoint: authorization_code exchange or refresh_token rotation" })
   @ApiResponse({ type: OAuthTokenResponseDto })
   async exchangeCode(
     @Body() body: OAuthTokenRequestDto,
     @Ip() ipAddress: string,
     @Headers("user-agent") userAgent: string,
-  ): Promise<OAuthTokenResponseDto> {
-    if (body.grantType === "authorization_code") {
-      const { code, redirectUri, codeVerifier, clientId } = body;
-      if (!code || !redirectUri || !codeVerifier) {
+    @Res() response: Response,
+  ): Promise<void> {
+    response.set(TOKEN_RESPONSE_HEADERS);
+    if (body.grant_type === "authorization_code") {
+      const { code, redirect_uri, code_verifier, client_id } = body;
+      if (!code || !redirect_uri || !code_verifier) {
         throw new BadRequestException({
           error: "invalid_request",
-          error_description: "code, redirectUri and codeVerifier are required for authorization_code",
+          error_description: "code, redirect_uri and code_verifier are required for authorization_code",
         });
       }
       const result = await this.oauthService.exchangeCodeForToken({
         code,
-        redirectUri,
-        clientId,
-        codeVerifier,
+        redirectUri: redirect_uri,
+        clientId: client_id,
+        codeVerifier: code_verifier,
         ipAddress,
         userAgent,
       });
-      return { tokenType: "Bearer", ...result };
+      response.status(200).json(tokenResponse(result));
+      return;
     }
-    if (body.grantType === "refresh_token") {
+    if (body.grant_type === "refresh_token") {
       const result = await this.oauthService.refreshTokenGrant({
-        refreshToken: body.refreshToken ?? "",
-        clientId: body.clientId,
+        refreshToken: body.refresh_token ?? "",
+        clientId: body.client_id,
         ipAddress,
         userAgent,
       });
-      return { tokenType: "Bearer", ...result };
+      response.status(200).json(tokenResponse(result));
+      return;
     }
     throw new BadRequestException({
       error: "unsupported_grant_type",
@@ -267,23 +293,24 @@ export class OAuthController {
     });
   }
 
-  /** RFC 7009 revoke. The bearer access token authenticates the caller. */
-  @AllowOAuth()
-  @ApiBearerAuth()
+  /** RFC 7009 public-client revoke. Token ownership replaces bearer authentication. */
+  @NoGuard()
   @Post("oauth/revoke")
+  @UseFilters(OAuthProtocolExceptionFilter)
   @ApiOperation({ summary: "Revoke a refresh token" })
   @ApiResponse({ status: 200, description: "Token revoked (or already unknown); always succeeds per RFC 7009" })
   async revoke(
-    @Req() req: UserRequest,
     @Body() body: RevokeOAuthTokenDto,
     @Ip() ipAddress: string,
     @Headers("user-agent") userAgent: string,
-  ) {
-    return await this.oauthService.revokeToken({
+    @Res() response: Response,
+  ): Promise<void> {
+    await this.oauthService.revokeToken({
       refreshToken: body.token,
-      actorId: req.user.userId,
+      clientId: body.client_id,
       ipAddress,
       userAgent,
     });
+    response.set(TOKEN_RESPONSE_HEADERS).status(200).end();
   }
 }

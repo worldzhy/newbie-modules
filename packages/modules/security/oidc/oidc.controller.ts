@@ -16,7 +16,9 @@ export interface OpenIdConfiguration {
   scopes_supported: string[];
   response_types_supported: string[];
   grant_types_supported: string[];
+  subject_types_supported: string[];
   token_endpoint_auth_methods_supported: string[];
+  revocation_endpoint_auth_methods_supported: string[];
   code_challenge_methods_supported: string[];
   id_token_signing_alg_values_supported: string[];
   claims_supported: string[];
@@ -69,10 +71,12 @@ export class OidcController {
       scopes_supported: ["openid", "account.read"],
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
+      subject_types_supported: ["public"],
       token_endpoint_auth_methods_supported: ["none"],
+      revocation_endpoint_auth_methods_supported: ["none"],
       code_challenge_methods_supported: ["S256"],
       id_token_signing_alg_values_supported: ["RS256"],
-      claims_supported: ["sub", "iss", "aud", "exp", "iat", "nonce", "email", "name"],
+      claims_supported: ["sub", "iss", "aud", "exp", "iat", "nonce", "email", "email_verified", "name"],
     };
     response.json(configuration);
   }

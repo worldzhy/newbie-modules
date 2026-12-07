@@ -27,8 +27,29 @@ function buildServices(opts: { scopes?: string[] } = {}) {
 
   const codes: Record<string, any> = {};
   const consents: Record<string, any> = {};
+  const sessions: any[] = [
+    {
+      id: 42,
+      userId: "user-1",
+      oauthClientId: "client-app",
+      refreshTokenHash: "hash:refresh",
+      previousRefreshTokenHash: "hash:previous",
+    },
+  ];
+  const revokedIds: number[] = [];
+  const auditRecords: any[] = [];
 
   const prisma: any = {
+    session: {
+      findFirst: async ({ where }: any) => {
+        const hashes = where.OR.flatMap((condition: any) => Object.values(condition));
+        return (
+          sessions.find(
+            (session) => hashes.includes(session.refreshTokenHash) || hashes.includes(session.previousRefreshTokenHash),
+          ) ?? null
+        );
+      },
+    },
     oAuthClient: {
       findUnique: async ({ where }: any) => (where.clientId === client.clientId ? { ...client } : null),
       create: async ({ data }: any) => ({ id: 1, ...data }),
@@ -76,6 +97,11 @@ function buildServices(opts: { scopes?: string[] } = {}) {
       return { id: 42, userId: "user-1", accessToken: "access", refreshToken: "refresh" };
     },
     revokeByRefreshToken: async () => "current",
+    revokeSession: async (sessionId: number) => {
+      revokedIds.push(sessionId);
+      const index = sessions.findIndex((session) => session.id === sessionId);
+      if (index >= 0) sessions.splice(index, 1);
+    },
     // 默认拒绝：refresh grant 的用例按需覆盖为返回具体 session。
     refresh: async () => {
       throw new Error("refresh not configured for this test");
@@ -86,15 +112,31 @@ function buildServices(opts: { scopes?: string[] } = {}) {
   const idTokenCalls: Array<{ userId: string; clientId: string; nonce?: string | null }> = [];
   const tokenService: any = {
     generateRandomString: async () => "hashed-secret",
+    hashToken: (token: string) => `hash:${token}`,
     signIdToken: (p: { userId: string; clientId: string; nonce?: string | null }) => {
       idTokenCalls.push(p);
       return `id-token:${p.userId}${p.nonce ? `:${p.nonce}` : ""}`;
     },
   };
-  const auditLogService: any = { record: async () => {} };
+  const auditLogService: any = {
+    record: async (event: string, params: any) => {
+      auditRecords.push({ event, params });
+    },
+  };
 
   const service = new OAuthService(prisma, tokenService, sessionService, auditLogService);
-  return { service, client, codes, consents, idTokenCalls, sessionService, generateCalls };
+  return {
+    service,
+    client,
+    codes,
+    consents,
+    idTokenCalls,
+    sessionService,
+    generateCalls,
+    sessions,
+    revokedIds,
+    auditRecords,
+  };
 }
 
 test("authorize rejects a redirect_uri outside the client whitelist", async () => {
@@ -477,4 +519,37 @@ test("refreshTokenGrant requires a refresh token", async () => {
     () => service.refreshTokenGrant({ refreshToken: "", clientId: "client-app" }),
     (err: any) => err.getResponse?.().error === "invalid_request",
   );
+});
+
+test("revokeToken revokes an owned current or previous refresh token and audits its session actor", async () => {
+  const { service, sessions, revokedIds, auditRecords } = buildServices();
+
+  await service.revokeToken({ refreshToken: "previous", clientId: "client-app" });
+
+  assert.deepEqual(revokedIds, [42]);
+  assert.equal(sessions.length, 0);
+  assert.equal(auditRecords.length, 2);
+  assert.equal(auditRecords[0].params.actorId, "user-1");
+  assert.equal(auditRecords[0].params.detail.matched, "previous");
+  assert.equal(auditRecords[1].params.actorId, "user-1");
+});
+
+test("revokeToken treats an unknown token as success without touching sessions", async () => {
+  const { service, sessions, revokedIds, auditRecords } = buildServices();
+
+  await service.revokeToken({ refreshToken: "unknown", clientId: "client-app" });
+
+  assert.equal(sessions.length, 1);
+  assert.deepEqual(revokedIds, []);
+  assert.deepEqual(auditRecords, []);
+});
+
+test("revokeToken never deletes another client's session", async () => {
+  const { service, sessions, revokedIds, auditRecords } = buildServices();
+
+  await service.revokeToken({ refreshToken: "refresh", clientId: "other-client" });
+
+  assert.equal(sessions.length, 1);
+  assert.deepEqual(revokedIds, []);
+  assert.deepEqual(auditRecords, []);
 });

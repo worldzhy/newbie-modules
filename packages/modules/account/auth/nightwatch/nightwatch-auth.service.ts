@@ -1,6 +1,6 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { createHash, randomBytes } from "crypto";
+import type { Configuration } from "openid-client";
 import { Response } from "express";
 import { UserStatus } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
@@ -16,29 +16,24 @@ import { LoginResult } from "@modules/account/account.interface";
 const NIGHTWATCH_PLATFORM = "NIGHTWATCH";
 const HTTP_TIMEOUT_MS = 10_000;
 
+// openid-client v6 is ESM-only while newbie hosts compile to CommonJS. Keep a
+// real dynamic import after TypeScript transpilation instead of turning it into
+// require(), which cannot load this package in production.
+const importOpenIdClient = new Function("return import('openid-client')") as () => Promise<
+  typeof import("openid-client")
+>;
+
 export interface NightwatchOAuthTransaction {
   state: string;
   verifier: string;
   nonce: string;
 }
 
-interface NightwatchDiscovery {
-  issuer: string;
-  authorization_endpoint: string;
-  token_endpoint: string;
-  userinfo_endpoint: string;
-}
-
 interface NightwatchIdentity {
   subject: string;
   email?: string;
+  emailVerified: boolean;
   displayName?: string;
-}
-
-interface NightwatchTokenEnvelope {
-  data?: {
-    accessToken?: string;
-  };
 }
 
 export function parseNightwatchOAuthTransaction(value: unknown): NightwatchOAuthTransaction | null {
@@ -65,7 +60,8 @@ export function parseNightwatchOAuthTransaction(value: unknown): NightwatchOAuth
 @Injectable()
 export class NightwatchAuthService {
   private readonly logger = new Logger(NightwatchAuthService.name);
-  private discoveryPromise?: Promise<NightwatchDiscovery>;
+  private discoveryPromise?: Promise<Configuration>;
+  private openIdClientPromise?: Promise<typeof import("openid-client")>;
 
   constructor(
     private readonly config: ConfigService,
@@ -91,63 +87,49 @@ export class NightwatchAuthService {
     authorizeUrl: string;
     transaction: NightwatchOAuthTransaction;
   }> {
-    const discovery = await this.discovery();
+    const [client, configuration] = await Promise.all([this.openIdClient(), this.discovery()]);
     const transaction = {
-      state: randomBytes(32).toString("base64url"),
-      verifier: randomBytes(48).toString("base64url"),
-      nonce: randomBytes(32).toString("base64url"),
+      state: client.randomState(),
+      verifier: client.randomPKCECodeVerifier(),
+      nonce: client.randomNonce(),
     };
-    const codeChallenge = createHash("sha256").update(transaction.verifier).digest("base64url");
-    const authorizeUrl = new URL(discovery.authorization_endpoint);
-    authorizeUrl.searchParams.set("client_id", this.clientId);
-    authorizeUrl.searchParams.set("response_type", "code");
-    authorizeUrl.searchParams.set("redirect_uri", this.callbackURL);
-    authorizeUrl.searchParams.set("scope", "openid");
-    authorizeUrl.searchParams.set("code_challenge", codeChallenge);
-    authorizeUrl.searchParams.set("code_challenge_method", "S256");
-    authorizeUrl.searchParams.set("state", transaction.state);
-    authorizeUrl.searchParams.set("nonce", transaction.nonce);
+    const codeChallenge = await client.calculatePKCECodeChallenge(transaction.verifier);
+    const authorizeUrl = client.buildAuthorizationUrl(configuration, {
+      redirect_uri: this.callbackURL,
+      scope: "openid",
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+      state: transaction.state,
+      nonce: transaction.nonce,
+    });
     return { authorizeUrl: authorizeUrl.toString(), transaction };
   }
 
-  /** Exchange the code and establish identity from the access token's userinfo response. */
+  /** Validate the authorization code, ID Token and userinfo as one OIDC identity. */
   async exchangeCodeForIdentity(
     code: string,
     transaction: NightwatchOAuthTransaction,
   ): Promise<NightwatchIdentity | null> {
     try {
-      const discovery = await this.discovery();
-      const tokenResponse = await fetch(discovery.token_endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          grantType: "authorization_code",
-          code,
-          redirectUri: this.callbackURL,
-          clientId: this.clientId,
-          codeVerifier: transaction.verifier,
-        }),
-        signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+      const [client, configuration] = await Promise.all([this.openIdClient(), this.discovery()]);
+      const callbackUrl = new URL(this.callbackURL);
+      callbackUrl.searchParams.set("code", code);
+      callbackUrl.searchParams.set("state", transaction.state);
+      const tokens = await client.authorizationCodeGrant(configuration, callbackUrl, {
+        expectedState: transaction.state,
+        expectedNonce: transaction.nonce,
+        pkceCodeVerifier: transaction.verifier,
       });
-      const envelope = (await tokenResponse.json()) as NightwatchTokenEnvelope;
-      const accessToken = envelope.data?.accessToken;
-      if (!tokenResponse.ok || !accessToken) {
-        this.logger.error(`Nightwatch token exchange failed with HTTP ${tokenResponse.status}.`);
+      const claims = tokens.claims();
+      if (!claims?.sub) {
+        this.logger.error("Nightwatch ID Token validation returned no subject.");
         return null;
       }
-
-      const userinfoResponse = await fetch(discovery.userinfo_endpoint, {
-        headers: { authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
-      });
-      const userinfo = (await userinfoResponse.json()) as { sub?: string; email?: string; name?: string };
-      if (!userinfoResponse.ok || !userinfo.sub) {
-        this.logger.error("Nightwatch userinfo validation failed.");
-        return null;
-      }
+      const userinfo = await client.fetchUserInfo(configuration, tokens.access_token, claims.sub);
       return {
-        subject: userinfo.sub,
+        subject: claims.sub,
         email: typeof userinfo.email === "string" && userinfo.email ? userinfo.email : undefined,
+        emailVerified: userinfo.email_verified === true,
         displayName: typeof userinfo.name === "string" && userinfo.name ? userinfo.name : undefined,
       };
     } catch (error) {
@@ -160,12 +142,13 @@ export class NightwatchAuthService {
   async loginByNightwatch(params: {
     subject: string;
     email?: string;
+    emailVerified?: boolean;
     displayName?: string;
     ipAddress: string;
     userAgent: string;
     response: Response;
   }): Promise<LoginResult> {
-    const { subject, email, displayName, ipAddress, userAgent, response } = params;
+    const { subject, email, emailVerified, displayName, ipAddress, userAgent, response } = params;
     const linkedIdentity = await this.prisma.accountExternalIdentity.findUnique({
       where: { platform_externalAccountId: { platform: NIGHTWATCH_PLATFORM, externalAccountId: subject } },
       include: { user: true },
@@ -175,6 +158,12 @@ export class NightwatchAuthService {
     if (!user && email) {
       const existing = await this.prisma.user.findUnique({ where: { email } });
       if (existing) {
+        if (emailVerified !== true) {
+          throw new BadRequestException({
+            error: "account-linking-required",
+            error_description: "A verified upstream email is required before linking this existing account.",
+          });
+        }
         user = await this.prisma.$transaction(async (transaction) => {
           await transaction.accountExternalIdentity.create({
             data: {
@@ -245,7 +234,12 @@ export class NightwatchAuthService {
     return { token: issued.token, tokenExpiresInSeconds: issued.tokenExpiresInSeconds };
   }
 
-  private discovery(): Promise<NightwatchDiscovery> {
+  private openIdClient(): Promise<typeof import("openid-client")> {
+    this.openIdClientPromise ??= importOpenIdClient();
+    return this.openIdClientPromise;
+  }
+
+  private discovery(): Promise<Configuration> {
     this.discoveryPromise ??= this.fetchDiscovery().catch((error) => {
       this.discoveryPromise = undefined;
       throw error;
@@ -253,20 +247,15 @@ export class NightwatchAuthService {
     return this.discoveryPromise;
   }
 
-  private async fetchDiscovery(): Promise<NightwatchDiscovery> {
-    const response = await fetch(`${this.issuer}/.well-known/openid-configuration`, {
-      signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+  private async fetchDiscovery(): Promise<Configuration> {
+    const client = await this.openIdClient();
+    const issuer = new URL(this.issuer);
+    const allowLocalHttp = issuer.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(issuer.hostname);
+    const configuration = await client.discovery(issuer, this.clientId, undefined, undefined, {
+      timeout: HTTP_TIMEOUT_MS / 1000,
+      execute: [client.enableNonRepudiationChecks, ...(allowLocalHttp ? [client.allowInsecureRequests] : [])],
     });
-    const discovery = (await response.json()) as NightwatchDiscovery;
-    if (
-      !response.ok ||
-      discovery.issuer !== this.issuer ||
-      !discovery.authorization_endpoint ||
-      !discovery.token_endpoint ||
-      !discovery.userinfo_endpoint
-    ) {
-      throw new Error("Nightwatch OAuth discovery is invalid or does not match the configured issuer.");
-    }
-    return discovery;
+    configuration.timeout = HTTP_TIMEOUT_MS / 1000;
+    return configuration;
   }
 }

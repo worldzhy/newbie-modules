@@ -34,7 +34,7 @@ export class OidcUserinfoController {
 
     const user = await this.prisma.user.findUnique({
       where: { id: request.user.userId },
-      select: { id: true, email: true, name: true },
+      select: { id: true, email: true, name: true, emails: { select: { email: true, isVerified: true } } },
     });
     if (!user) {
       // 令牌仍有效但用户已不存在，按未认证处理。
@@ -44,7 +44,12 @@ export class OidcUserinfoController {
     // UserInfo 同样必须返回标准顶层 claims，不能套业务响应信封。
     response.json({
       sub: user.id,
-      ...(user.email ? { email: user.email } : {}),
+      ...(user.email
+        ? {
+            email: user.email,
+            email_verified: user.emails.some((email) => email.email === user.email && email.isVerified),
+          }
+        : {}),
       ...(user.name ? { name: user.name } : {}),
     });
   }

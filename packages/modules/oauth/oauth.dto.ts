@@ -97,18 +97,18 @@ export class OAuthClientResponseDto {
  * authenticates the caller with a one-time code + PKCE verifier, the
  * refresh_token grant with the refresh token itself, so no guard decorator is
  * attached. Grant-specific required fields are enforced per branch in the
- * controller/service, since they differ by `grantType`.
+ * controller/service, since they differ by `grant_type`.
  */
 export class OAuthTokenRequestDto {
   @ApiProperty({ type: String, example: "authorization_code", description: "authorization_code | refresh_token" })
   @IsString()
   @IsNotEmpty()
-  grantType!: string;
+  grant_type!: string;
 
   @ApiProperty({ type: String })
   @IsString()
   @IsNotEmpty()
-  clientId!: string;
+  client_id!: string;
 
   // --- authorization_code grant fields ---
   @ApiPropertyOptional({ type: String, description: "The code received at the end of the authorize flow" })
@@ -119,7 +119,7 @@ export class OAuthTokenRequestDto {
   @ApiPropertyOptional({ type: String, description: "Must be identical to the redirect_uri used at authorize time" })
   @IsString()
   @IsOptional()
-  redirectUri?: string;
+  redirect_uri?: string;
 
   @ApiPropertyOptional({
     type: String,
@@ -127,50 +127,53 @@ export class OAuthTokenRequestDto {
   })
   @IsString()
   @IsOptional()
-  codeVerifier?: string;
+  code_verifier?: string;
 
   // --- refresh_token grant field ---
   @ApiPropertyOptional({ type: String, description: "Refresh token to rotate (refresh_token grant)" })
   @IsString()
   @IsOptional()
-  refreshToken?: string;
+  refresh_token?: string;
 }
 
-/** RFC 6749 §5.1 token response. */
+/** RFC 6749 §5.1 token response, serialized as raw snake_case JSON. */
 export class OAuthTokenResponseDto {
   @ApiProperty({ type: String })
-  accessToken!: string;
+  access_token!: string;
 
   @ApiProperty({ type: String })
-  refreshToken!: string;
+  refresh_token!: string;
 
   @ApiProperty({ type: String, example: "Bearer" })
-  tokenType!: string;
+  token_type!: string;
 
   @ApiProperty({ type: Number, example: 600 })
-  expiresIn!: number;
+  expires_in!: number;
 
   @ApiProperty({ type: String })
   scope!: string;
 
-  // OIDC id_token（ADR-039 阶段 2）：仅当授予 scope 含 openid 时出现在响应中。
-  // 框架会把控制器返回包进 { data } 信封并保持 camelCase，即 data.idToken。
   @ApiPropertyOptional({
     type: String,
     description: "OIDC id_token (JWT, RS256); present only when the granted scope includes openid",
   })
-  idToken?: string;
+  id_token?: string;
 }
 
-/** RFC 7009 revoke request. The body token is the refresh token to invalidate. */
+/** RFC 7009 public-client revoke request. */
 export class RevokeOAuthTokenDto {
   @ApiProperty({ type: String })
   @IsString()
   @IsNotEmpty()
   token!: string;
 
+  @ApiProperty({ type: String })
+  @IsString()
+  @IsNotEmpty()
+  client_id!: string;
+
   @ApiPropertyOptional({ type: String, example: "refresh_token" })
   @IsString()
   @IsOptional()
-  tokenTypeHint?: string;
+  token_type_hint?: string;
 }
