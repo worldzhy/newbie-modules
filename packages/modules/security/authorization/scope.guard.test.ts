@@ -3,13 +3,15 @@ import { test } from "node:test";
 import type { ExecutionContext } from "@nestjs/common";
 import { ForbiddenException } from "@nestjs/common";
 import type { Reflector } from "@nestjs/core";
+import { IS_PUBLIC_KEY } from "../authentication/public/public.decorator";
 import { OAUTH_ALLOWED_KEY, OAUTH_SCOPE_KEY, ScopeGuard } from "./scope.guard";
 
-function buildGuard(metadata: { required?: string[]; allowed?: boolean }) {
+function buildGuard(metadata: { required?: string[]; allowed?: boolean; isPublic?: boolean }) {
   const reflector = {
     getAllAndOverride: (key: string) => {
       if (key === OAUTH_SCOPE_KEY) return metadata.required;
       if (key === OAUTH_ALLOWED_KEY) return metadata.allowed;
+      if (key === IS_PUBLIC_KEY) return metadata.isPublic;
       return undefined;
     },
   } as unknown as Reflector;
@@ -23,6 +25,16 @@ function contextWithScope(oauthScope: string | null | undefined): ExecutionConte
     switchToHttp: () => ({ getRequest: () => ({ user: { userId: "user-1", oauthScope } }) }),
   } as unknown as ExecutionContext;
 }
+
+test("public routes pass before reading an unauthenticated request user", async () => {
+  const guard = buildGuard({ isPublic: true });
+  const context = {
+    getHandler: () => () => undefined,
+    getClass: () => class {},
+    switchToHttp: () => ({ getRequest: () => ({}) }),
+  } as unknown as ExecutionContext;
+  assert.equal(await guard.canActivate(context), true);
+});
 
 test("web sessions pass without an OAuth scope declaration", async () => {
   const guard = buildGuard({});
