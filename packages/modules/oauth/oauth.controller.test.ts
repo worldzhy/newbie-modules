@@ -8,6 +8,7 @@ import { HttpResponseInterceptor } from "@devbie/newbie/interceptors/http-respon
 import { HttpExceptionFilter } from "@devbie/newbie/exception-filters/http.exception-filter";
 import { OAuthController } from "./oauth.controller";
 import { OAuthService } from "./oauth.service";
+import { OAuthTokenRequestDto, RevokeOAuthTokenDto } from "./oauth.dto";
 
 const exchanged: any[] = [];
 const refreshed: any[] = [];
@@ -46,6 +47,20 @@ describe("OAuth protocol HTTP boundary", () => {
   let baseUrl: string;
 
   before(async () => {
+    // tsx does not emit design-time metadata; supply the metadata Nest's production compiler emits.
+    Reflect.defineMetadata("design:paramtypes", [OAuthService], OAuthController);
+    Reflect.defineMetadata(
+      "design:paramtypes",
+      [OAuthTokenRequestDto, String, String, Object],
+      OAuthController.prototype,
+      "exchangeCode",
+    );
+    Reflect.defineMetadata(
+      "design:paramtypes",
+      [RevokeOAuthTokenDto, String, String, Object],
+      OAuthController.prototype,
+      "revoke",
+    );
     app = await NestFactory.create(OAuthHttpTestModule, { logger: false });
     app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidUnknownValues: true }));
     app.useGlobalInterceptors(new HttpResponseInterceptor());
