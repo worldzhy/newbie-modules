@@ -31,6 +31,11 @@
           "appId": "process.env.LARK_APP_ID",
           "appSecret": "process.env.LARK_APP_SECRET",
           "callbackURL": "process.env.LARK_AUTH_CALLBACK_URL"
+        },
+        "nightwatchAuth": {
+          "issuer": "process.env.NIGHTWATCH_AUTH_ISSUER",
+          "clientId": "process.env.NIGHTWATCH_AUTH_CLIENT_ID",
+          "callbackURL": "process.env.NIGHTWATCH_AUTH_CALLBACK_URL"
         }
       }
     },
@@ -43,12 +48,16 @@
       "WECHAT_APP_SECRET": "",
       "LARK_APP_ID": "",
       "LARK_APP_SECRET": "",
-      "LARK_AUTH_CALLBACK_URL": ""
+      "LARK_AUTH_CALLBACK_URL": "",
+      "NIGHTWATCH_AUTH_ISSUER": "",
+      "NIGHTWATCH_AUTH_CLIENT_ID": "",
+      "NIGHTWATCH_AUTH_CALLBACK_URL": ""
     },
     "dependencies": {
       "@larksuiteoapi/node-sdk": "^1.59.0",
       "@nestjs/passport": "latest",
       "ip-anonymize": "latest",
+      "jose": "^6.3.0",
       "otplib": "latest",
       "passport": "latest",
       "passport-custom": "latest",

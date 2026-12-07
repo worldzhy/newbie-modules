@@ -16,6 +16,8 @@ export enum CookieName {
   GOOGLE_OAUTH_STATE = "googleOAuthState",
   // Short-lived state binding the Lark OAuth start and callback requests.
   LARK_OAUTH_STATE = "larkOAuthState",
+  // Short-lived PKCE transaction for the Nightwatch OAuth handshake.
+  NIGHTWATCH_OAUTH_TRANSACTION = "nightwatchOauthTransaction",
   // Nonce echoed in the final redirect's URL hash and verified by the frontend
   // landing page, binding the handed-over session to this browser.
   OAUTH_CALLBACK_PROOF = "oauthCallbackProof",
@@ -67,9 +69,18 @@ export class CookieService {
    * single-use: consume it only after the callback state has been verified.
    */
   generateForOAuthState(name: CookieName, state: string) {
+    return this.generateOAuthHandshakeCookie(name, state);
+  }
+
+  /** Build the short-lived HttpOnly cookie carrying state, PKCE verifier and nonce. */
+  generateForOAuthTransaction(transaction: string) {
+    return this.generateOAuthHandshakeCookie(CookieName.NIGHTWATCH_OAUTH_TRANSACTION, transaction);
+  }
+
+  private generateOAuthHandshakeCookie(name: CookieName, value: string) {
     return {
       name,
-      value: state,
+      value,
       options: {
         ...this.defaultCookieOptions(),
         sameSite: "lax" as const,

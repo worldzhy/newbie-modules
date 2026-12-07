@@ -21,6 +21,7 @@ const AUTH_DIR = __dirname;
 const INACTIVE_REJECTION_FILES = [
   "auth.service.ts",
   "lark/lark-auth.service.ts",
+  "nightwatch/nightwatch-auth.service.ts",
   "strategies/password.strategy.ts",
   "strategies/verification-code.strategy.ts",
   "strategies/refresh-token.strategy.ts",
@@ -32,7 +33,11 @@ const INACTIVE_REJECTION_FILES = [
  * paint the raw 403 envelope as the page. They must redirect back to the login
  * page with a notice instead.
  */
-const OAUTH_CALLBACK_FILES = ["login-by-lark.controller.ts", "login-by-google.controller.ts"];
+const OAUTH_CALLBACK_FILES = [
+  "login-by-lark.controller.ts",
+  "login-by-google.controller.ts",
+  "login-by-nightwatch.controller.ts",
+];
 
 const SHARED_REJECTION_PATTERN = /throw inactiveAccountError\(\);/;
 const LEGACY_REJECTION_PATTERN = /INACTIVE_ACCOUNT_MESSAGE|Login_InactiveUser|reason: "inactive_user"/;
