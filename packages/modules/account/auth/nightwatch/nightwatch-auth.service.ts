@@ -159,6 +159,12 @@ export class NightwatchAuthService {
       const existing = await this.prisma.user.findUnique({ where: { email } });
       if (existing) {
         if (emailVerified !== true) {
+          await recordLoginFailure(this.auditLogService, {
+            actorId: existing.id,
+            ipAddress,
+            userAgent,
+            detail: { reason: "account_linking_required", provider: "nightwatch" },
+          });
           throw new BadRequestException({
             error: "account-linking-required",
             error_description: "A verified upstream email is required before linking this existing account.",

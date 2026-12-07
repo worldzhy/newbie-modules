@@ -255,6 +255,7 @@ function createLoginHarness(options: LoginHarnessOptions = {}) {
   const createdUsers: any[] = [];
   const issuedSessions: any[] = [];
   const approvedSubnets: string[] = [];
+  const loginFailures: any[] = [];
   const activeUser = options.linkedUser ??
     options.existingUser ?? {
       id: "host-user-1",
@@ -293,6 +294,11 @@ function createLoginHarness(options: LoginHarnessOptions = {}) {
       approvedSubnets.push(userId);
     },
   };
+  const auditLogService = {
+    record: async (_event: unknown, params: any) => {
+      loginFailures.push(params);
+    },
+  };
   const config = {
     getOrThrow: (key: string) =>
       ({
@@ -305,10 +311,10 @@ function createLoginHarness(options: LoginHarnessOptions = {}) {
     config,
     prisma as PrismaService,
     approvedSubnetService as unknown as ApprovedSubnetService,
-    null as unknown as AuditLogService,
+    auditLogService as unknown as AuditLogService,
     authService as unknown as AuthService,
   );
-  return { service, createdExternalIdentities, createdUsers, issuedSessions, approvedSubnets };
+  return { service, createdExternalIdentities, createdUsers, issuedSessions, approvedSubnets, loginFailures };
 }
 
 const loginParams = {
@@ -336,7 +342,7 @@ describe("Nightwatch account linking", () => {
   });
 
   it("fails closed before linking or issuing a session when the email is unverified", async () => {
-    const { service, createdExternalIdentities, issuedSessions } = createLoginHarness({
+    const { service, createdExternalIdentities, issuedSessions, loginFailures } = createLoginHarness({
       existingUser: { id: "host-user-1", email: "person@example.com", name: "Host User", status: UserStatus.ACTIVE },
     });
 
@@ -346,6 +352,8 @@ describe("Nightwatch account linking", () => {
     );
     assert.deepEqual(createdExternalIdentities, []);
     assert.deepEqual(issuedSessions, []);
+    assert.equal(loginFailures[0].actorId, "host-user-1");
+    assert.equal(loginFailures[0].detail.reason, "account_linking_required");
   });
 
   it("keeps an existing external identity authoritative across later email changes", async () => {
