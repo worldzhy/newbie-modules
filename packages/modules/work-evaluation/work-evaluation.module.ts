@@ -8,7 +8,7 @@ import { InstallationKindRegistry, InstallationKindWire } from "@modules/securit
 import { WorkEvaluationController } from "./work-evaluation.controller";
 import { WorkEvaluationInstallationController } from "./controllers/installation.controller";
 import { WorkEvaluationEvidenceController } from "./controllers/evidence.controller";
-import { WorkEvaluationPeriodService } from "./work-evaluation-period.service";
+import { WorkEvaluationSettingsService } from "./work-evaluation-settings.service";
 import { WorkEvaluationEvidenceService } from "./work-evaluation-evidence.service";
 import { WorkEvaluationSessionStore } from "./work-evaluation-session.store";
 import {
@@ -22,6 +22,7 @@ import { WorkEvaluationJudgmentService } from "./work-evaluation-judgment.servic
 import { WorkEvaluationJudgmentTools } from "./work-evaluation-judgment.tools";
 import { WorkEvaluationModelScopeRegistration } from "./work-evaluation-model-scope";
 import { WorkEvaluationRunService } from "./work-evaluation-run.service";
+import { WorkEvaluationSubjectService } from "./work-evaluation-subject.service";
 import { WORK_EVALUATION_SUBJECT_KIND } from "./work-evaluation.constants";
 
 /**
@@ -29,8 +30,8 @@ import { WORK_EVALUATION_SUBJECT_KIND } from "./work-evaluation.constants";
  * skeleton (ADR-020), replacing the frozen predecessor module.
  *
  * The module owns:
- * - period / home-ground administration and rule-set-version administration
- *   for subject kind "developer",
+ * - cadence settings / home-ground administration and rule-set-version
+ *   administration for subject kind "developer",
  * - installation enrollment (one token per evaluatee installation, soft
  *   revocation) and the token-authenticated ingest endpoints
  *   (session index → PG, transcript → ClickHouse),
@@ -47,7 +48,7 @@ import { WORK_EVALUATION_SUBJECT_KIND } from "./work-evaluation.constants";
   imports: [EvaluationModule],
   controllers: [WorkEvaluationController, WorkEvaluationInstallationController, WorkEvaluationEvidenceController],
   providers: [
-    WorkEvaluationPeriodService,
+    WorkEvaluationSettingsService,
     WorkEvaluationEvidenceService,
     WorkEvaluationSessionStore,
     WorkEvaluationInstallationService,
@@ -56,6 +57,7 @@ import { WORK_EVALUATION_SUBJECT_KIND } from "./work-evaluation.constants";
     WorkEvaluationJudgmentTools,
     WorkEvaluationJudgmentService,
     WorkEvaluationRunService,
+    WorkEvaluationSubjectService,
     WorkEvaluationModelScopeRegistration,
     // Kind-scoped skeleton ports for subject kind "developer" (ADR-020 D4).
     {
@@ -72,11 +74,12 @@ import { WORK_EVALUATION_SUBJECT_KIND } from "./work-evaluation.constants";
     },
   ],
   exports: [
-    WorkEvaluationPeriodService,
+    WorkEvaluationSettingsService,
     WorkEvaluationEvidenceService,
     WorkEvaluationSessionStore,
     WorkEvaluationInstallationService,
     WorkEvaluationRunService,
+    WorkEvaluationSubjectService,
     criteriaProviderToken(WORK_EVALUATION_SUBJECT_KIND),
     evidenceProviderToken(WORK_EVALUATION_SUBJECT_KIND),
     judgmentPortToken(WORK_EVALUATION_SUBJECT_KIND),

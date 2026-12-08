@@ -6,7 +6,6 @@ import {
   HttpStatus,
   NotFoundException,
   Param,
-  Patch,
   Post,
   Put,
   Query,
@@ -18,19 +17,18 @@ import { RequirePermission } from "@modules/security/authorization/require-permi
 import { UserRequest } from "@modules/security/security.interface";
 import { EvaluationCriteriaService } from "@modules/evaluation/evaluation-criteria.service";
 
-import { WorkEvaluationPeriodService } from "./work-evaluation-period.service";
+import { WorkEvaluationSettingsService } from "./work-evaluation-settings.service";
 import { WorkEvaluationRunService } from "./work-evaluation-run.service";
+import { WorkEvaluationSubjectService } from "./work-evaluation-subject.service";
 import { WORK_EVALUATION_SUBJECT_KIND } from "./work-evaluation.constants";
 import {
   CreateWorkEvaluationRuleSetVersionRequestDto,
+  CreateWorkEvaluationSubjectRequestDto,
   CreateWorkEvaluationCriterionRequestDto,
-  CreateWorkEvaluationPeriodRequestDto,
   GetWorkEvaluationByIdRequestDto,
   GetWorkEvaluationHomeGroundRequestDto,
   ListWorkEvaluationRuleSetVersionsRequestDto,
   ListWorkEvaluationRuleSetVersionsResponseDto,
-  ListWorkEvaluationPeriodsRequestDto,
-  ListWorkEvaluationPeriodsResponseDto,
   ListWorkEvaluationResultsRequestDto,
   ListWorkEvaluationResultsResponseDto,
   ListWorkEvaluationRunsRequestDto,
@@ -39,21 +37,22 @@ import {
   ListWorkEvaluationSubjectsResponseDto,
   StartWorkEvaluationRunRequestDto,
   UpdateWorkEvaluationHomeGroundRequestDto,
-  UpdateWorkEvaluationPeriodStatusRequestDto,
+  UpdateWorkEvaluationSettingsRequestDto,
   WorkEvaluationCriterionResponseDto,
   WorkEvaluationRuleSetVersionResponseDto,
   WorkEvaluationHomeGroundResponseDto,
-  WorkEvaluationPeriodResponseDto,
+  WorkEvaluationSettingsResponseDto,
   WorkEvaluationResultResponseDto,
   WorkEvaluationRunAcceptedResponseDto,
   WorkEvaluationRunResponseDto,
+  WorkEvaluationSubjectResponseDto,
 } from "./work-evaluation.dto";
 
 /**
  * Work-evaluation administration surface.
  *
- * Criteria versions, periods, home-ground declarations, subject listing, run
- * triggering and result reads. Evidence ingest is handled by
+ * Criteria versions, cadence settings, home-ground declarations, subject
+ * listing, run triggering and result reads. Evidence ingest is handled by
  * WorkEvaluationEvidenceController.
  *
  * The skeleton owns the run lifecycle, result immutability and subject
@@ -64,8 +63,9 @@ import {
 @Controller("work-evaluation")
 export class WorkEvaluationController {
   constructor(
-    private readonly periods: WorkEvaluationPeriodService,
+    private readonly settings: WorkEvaluationSettingsService,
     private readonly runs: WorkEvaluationRunService,
+    private readonly subjectDirectory: WorkEvaluationSubjectService,
     private readonly criteria: EvaluationCriteriaService,
   ) {}
 
@@ -150,69 +150,58 @@ export class WorkEvaluationController {
     });
   }
 
-  // --- Evaluation periods ------------------------------------------------
+  // --- Cadence settings --------------------------------------------------
 
-  @Get("periods")
-  @RequirePermission(PermissionAction.List, Prisma.ModelName.WorkEvaluationPeriod)
-  @ApiOperation({ summary: "List evaluation periods, optionally filtered by type" })
-  @ApiResponse({ status: 200, type: ListWorkEvaluationPeriodsResponseDto })
-  listPeriods(@Query() query: ListWorkEvaluationPeriodsRequestDto) {
-    return this.periods.listPeriods(query);
+  @Get("settings")
+  @RequirePermission(PermissionAction.Get, Prisma.ModelName.WorkEvaluationSettings)
+  @ApiOperation({ summary: "Get evaluation cadence and the latest complete calendar window" })
+  @ApiResponse({ status: 200, type: WorkEvaluationSettingsResponseDto })
+  getSettings() {
+    return this.settings.getSettings();
   }
 
-  @Get("periods/:id")
-  @RequirePermission(PermissionAction.Get, Prisma.ModelName.WorkEvaluationPeriod)
-  @ApiOperation({ summary: "Get one evaluation period by id" })
-  @ApiResponse({ status: 200, type: WorkEvaluationPeriodResponseDto })
-  getPeriodById(@Param() params: GetWorkEvaluationByIdRequestDto) {
-    return this.periods.getPeriodById(params.id);
-  }
-
-  @Post("periods")
-  @RequirePermission(PermissionAction.Create, Prisma.ModelName.WorkEvaluationPeriod)
-  @ApiOperation({ summary: "Create a new evaluation period pinned to a published criteria version" })
-  @ApiResponse({ status: 201, type: WorkEvaluationPeriodResponseDto })
-  createPeriod(@Body() body: CreateWorkEvaluationPeriodRequestDto) {
-    return this.periods.createPeriod(body);
-  }
-
-  @Patch("periods/:id/status")
-  @RequirePermission(PermissionAction.Update, Prisma.ModelName.WorkEvaluationPeriod)
-  @ApiOperation({ summary: "Advance a period through UPCOMING → ACTIVE → CLOSED" })
-  @ApiResponse({ status: 200, type: WorkEvaluationPeriodResponseDto })
-  transitionPeriodStatus(
-    @Param() params: GetWorkEvaluationByIdRequestDto,
-    @Body() body: UpdateWorkEvaluationPeriodStatusRequestDto,
-  ) {
-    return this.periods.transitionPeriodStatus(params.id, body.status);
+  @Put("settings")
+  @RequirePermission(PermissionAction.Update, Prisma.ModelName.WorkEvaluationSettings)
+  @ApiOperation({ summary: "Update evaluation cadence" })
+  @ApiResponse({ status: 200, type: WorkEvaluationSettingsResponseDto })
+  updateSettings(@Body() body: UpdateWorkEvaluationSettingsRequestDto) {
+    return this.settings.updateSettings(body);
   }
 
   // --- Home ground -------------------------------------------------------
 
   @Put("home-ground")
   @RequirePermission(PermissionAction.Create, Prisma.ModelName.WorkEvaluationHomeGround)
-  @ApiOperation({ summary: "Declare (or re-declare) a member's specialty circle for a collection period" })
+  @ApiOperation({ summary: "Declare (or re-declare) a member's persistent specialty circle" })
   @ApiResponse({ status: 200, type: WorkEvaluationHomeGroundResponseDto })
   declareHomeGround(@Body() body: UpdateWorkEvaluationHomeGroundRequestDto) {
-    return this.periods.declareHomeGround(body);
+    return this.settings.declareHomeGround(body);
   }
 
   @Get("home-ground")
   @RequirePermission(PermissionAction.Get, Prisma.ModelName.WorkEvaluationHomeGround)
-  @ApiOperation({ summary: "Get one member's home-ground declaration for a collection period" })
+  @ApiOperation({ summary: "Get one member's persistent home-ground declaration" })
   @ApiResponse({ status: 200, type: WorkEvaluationHomeGroundResponseDto })
   getHomeGround(@Query() query: GetWorkEvaluationHomeGroundRequestDto) {
-    return this.periods.getHomeGround(query.developerId, query.collectionPeriodId);
+    return this.settings.getHomeGround(query.developerId);
   }
 
   // --- Subjects ----------------------------------------------------------
+
+  @Post("subjects")
+  @RequirePermission(PermissionAction.Create, Prisma.ModelName.EvaluationSubject)
+  @ApiOperation({ summary: "Register a member without starting an evaluation" })
+  @ApiResponse({ status: 201, type: WorkEvaluationSubjectResponseDto })
+  registerSubject(@Body() body: CreateWorkEvaluationSubjectRequestDto) {
+    return this.subjectDirectory.registerMember(body.developerId);
+  }
 
   @Get("subjects")
   @RequirePermission(PermissionAction.List, Prisma.ModelName.EvaluationSubject)
   @ApiOperation({ summary: 'List this feature\'s evaluation subjects (kind "developer")' })
   @ApiResponse({ status: 200, type: ListWorkEvaluationSubjectsResponseDto })
   listSubjects(@Query() query: ListWorkEvaluationSubjectsRequestDto) {
-    return this.runs.listSubjects(query);
+    return this.subjectDirectory.listSubjects(query);
   }
 
   // --- Evaluation runs ---------------------------------------------------

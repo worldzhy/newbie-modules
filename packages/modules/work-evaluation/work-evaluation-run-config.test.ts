@@ -1,30 +1,36 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { readBudgetOverride, readScopeOverride, readWindow, requireWindow } from "./work-evaluation-run-config";
 
-import { readBudgetOverride, readPeriodId, readScopeOverride, requirePeriodId } from "./work-evaluation-run-config";
+const window = { key: "2026-11", start: "2026-10-31T16:00:00.000Z", end: "2026-11-30T16:00:00.000Z" };
 
-describe("readPeriodId", () => {
+describe("readWindow", () => {
   it("returns null when the key is absent", () => {
-    assert.equal(readPeriodId(null), null);
-    assert.equal(readPeriodId(undefined), null);
-    assert.equal(readPeriodId({}), null);
-    assert.equal(readPeriodId({ periodId: null }), null);
+    assert.equal(readWindow(null), null);
+    assert.equal(readWindow(undefined), null);
+    assert.equal(readWindow({}), null);
+    assert.equal(readWindow({ window: null }), null);
   });
 
-  it("returns the period id", () => {
-    assert.equal(readPeriodId({ periodId: "period-1" }), "period-1");
+  it("parses the immutable run window", () => {
+    const parsed = readWindow({ window });
+    assert.equal(parsed?.key, "2026-11");
+    assert.equal(parsed?.start.toISOString(), window.start);
+    assert.equal(parsed?.end.toISOString(), window.end);
   });
 
-  it("fails fast on a present but non-string period id", () => {
-    assert.throws(() => readPeriodId({ periodId: 42 }), /must be a non-empty string/);
-    assert.throws(() => readPeriodId({ periodId: "  " }), /must be a non-empty string/);
+  it("fails fast on malformed or non-half-open windows", () => {
+    assert.throws(() => readWindow({ window: "2026-11" }), /must be an object/);
+    assert.throws(() => readWindow({ window: { ...window, key: " " } }), /window\.key/);
+    assert.throws(() => readWindow({ window: { ...window, start: "bad" } }), /valid start < end/);
+    assert.throws(() => readWindow({ window: { ...window, end: window.start } }), /valid start < end/);
   });
 });
 
-describe("requirePeriodId", () => {
+describe("requireWindow", () => {
   it("fails fast when the key is absent", () => {
-    assert.throws(() => requirePeriodId(null), /is required/);
-    assert.throws(() => requirePeriodId({}), /is required/);
+    assert.throws(() => requireWindow(null), /is required/);
+    assert.throws(() => requireWindow({}), /is required/);
   });
 });
 

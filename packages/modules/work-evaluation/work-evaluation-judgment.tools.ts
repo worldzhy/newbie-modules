@@ -5,6 +5,7 @@ import { EvaluationEvidenceItem } from "@modules/evaluation/ports/evaluation.con
 import { WorkEvaluationEvidenceService } from "./work-evaluation-evidence.service";
 import { WorkEvaluationSessionStore } from "./work-evaluation-session.store";
 import { createDrillRedactor, redactDeep } from "./work-evaluation-redaction";
+import type { WorkEvaluationWindow } from "./work-evaluation-window";
 import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
 
 /** Upper bound for one tool result, so a single drill-down cannot blow the window. */
@@ -15,7 +16,7 @@ const MAX_SESSION_MESSAGES = 200;
 
 export interface WorkEvaluationToolContext {
   developerId: string;
-  periodId: string;
+  window: WorkEvaluationWindow;
   manifest: EvaluationEvidenceItem[];
 }
 
@@ -96,7 +97,7 @@ export class WorkEvaluationJudgmentTools {
         type: "function",
         function: {
           name: "list_documents",
-          description: "List declared work artifacts (declared layer) captured in the period.",
+          description: "List declared work artifacts (declared layer) captured in the evaluation window.",
           parameters: { type: "object", properties: {} },
         },
       },
@@ -158,7 +159,8 @@ export class WorkEvaluationJudgmentTools {
       case "list_sessions":
         return this.evidence.listSessions({
           developerId: context.developerId,
-          collectionPeriodId: context.periodId,
+          startedAtFrom: context.window.start,
+          startedAtTo: context.window.end,
           page: 0,
           pageSize: MAX_LISTED_RECORDS,
         });
@@ -172,6 +174,8 @@ export class WorkEvaluationJudgmentTools {
       case "list_documents":
         return this.evidence.listDocuments({
           developerId: context.developerId,
+          capturedAtFrom: context.window.start,
+          capturedAtTo: context.window.end,
           page: 0,
           pageSize: MAX_LISTED_RECORDS,
         });

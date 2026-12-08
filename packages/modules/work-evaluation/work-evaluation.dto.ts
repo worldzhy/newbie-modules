@@ -19,8 +19,7 @@ import {
   EvaluationCriterionKind,
   EvaluationResultReviewStatus,
   EvaluationRunStatus,
-  WorkEvaluationPeriodStatus,
-  WorkEvaluationPeriodType,
+  WorkEvaluationCadence,
 } from "@generated/prisma/client";
 import { CommonListRequestDto, CommonListResponseDto } from "@devbie/newbie/common.dto";
 import { BooleanTransformer } from "@devbie/newbie/transformers/boolean.transformer";
@@ -177,54 +176,28 @@ export class WorkEvaluationCriterionResponseDto {
   metadata?: WorkEvaluationCriterionMetadataDto | null;
 }
 
-// --- Evaluation periods ------------------------------------------------
+// --- Cadence settings ---------------------------------------------------
 
-export class CreateWorkEvaluationPeriodRequestDto {
-  @ApiProperty({ description: 'Published criteria version (kind "developer") this period is judged against' })
-  @IsUUID()
-  @IsNotEmpty()
-  ruleSetVersionId!: string;
-
-  @ApiProperty({ type: String, enum: WorkEvaluationPeriodType })
-  @IsEnum(WorkEvaluationPeriodType)
-  phase!: WorkEvaluationPeriodType;
-
-  @ApiProperty()
-  @Type(() => Date)
-  @IsDate()
-  periodStart!: Date;
-
-  @ApiProperty()
-  @Type(() => Date)
-  @IsDate()
-  periodEnd!: Date;
+export class UpdateWorkEvaluationSettingsRequestDto {
+  @ApiProperty({ enum: WorkEvaluationCadence, enumName: "WorkEvaluationCadence" })
+  @IsEnum(WorkEvaluationCadence)
+  cadence!: WorkEvaluationCadence;
 }
 
-export class UpdateWorkEvaluationPeriodStatusRequestDto {
-  @ApiProperty({ type: String, enum: WorkEvaluationPeriodStatus })
-  @IsEnum(WorkEvaluationPeriodStatus)
-  status!: WorkEvaluationPeriodStatus;
+export class WorkEvaluationWindowResponseDto {
+  @ApiProperty({ description: 'Calendar key, e.g. "2026-W49", "2026-11" or "2026-Q4"' })
+  key!: string;
+  @ApiProperty({ type: Date, description: "Inclusive Asia/Shanghai window start, serialized as UTC" })
+  start!: Date;
+  @ApiProperty({ type: Date, description: "Exclusive Asia/Shanghai window end, serialized as UTC" })
+  end!: Date;
 }
 
-export class ListWorkEvaluationPeriodsRequestDto extends CommonListRequestDto {
-  @ApiPropertyOptional({ enum: WorkEvaluationPeriodType, description: "Filter by period phase" })
-  @IsOptional()
-  @IsEnum(WorkEvaluationPeriodType)
-  phase?: WorkEvaluationPeriodType;
-}
-
-export class WorkEvaluationPeriodResponseDto {
-  @ApiProperty() id!: string;
-  @ApiProperty() ruleSetVersionId!: string;
-  @ApiProperty() phase!: WorkEvaluationPeriodType;
-  @ApiProperty() periodStart!: Date;
-  @ApiProperty() periodEnd!: Date;
-  @ApiProperty({ enum: WorkEvaluationPeriodStatus }) status!: WorkEvaluationPeriodStatus;
-}
-
-export class ListWorkEvaluationPeriodsResponseDto extends CommonListResponseDto<WorkEvaluationPeriodResponseDto> {
-  @ApiProperty({ type: WorkEvaluationPeriodResponseDto, isArray: true })
-  declare records: WorkEvaluationPeriodResponseDto[];
+export class WorkEvaluationSettingsResponseDto {
+  @ApiProperty({ enum: WorkEvaluationCadence, enumName: "WorkEvaluationCadence" })
+  cadence!: WorkEvaluationCadence;
+  @ApiProperty({ type: WorkEvaluationWindowResponseDto })
+  window!: WorkEvaluationWindowResponseDto;
 }
 
 // --- Home ground -------------------------------------------------------
@@ -235,11 +208,6 @@ export class UpdateWorkEvaluationHomeGroundRequestDto {
   @IsNotEmpty()
   developerId!: string;
 
-  @ApiProperty()
-  @IsUUID()
-  @IsNotEmpty()
-  collectionPeriodId!: string;
-
   @ApiProperty({ type: String, isArray: true, description: "criterionKey[] of the specialty circle" })
   @IsArray()
   @IsString({ each: true })
@@ -249,7 +217,6 @@ export class UpdateWorkEvaluationHomeGroundRequestDto {
 export class WorkEvaluationHomeGroundResponseDto {
   @ApiProperty() id!: string;
   @ApiProperty() developerId!: string;
-  @ApiProperty() collectionPeriodId!: string;
   @ApiProperty({ type: String, isArray: true }) homeCriteria!: string[];
   @ApiProperty() declaredAt!: Date;
 }
@@ -260,10 +227,6 @@ export class GetWorkEvaluationHomeGroundRequestDto {
   @ApiProperty({ description: "Evaluatee whose home-ground declaration is read" })
   @IsUUID()
   developerId!: string;
-
-  @ApiProperty({ description: "Collection period of the declaration" })
-  @IsUUID()
-  collectionPeriodId!: string;
 }
 
 // --- Reported evidence reads --------------------------------------------
@@ -294,16 +257,22 @@ export class ListWorkEvaluationSessionsRequestDto extends CommonListRequestDto {
   @IsUUID()
   developerId?: string;
 
-  @ApiPropertyOptional({ description: "Restrict to one collection period" })
+  @ApiPropertyOptional({ description: "Inclusive session start timestamp" })
   @IsOptional()
-  @IsUUID()
-  collectionPeriodId?: string;
+  @Type(() => Date)
+  @IsDate()
+  startedAtFrom?: Date;
+
+  @ApiPropertyOptional({ description: "Exclusive session start timestamp" })
+  @IsOptional()
+  @Type(() => Date)
+  @IsDate()
+  startedAtTo?: Date;
 }
 
 export class WorkEvaluationSessionResponseDto {
   @ApiProperty() id!: string;
   @ApiProperty() developerId!: string;
-  @ApiPropertyOptional() collectionPeriodId?: string | null;
   @ApiProperty() externalSessionId!: string;
   @ApiProperty() workspaceKey!: string;
   @ApiProperty() modelId!: string;
@@ -330,6 +299,18 @@ export class ListWorkEvaluationDeclaredDocumentsRequestDto extends CommonListReq
   @IsOptional()
   @IsUUID()
   developerId?: string;
+
+  @ApiPropertyOptional({ description: "Inclusive document capture timestamp" })
+  @IsOptional()
+  @Type(() => Date)
+  @IsDate()
+  capturedAtFrom?: Date;
+
+  @ApiPropertyOptional({ description: "Exclusive document capture timestamp" })
+  @IsOptional()
+  @Type(() => Date)
+  @IsDate()
+  capturedAtTo?: Date;
 }
 
 /** Query part of `GET /work-evaluation/evidence/documents/:id` (the path carries the document id). */
@@ -579,21 +560,13 @@ export class WorkEvaluationInstallationCredentialResponseDto extends WorkEvaluat
 // --- Evaluation runs, results and subjects (skeleton shapes) -------------
 
 /**
- * Request to open an on-demand evaluation run (ADR-023/ADR-026, spec §4.4).
- * The caller names the member and the period; the subject row is registered
- * lazily and the period travels on the run's config. The trigger is
- * fire-and-forget: the skeleton runner owns the whole run lifecycle
- * synchronously, so the response is a bare acknowledgement and the caller
- * discovers the run through `GET /work-evaluation/runs?subjectId=`.
+ * Request to open an on-demand evaluation run (ADR-087). The server derives
+ * the latest complete calendar window and newest published Rubric at admission.
  */
 export class StartWorkEvaluationRunRequestDto {
   @ApiProperty({ description: "Member (user id) to evaluate; the work subject is registered lazily" })
   @IsUUID()
   developerId!: string;
-
-  @ApiProperty({ description: "COLLECTION period that has started; pins the criteria version and the evidence window" })
-  @IsUUID()
-  periodId!: string;
 
   @ApiPropertyOptional({
     type: Object,
@@ -689,6 +662,12 @@ export class WorkEvaluationResultResponseDto {
 export class ListWorkEvaluationResultsResponseDto extends CommonListResponseDto<WorkEvaluationResultResponseDto> {
   @ApiProperty({ type: WorkEvaluationResultResponseDto, isArray: true })
   declare records: WorkEvaluationResultResponseDto[];
+}
+
+export class CreateWorkEvaluationSubjectRequestDto {
+  @ApiProperty({ description: "Member (user id) to register without starting an evaluation" })
+  @IsUUID()
+  developerId!: string;
 }
 
 export class ListWorkEvaluationSubjectsRequestDto extends CommonListRequestDto {

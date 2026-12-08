@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { ChatMessage, ChatModelPort, ModelToolCall, ToolSpecification } from "@modules/llm/chat-model.port";
@@ -8,9 +8,8 @@ import { EvaluationCriteriaService } from "@modules/evaluation/evaluation-criter
 import { EvaluationCoverageBucket, EvaluationVerdict } from "@modules/evaluation/ports/evaluation.contracts";
 import { EvaluationJudgment, JudgmentInput, JudgmentPort } from "@modules/evaluation/ports/judgment.port";
 
-import { WorkEvaluationPeriodService } from "./work-evaluation-period.service";
 import { createDrillRedactor, redactDeep } from "./work-evaluation-redaction";
-import { readBudgetOverride, readScopeOverride, requirePeriodId } from "./work-evaluation-run-config";
+import { readBudgetOverride, readScopeOverride, requireWindow } from "./work-evaluation-run-config";
 import {
   DEFAULT_WORK_EVALUATION_PHASE_BUDGET,
   DEFAULT_WORK_EVALUATION_SCOPE,
@@ -25,7 +24,11 @@ import {
   buildSystemPrompt,
   parseJudgmentOutput,
 } from "./work-evaluation-judgment.prompt";
-import { WorkEvaluationJudgmentRunState, WorkEvaluationJudgmentTools } from "./work-evaluation-judgment.tools";
+import {
+  WorkEvaluationJudgmentRunState,
+  WorkEvaluationJudgmentTools,
+  WorkEvaluationToolContext,
+} from "./work-evaluation-judgment.tools";
 import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
 
 type PhaseName = keyof WorkEvaluationPhaseBudget;
@@ -55,14 +58,12 @@ export class WorkEvaluationJudgmentService implements JudgmentPort {
     private readonly tools: WorkEvaluationJudgmentTools,
     private readonly prisma: PrismaService,
     private readonly criteriaService: EvaluationCriteriaService,
-    private readonly periods: WorkEvaluationPeriodService,
   ) {}
 
   async judge(input: JudgmentInput): Promise<EvaluationJudgment> {
-    // The period is a run-level parameter (ADR-026); the evaluatee is the
-    // subject's key, and the identity tokens are resolved live from the
-    // account so a renamed member is masked without re-registering subjects.
-    const periodId = requirePeriodId(input.runConfig);
+    // The evaluatee is the subject's key; identity tokens are resolved live
+    // from the account so a renamed member is masked without re-registration.
+    const window = requireWindow(input.runConfig);
     const developerId = input.subject.subjectKey;
     const scope = readScopeOverride(input.runConfig) ?? DEFAULT_WORK_EVALUATION_SCOPE;
     const port = await this.resolver.resolve(scope);
@@ -74,7 +75,7 @@ export class WorkEvaluationJudgmentService implements JudgmentPort {
     // finding pipeline this feature does not declare yet.
     const criteria = input.criteria.filter((criterion) => criterion.kind === "SCORED");
 
-    const homeCriteria = await this.homeCriteria(developerId, periodId);
+    const homeCriteria = await this.homeCriteria(developerId);
     const blindSubjectId = `subject-${randomUUID()}`;
     const identityTokens = await this.loadIdentityTokens(developerId);
     identityTokens.add(input.subject.displayName);
@@ -115,7 +116,7 @@ export class WorkEvaluationJudgmentService implements JudgmentPort {
       port,
       phase: "advocate",
       budgetTokens: budget.advocate,
-      context: { developerId, periodId, manifest: input.evidence },
+      context: { developerId, window, manifest: input.evidence },
       specifications,
       tokenUsage,
       system,
@@ -127,7 +128,7 @@ export class WorkEvaluationJudgmentService implements JudgmentPort {
       port,
       phase: "skeptic",
       budgetTokens: budget.skeptic,
-      context: { developerId, periodId, manifest: input.evidence },
+      context: { developerId, window, manifest: input.evidence },
       specifications,
       tokenUsage,
       system,
@@ -139,7 +140,7 @@ export class WorkEvaluationJudgmentService implements JudgmentPort {
       port,
       phase: "synthesis",
       budgetTokens: budget.synthesis,
-      context: { developerId, periodId, manifest: input.evidence },
+      context: { developerId, window, manifest: input.evidence },
       specifications,
       tokenUsage,
       system,
@@ -223,7 +224,7 @@ export class WorkEvaluationJudgmentService implements JudgmentPort {
     port: ChatModelPort;
     phase: PhaseName;
     budgetTokens: number;
-    context: { developerId: string; periodId: string; manifest: JudgmentInput["evidence"] };
+    context: WorkEvaluationToolContext;
     specifications: ToolSpecification[];
     tokenUsage: { total: number; byPhase: Record<string, number> };
     system: string;
@@ -282,7 +283,7 @@ export class WorkEvaluationJudgmentService implements JudgmentPort {
 
   private async executeTool(
     state: WorkEvaluationJudgmentRunState,
-    context: { developerId: string; periodId: string; manifest: JudgmentInput["evidence"] },
+    context: WorkEvaluationToolContext,
     call: ModelToolCall,
   ): Promise<ChatMessage> {
     try {
@@ -306,14 +307,9 @@ export class WorkEvaluationJudgmentService implements JudgmentPort {
 
   // --- run inputs ------------------------------------------------------------
 
-  private async homeCriteria(developerId: string, periodId: string): Promise<string[]> {
-    try {
-      const homeGround = await this.periods.getHomeGround(developerId, periodId);
-      return Array.isArray(homeGround.homeCriteria) ? (homeGround.homeCriteria as string[]) : [];
-    } catch (error) {
-      if (error instanceof NotFoundException) return [];
-      throw error;
-    }
+  private async homeCriteria(developerId: string): Promise<string[]> {
+    const homeGround = await this.prisma.workEvaluationHomeGround.findUnique({ where: { developerId } });
+    return homeGround && Array.isArray(homeGround.homeCriteria) ? (homeGround.homeCriteria as string[]) : [];
   }
 
   /**

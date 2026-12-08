@@ -1,32 +1,26 @@
 import { Injectable } from "@nestjs/common";
-import { EvaluationCriteriaService } from "@modules/evaluation/evaluation-criteria.service";
+import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { CriteriaProvider, CriteriaSelection } from "@modules/evaluation/ports/criteria.provider";
 import { EvaluationSubjectRef } from "@modules/evaluation/ports/evaluation.contracts";
+import { WORK_EVALUATION_SUBJECT_KIND } from "./work-evaluation.constants";
 
-import { WorkEvaluationPeriodService } from "./work-evaluation-period.service";
-import { readPeriodId } from "./work-evaluation-run-config";
-
-/**
- * WorkEvaluationCriteriaProvider — the CriteriaProvider for subject kind
- * "developer" (ADR-024). The applicable version is never chosen freely: the run's
- * period (runConfig.periodId, ADR-026) pins exactly one published criteria
- * version, and this port only follows the pin.
- */
+/** Select the latest published developer Rubric deterministically at run admission (ADR-087). */
 @Injectable()
 export class WorkEvaluationCriteriaProvider implements CriteriaProvider {
-  constructor(
-    private readonly criteria: EvaluationCriteriaService,
-    private readonly periods: WorkEvaluationPeriodService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
+
+  getLatestPublishedVersion() {
+    return this.prisma.evaluationRuleSetVersion.findFirst({
+      where: { subjectKind: WORK_EVALUATION_SUBJECT_KIND, publishedAt: { not: null } },
+      orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+    });
+  }
 
   async selectVersion(
     _subject: EvaluationSubjectRef,
-    runConfig?: Record<string, unknown> | null,
+    _runConfig?: Record<string, unknown> | null,
   ): Promise<CriteriaSelection | null> {
-    const periodId = readPeriodId(runConfig);
-    if (!periodId) return null;
-    const period = await this.periods.getPeriodById(periodId);
-    const version = await this.criteria.getVersion(period.ruleSetVersionId);
-    return { standardKey: version.standardKey, version: version.version };
+    const version = await this.getLatestPublishedVersion();
+    return version ? { standardKey: version.standardKey, version: version.version } : null;
   }
 }

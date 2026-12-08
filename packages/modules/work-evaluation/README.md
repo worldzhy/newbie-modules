@@ -59,29 +59,29 @@ The person being evaluated is `developerId` everywhere.
 Six PostgreSQL tables under `@@schema("module/work-evaluation")`, plus one
 ClickHouse table for transcripts:
 
-| Table                                           | Owns                                                                 |
-| ----------------------------------------------- | -------------------------------------------------------------------- |
-| `WorkEvaluationPeriod`                          | COLLECTION / REVIEW periods, status machine, pinned criteria version |
-| `WorkEvaluationHomeGround`                      | one evaluatee's specialty-circle declaration per period              |
-| `WorkEvaluationWorkspace`                       | declared workspaces (the ingest allowlist)                           |
-| `WorkEvaluationSession`                         | per-session index rows: stats, tool names, touched files             |
-| `WorkEvaluationDeclaredDocument`                | member-declared artifacts (design notes, research, prototypes)       |
-| `WorkEvaluationInstallation`                    | agent enrollment: token hash, evaluatee binding, soft revocation     |
-| `work_evaluation_session_messages` (ClickHouse) | session transcripts the judgment drills into on demand               |
+| Table                                           | Owns                                                           |
+| ----------------------------------------------- | -------------------------------------------------------------- |
+| `WorkEvaluationSettings`                        | WEEKLY / MONTHLY / QUARTERLY cadence singleton                 |
+| `WorkEvaluationHomeGround`                      | one evaluatee's persistent specialty-circle declaration        |
+| `WorkEvaluationWorkspace`                       | declared workspaces (the ingest allowlist)                     |
+| `WorkEvaluationSession`                         | per-session index rows: stats, tool names, touched files       |
+| `WorkEvaluationDeclaredDocument`                | member-declared artifacts (design notes, research, prototypes) |
+| `WorkEvaluationAgentState`                      | installation binding and self-reported host facts              |
+| `work_evaluation_session_messages` (ClickHouse) | session transcripts the judgment drills into on demand         |
 
-`WorkEvaluationPeriod.ruleSetVersionId` pins each period to exactly one
-published criteria version of kind `"developer"`. It is a plain scalar with no
-relation — foreign keys never cross schema boundaries.
+Calendar windows are computed on demand in Asia/Shanghai (ADR-087); no Period
+or Cycle table exists. Each Run stores its immutable window and selected
+published criteria version in the evaluation skeleton.
 
 ## Subject convention
 
 For kind `"developer"`, `subjectKey = "<developerId>"` — the member themself.
 Subjects are registered lazily: `POST /work-evaluation/runs` takes `{ developerId,
-periodId }` and upserts the subject row on first trigger (ADR-026 D2). The
-period is a **run-level** parameter carried on `run.config.periodId` — it picks
-the evidence window and resolves the pinned criteria version, and it never
-enters the subject identity, so one member keeps one subject across periods and
-findings do not fragment per cycle. Subject metadata is unused by this feature;
+config? }` and upserts the subject row on first trigger (ADR-026 D2). Admission
+adds the server-derived cadence and `window: { key, start, end }` to the Run
+config and selects the latest published developer Rubric. Neither value enters
+the subject identity, so one member keeps one subject across runs and findings
+do not fragment per calendar window. Subject metadata is unused by this feature;
 the identity tokens that keep the judgment blind (registered emails,
 linked-account display names, profile name) are resolved live from the account
 at judgment time. The subject `displayName` is masked too.
@@ -91,10 +91,10 @@ at judgment time. The subject `displayName` is masked too.
 The module binds the three kind-scoped feature ports of the evaluation skeleton
 via `useExisting`:
 
-- `criteriaProviderToken("developer")` — resolves the run's `config.periodId` to the
-  period's pinned `{ standardKey, version }` of its criteria version.
+- `criteriaProviderToken("developer")` — selects the latest published developer
+  `{ standardKey, version }` deterministically at run admission.
 - `evidenceProviderToken("developer")` — collects the evidence manifest for one run
-  over the period's window.
+  over its stored half-open calendar window.
 - `judgmentPortToken("developer")` — the three-phase model judgment below.
 
 The installation-token resolver binds `installationResolverToken("work-evaluation")`,
@@ -157,19 +157,19 @@ stay comparable. There is no dual-model disagreement machinery.
 The authoritative route list is the module spec
 (`.trae/specs/work-evaluation-module/spec.md`, §3 and §5). Planned surface:
 
-| Prefix                                                              | Auth                                            | Purpose                                                      |
-| ------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------ |
-| `/work-evaluation/evidence/{workspaces,sessions,documents}` (POST)  | installation token (`kind` = `work-evaluation`) | Ingest reported workspaces, sessions, documents; answers 204 |
-| `/work-evaluation/installations`                                    | platform JWT                                    | Enroll, list, rotate and revoke installation agents          |
-| `/work-evaluation/{rule-set-versions,periods,home-ground,subjects}` | platform JWT                                    | Evaluation administration                                    |
-| `/work-evaluation/runs`                                             | platform JWT                                    | Trigger and list runs                                        |
-| `/work-evaluation/results`                                          | platform JWT                                    | Read archived results                                        |
+| Prefix                                                               | Auth                                            | Purpose                                                      |
+| -------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------ |
+| `/work-evaluation/evidence/{workspaces,sessions,documents}` (POST)   | installation token (`kind` = `work-evaluation`) | Ingest reported workspaces, sessions, documents; answers 204 |
+| `/work-evaluation/installations`                                     | platform JWT                                    | Enroll, list, rotate and revoke installation agents          |
+| `/work-evaluation/{rule-set-versions,settings,home-ground,subjects}` | platform JWT                                    | Evaluation administration                                    |
+| `/work-evaluation/runs`                                              | platform JWT                                    | Trigger and list runs                                        |
+| `/work-evaluation/results`                                           | platform JWT                                    | Read archived results                                        |
 
-`POST /work-evaluation/runs { developerId, periodId, requestedBy?, judgmentConfig? }`
-follows the skeleton's two-phase contract (ADR-029): admission — period
-eligibility, evaluatee existence, published criteria version, no active run —
-is answered synchronously as 400/404/409 before the 202; the judgment
-execution then continues in the background. Clients observe progress by
+`POST /work-evaluation/runs { developerId, config? }` follows the skeleton's
+two-phase contract (ADR-029): admission — evaluatee existence, latest published
+criteria version, no active run — is answered synchronously as 400/404/409
+before the 202. The server derives the latest complete calendar window, stores
+it in the Run config, then continues judgment in the background. Clients observe progress by
 polling `GET /work-evaluation/runs?subjectId=` (newest first).
 
 Ingest payloads carry no evaluatee identity: the installation token resolves to

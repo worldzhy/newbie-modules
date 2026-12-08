@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import { WorkEvaluationPeriodType, Prisma } from "@generated/prisma/client";
+import { Prisma } from "@generated/prisma/client";
 import { CommonListResponseDto } from "@devbie/newbie/common.dto";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import {
@@ -76,41 +76,13 @@ export class WorkEvaluationEvidenceService {
 
   // --- Collected sessions --------------------------------------------------
 
-  /**
-   * Upsert the PG index rows for one reported session batch. Collection
-   * periods are looked up once per batch (not once per session), then each
-   * session is attributed in memory. Transcript chunks land in ClickHouse;
-   * these rows are what the evaluation agent lists and drills into.
-   */
+  /** Store original timestamps only; evaluation windows are applied at read time. */
   async reportSessions(developerId: string, inputs: Omit<WorkEvaluationSessionDto, "messages">[]) {
-    if (inputs.length === 0) return [];
-    const starts = inputs.map((input) => input.startedAt.getTime());
-    const periods = await this.prisma.workEvaluationPeriod.findMany({
-      where: {
-        phase: WorkEvaluationPeriodType.COLLECTION,
-        periodStart: { lte: new Date(Math.max(...starts)) },
-        periodEnd: { gt: new Date(Math.min(...starts)) },
-      },
-      orderBy: { periodStart: "desc" },
-    });
-
-    const upserts = inputs.map((input) => {
-      const startedAt = input.startedAt.getTime();
-      const period =
-        periods.find(
-          (candidate) => candidate.periodStart.getTime() <= startedAt && candidate.periodEnd.getTime() > startedAt,
-        ) ?? null;
-      return this.upsertSessionIndex(developerId, input, period?.id ?? null);
-    });
-    return Promise.all(upserts);
+    return Promise.all(inputs.map((input) => this.upsertSessionIndex(developerId, input)));
   }
 
   /** Upsert one session index row, keyed by (developerId, externalSessionId). */
-  private async upsertSessionIndex(
-    developerId: string,
-    input: Omit<WorkEvaluationSessionDto, "messages">,
-    collectionPeriodId: string | null,
-  ) {
+  private async upsertSessionIndex(developerId: string, input: Omit<WorkEvaluationSessionDto, "messages">) {
     return this.prisma.workEvaluationSession.upsert({
       where: {
         developerId_externalSessionId: {
@@ -120,7 +92,6 @@ export class WorkEvaluationEvidenceService {
       },
       create: {
         developerId,
-        collectionPeriodId,
         workspaceKey: input.workspaceKey,
         externalSessionId: input.externalSessionId,
         transcriptSource: input.transcriptSource ?? "claude",
@@ -135,7 +106,6 @@ export class WorkEvaluationEvidenceService {
         endedAt: input.endedAt,
       },
       update: {
-        collectionPeriodId,
         workspaceKey: input.workspaceKey,
         transcriptSource: input.transcriptSource ?? "claude",
         modelId: input.modelId ?? "",
@@ -161,13 +131,19 @@ export class WorkEvaluationEvidenceService {
       findManyArgs: {
         where: {
           developerId,
-          ...(query.collectionPeriodId ? { collectionPeriodId: query.collectionPeriodId } : {}),
+          ...(query.startedAtFrom || query.startedAtTo
+            ? {
+                startedAt: {
+                  ...(query.startedAtFrom ? { gte: query.startedAtFrom } : {}),
+                  ...(query.startedAtTo ? { lt: query.startedAtTo } : {}),
+                },
+              }
+            : {}),
         },
         orderBy: [{ startedAt: "asc" }, { id: "asc" }],
         select: {
           id: true,
           developerId: true,
-          collectionPeriodId: true,
           externalSessionId: true,
           workspaceKey: true,
           modelId: true,
@@ -222,7 +198,17 @@ export class WorkEvaluationEvidenceService {
       model: Prisma.ModelName.WorkEvaluationDeclaredDocument,
       pagination: { page: query.page, pageSize: query.pageSize },
       findManyArgs: {
-        where: { developerId },
+        where: {
+          developerId,
+          ...(query.capturedAtFrom || query.capturedAtTo
+            ? {
+                capturedAt: {
+                  ...(query.capturedAtFrom ? { gte: query.capturedAtFrom } : {}),
+                  ...(query.capturedAtTo ? { lt: query.capturedAtTo } : {}),
+                },
+              }
+            : {}),
+        },
         orderBy: { capturedAt: "desc" },
         select: {
           id: true,

@@ -8,8 +8,7 @@ import {
   EvaluationSubjectRef,
 } from "@modules/evaluation/ports/evaluation.contracts";
 
-import { WorkEvaluationPeriodService } from "./work-evaluation-period.service";
-import { requirePeriodId } from "./work-evaluation-run-config";
+import { requireWindow } from "./work-evaluation-run-config";
 import { WorkEvaluationSessionStore } from "./work-evaluation-session.store";
 import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
 
@@ -37,7 +36,6 @@ export class WorkEvaluationEvidenceProvider implements EvidenceProvider {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly periods: WorkEvaluationPeriodService,
     private readonly sessionStore: WorkEvaluationSessionStore,
   ) {}
 
@@ -46,28 +44,24 @@ export class WorkEvaluationEvidenceProvider implements EvidenceProvider {
     _ruleSetVersion: EvaluationRuleSetVersionRef,
     runConfig?: Record<string, unknown> | null,
   ): Promise<EvidenceCollection> {
-    // The period is a run-level parameter (ADR-026): runConfig.periodId picks
-    // the window, and the subject's key is the evaluatee.
-    const period = await this.periods.getPeriodById(requirePeriodId(runConfig));
-    const window = { since: period.periodStart, until: period.periodEnd };
+    // The immutable window is captured during admission (ADR-087).
+    const window = requireWindow(runConfig);
     const developerId = subject.subjectKey;
 
     const [workspaces, sessions, documents, homeGround] = await Promise.all([
       this.prisma.workEvaluationWorkspace.findMany({ where: { developerId } }),
       this.prisma.workEvaluationSession.findMany({
-        where: { developerId, startedAt: { gte: window.since, lt: window.until } },
+        where: { developerId, startedAt: { gte: window.start, lt: window.end } },
         orderBy: { startedAt: "asc" },
       }),
       this.prisma.workEvaluationDeclaredDocument.findMany({
-        where: { developerId, capturedAt: { gte: window.since, lt: window.until } },
+        where: { developerId, capturedAt: { gte: window.start, lt: window.end } },
         orderBy: { capturedAt: "asc" },
         // The manifest needs index fields only; content stays in Postgres and
         // is read back through the judgment drill tools by document id.
         select: { id: true, workspaceKey: true, capturedAt: true },
       }),
-      this.prisma.workEvaluationHomeGround.findUnique({
-        where: { developerId_collectionPeriodId: { developerId, collectionPeriodId: period.id } },
-      }),
+      this.prisma.workEvaluationHomeGround.findUnique({ where: { developerId } }),
     ]);
 
     const declaredWorkspaceKeys = new Set(workspaces.map((workspace) => workspace.workspaceKey));
