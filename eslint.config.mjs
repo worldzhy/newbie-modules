@@ -61,7 +61,7 @@ export default [
       "packages/modules/order/order.dto.ts",
       "packages/modules/shortcut/shortcut-item.dto.ts",
       "packages/modules/evaluation/evaluation-decision.dto.ts",
-      "packages/modules/work-evaluation/work-evaluation.dto.ts",
+      "packages/modules/developer-evaluation/developer-evaluation.dto.ts",
     ],
     rules: {
       "@darraghor/nestjs-typed/all-properties-have-explicit-defined": "off",

@@ -122,7 +122,6 @@ export class CreateDeveloperEvaluationCriterionRequestDto {
   @IsNotEmpty()
   criterionKey!: string;
 
-  // eslint-disable-next-line @darraghor/nestjs-typed/all-properties-have-explicit-defined -- registry lint cannot resolve @generated/prisma enum types and misreads this required property as optional
   @ApiProperty({
     description: 'Criterion kind: "SCORED" produces a verdict, "ASSERTION" produces a finding',
     enum: EvaluationCriterionKind,
@@ -182,7 +181,6 @@ export class DeveloperEvaluationCriterionResponseDto {
 // --- Cadence settings ---------------------------------------------------
 
 export class UpdateDeveloperEvaluationSettingsRequestDto {
-  // eslint-disable-next-line @darraghor/nestjs-typed/all-properties-have-explicit-defined -- registry lint cannot resolve @generated/prisma enum types and misreads this required property as optional
   @ApiProperty({ enum: DeveloperEvaluationCadence, enumName: "DeveloperEvaluationCadence" })
   @IsDefined()
   @IsEnum(DeveloperEvaluationCadence)
