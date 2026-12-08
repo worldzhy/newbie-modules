@@ -107,13 +107,13 @@ describe("LlmScopeCatalog", () => {
 
   it("lists registered scopes in a stable order", () => {
     const catalog = new LlmScopeCatalog();
-    catalog.register({ scope: "work-evaluation", label: "Work evaluation" });
+    catalog.register({ scope: "developer-evaluation", label: "Developer evaluation" });
     catalog.register({ scope: "analysis", label: "Project data analysis" });
     catalog.register({ scope: "copilot", label: "Copilot" });
 
     assert.deepEqual(
       catalog.list().map((definition) => definition.scope),
-      ["analysis", "copilot", "work-evaluation"],
+      ["analysis", "copilot", "developer-evaluation"],
     );
     assert.equal(catalog.labelOf("copilot"), "Copilot");
     assert.equal(catalog.labelOf("removed-consumer"), "removed-consumer");

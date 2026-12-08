@@ -297,7 +297,7 @@ export class ListSecurityEvaluationAssetKnowledgeItemsResponseDto extends Common
  * acknowledgement and the caller discovers the run through
  * `GET /security-evaluation/runs?subjectId=`.
  */
-export class StartSecurityEvaluationRunRequestDto {
+export class DispatchSecurityEvaluationRunRequestDto {
   @ApiProperty({ description: 'Evaluation subject (kind "repository") to evaluate' })
   @IsUUID()
   subjectId!: string;

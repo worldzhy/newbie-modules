@@ -1,0 +1,12 @@
+{
+  "key": "developer-evaluation",
+  "layer": "feature",
+  "wiring": {
+    "file": "developer-evaluation.module",
+    "className": "DeveloperEvaluationModule",
+    "prismaSchema": "prisma/schema.prisma"
+  },
+  "requires": {
+    "modules": ["account", "audit", "security", "llm", "clickhouse", "evaluation"]
+  }
+}

@@ -55,3 +55,7 @@ nightwatch 的开发者评估功能存在三套命名分叉：
 - **生产数据**：nightwatch 已上线，权限组种子里的 `module/work-evaluation` 命名空间字符串在数据库有存量，发布时需随种子重放或 SQL UPDATE 同步，列入发布清单。
 - **后续工作**：三仓（newbie-modules、nightwatch-backend、nightwatch-frontend）同一里程碑提交；registry 侧重命名后消费仓重新装配并 `diff` 核对，消费仓验证通过后 registry 不重复验证。
 - 本次更名不夹带任何行为变更；`open/run/execute` 生命周期与 evaluation/run/judgment 分层保持不变。
+
+## 更新记录
+
+- 2026-12-08 范围扩展（用户拍板「全量更名（含持久层）」）：引用面摸底发现 work-evaluation 同时是持久层物理标识，一并纳入更名——PG `@@schema("module/work-evaluation")` 命名空间与 `WorkEvaluation*` 模型（生成 versioned migration）、`Installation.kind` 枚举值 `WORK_EVALUATION @map("work-evaluation")`（migration + 存量行 UPDATE）、ClickHouse `work_evaluation_session_messages` 表（新增前向 RENAME migration `V20261208120000`，旧 migration 文件不可变保持原名）、llm scope 注册字符串与历史用量行、权限命名空间存量数据。持久层与代码层同里程碑改齐，不留双拼法并存。

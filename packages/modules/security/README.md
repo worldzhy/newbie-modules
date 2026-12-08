@@ -22,7 +22,7 @@ reports through. `security` is a mandatory base module — collectors declare it
 ## Installation identity
 
 One `Installation` row backs every collector: `heartbeat`, `health`, `module-hub`,
-`backend-monitor`, `frontend-monitor` and `work-evaluation`. The row owns `kind`,
+`backend-monitor`, `frontend-monitor` and `developer-evaluation`. The row owns `kind`,
 `label`, `tokenHash`, `tokenFingerprint`, `externalRef`, `appKey` and the
 first-seen / last-seen / issued / revoked timestamps; each collector keeps only its
 own 1:1 fact table and nothing about credentials. Decisions live in

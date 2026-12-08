@@ -55,7 +55,7 @@ import {
   SecurityEvaluationReportResponseDto,
   SecurityEvaluationRunAcceptedResponseDto,
   SecurityEvaluationSubjectResponseDto,
-  StartSecurityEvaluationRunRequestDto,
+  DispatchSecurityEvaluationRunRequestDto,
   UpdateSecurityEvaluationSubjectMaterialRequestDto,
   UpdateSecurityEvaluationSubjectRequestDto,
 } from "./security-evaluation.dto";
@@ -276,7 +276,7 @@ export class SecurityEvaluationController {
   })
   @ApiResponse({ status: 202, type: SecurityEvaluationRunAcceptedResponseDto })
   async startRun(
-    @Body() body: StartSecurityEvaluationRunRequestDto,
+    @Body() body: DispatchSecurityEvaluationRunRequestDto,
     @Req() request: UserRequest,
   ): Promise<SecurityEvaluationRunAcceptedResponseDto> {
     await this.runs.startRun({
