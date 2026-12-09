@@ -487,5 +487,5 @@ carry-over 复验：R50-01（definitions 与 producer alertKey 无绑定）仍 o
 | R72-02 | newbie-modules | registry 模块内嵌宿主专有名词，违反 `AGENTS.md` 模块准入标准：copilot 提示词硬编码 Nightwatch 身份，task-management 的 API 描述写「Nightwatch project」 | P2 | source | 读者/API 消费方 | fixed（2026-11-20 工作树：提示词改为「operations copilot embedded in this platform's dashboard」；task-management 的 DTO 描述与四个 `@ApiOperation` summary 去宿主名；nightwatch-backend 装配副本与 `_gen/api.ts` 注释同步，`diff -rq` 为空） |
 
 注：`security-evaluation.constants.ts:45-47` 的 `_nightwatch-verify` 等属对外协议命名空间（类比 `google-site-verification`）且改动为破坏性契约，本轮不计入 finding。
-| R56-01 | newbie-modules | developer-evaluation `getDocument(id, developerId?)` 作用域参数可选，跨成员隔离靠 controller 行作用域与 judgment manifest 两套前置防护，服务层默认形态可裸读 | P2 | source + live | 当前不可达（两调用点均有前置守卫） | open |
-| R56-02 | nightwatch-frontend | 更名尾巴：`[subjectId]/evaluations` 路由段与 `EvaluationsTable` 导出符号未跟随 runs-table 改名，同页 runs/evaluations 两种拼法 | P2 | live | 全部用户（仅命名层面） | open |
+| R56-01 | newbie-modules | developer-evaluation `getDocument(id, developerId?)` 作用域参数可选，跨成员隔离靠 controller 行作用域与 judgment manifest 两套前置防护，服务层默认形态可裸读 | P2 | source + live | 当前不可达（两调用点均有前置守卫） | fixed | newbie-modules e84bbe8 + nightwatch-backend 2297876b | `developer-evaluation-evidence.access.test.ts`（77 模块测试绿） |
+| R56-02 | nightwatch-frontend | 更名尾巴：`[subjectId]/evaluations` 路由段与 `EvaluationsTable` 导出符号未跟随 runs-table 改名，同页 runs/evaluations 两种拼法 | P2 | live | 全部用户（仅命名层面） | fixed | nightwatch-frontend 185f7fcb | 路由探针 `/runs` 200、旧 `/evaluations` 404 + 前端 build |
