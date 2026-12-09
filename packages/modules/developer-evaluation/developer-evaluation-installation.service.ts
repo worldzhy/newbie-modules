@@ -3,6 +3,7 @@ import { Installation, InstallationKind } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { AuditLogService } from "@modules/audit/audit-log.service";
 import { InstallationCredentialService } from "@modules/security/installation/installation-credential.service";
+import { touchInstallationLiveness } from "@modules/security/installation/installation-liveness";
 import {
   DEFAULT_INSTALLATION_ONLINE_THRESHOLD_SECONDS,
   isInstallationOnline,
@@ -144,13 +145,7 @@ export class DeveloperEvaluationInstallationService {
    * (COALESCE), lastSeenAt always moves forward. One round trip, no read first.
    */
   async touchOnIngest(id: string): Promise<void> {
-    await this.prisma.$executeRaw`
-      UPDATE "module/security"."Installation"
-      SET "firstSeenAt" = COALESCE("firstSeenAt", NOW()),
-          "lastSeenAt" = NOW(),
-          "updatedAt" = NOW()
-      WHERE "id" = ${id}::uuid
-    `;
+    await touchInstallationLiveness(this.prisma, id);
   }
 
   private toView(
@@ -167,12 +162,7 @@ export class DeveloperEvaluationInstallationService {
       revokedAt: installation.revokedAt,
       online:
         !installation.revokedAt &&
-        installation.lastSeenAt != null &&
-        isInstallationOnline(
-          installation.lastSeenAt,
-          DEVELOPER_EVALUATION_INSTALLATION_ONLINE_THRESHOLD_SECONDS,
-          Date.now(),
-        ),
+        isInstallationOnline(installation.lastSeenAt, DEVELOPER_EVALUATION_INSTALLATION_ONLINE_THRESHOLD_SECONDS),
       createdAt: installation.createdAt,
     };
   }

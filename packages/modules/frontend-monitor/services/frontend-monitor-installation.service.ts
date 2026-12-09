@@ -3,7 +3,12 @@ import { Installation, InstallationKind } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { AuditLogService } from "@modules/audit/audit-log.service";
 import { InstallationCredentialService } from "@modules/security/installation/installation-credential.service";
-import { DEFAULT_INSTALLATION_ONLINE_THRESHOLD_SECONDS } from "@modules/security/installation/installation-presence";
+import { touchInstallationLiveness } from "@modules/security/installation/installation-liveness";
+import {
+  DEFAULT_INSTALLATION_ONLINE_THRESHOLD_SECONDS,
+  isInstallationOnline,
+} from "@modules/security/installation/installation-presence";
+import { InstallationTouchThrottle } from "@modules/security/installation/installation-touch-throttle";
 
 import { func } from "../shared/utils";
 
@@ -15,8 +20,6 @@ const TOUCH_THROTTLE_MILLISECONDS = 60_000;
 
 /** Audit resource type for installation credential events. */
 const AUDIT_RESOURCE_TYPE = "frontend-monitor-installation";
-
-const ONLINE_THRESHOLD_MILLISECONDS = ONLINE_THRESHOLD_SECONDS * 1000;
 
 /** Projection returned by the host integration API. No credential material. */
 export interface FrontendMonitorInstallationView {
@@ -41,7 +44,7 @@ export interface FrontendMonitorInstallationView {
  */
 @Injectable()
 export class FrontendMonitorInstallationService {
-  private readonly lastTouchedAt = new Map<string, number>();
+  private readonly touchThrottle = new InstallationTouchThrottle(TOUCH_THROTTLE_MILLISECONDS);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -132,17 +135,7 @@ export class FrontendMonitorInstallationService {
    * firstSeenAt is written once (COALESCE).
    */
   async touchOnReport(id: string): Promise<void> {
-    const now = Date.now();
-    const last = this.lastTouchedAt.get(id) ?? 0;
-    if (now - last < TOUCH_THROTTLE_MILLISECONDS) return;
-    this.lastTouchedAt.set(id, now);
-    await this.prisma.$executeRaw`
-      UPDATE "module/security"."Installation"
-      SET "firstSeenAt" = COALESCE("firstSeenAt", NOW()),
-          "lastSeenAt" = NOW(),
-          "updatedAt" = NOW()
-      WHERE "id" = ${id}::uuid
-    `;
+    await this.touchThrottle.runIfDue(id, () => touchInstallationLiveness(this.prisma, id));
   }
 
   private toView(installation: Installation): FrontendMonitorInstallationView {
@@ -154,10 +147,7 @@ export class FrontendMonitorInstallationService {
       firstSeenAt: installation.firstSeenAt,
       lastSeenAt: installation.lastSeenAt,
       revokedAt: installation.revokedAt,
-      online:
-        !installation.revokedAt &&
-        installation.lastSeenAt != null &&
-        Date.now() - installation.lastSeenAt.getTime() <= ONLINE_THRESHOLD_MILLISECONDS,
+      online: !installation.revokedAt && isInstallationOnline(installation.lastSeenAt, ONLINE_THRESHOLD_SECONDS),
       createdAt: installation.createdAt,
     };
   }

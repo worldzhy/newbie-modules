@@ -3,6 +3,7 @@ import { Installation, InstallationKind } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { AuditLogService } from "@modules/audit/audit-log.service";
 import { InstallationCredentialService } from "@modules/security/installation/installation-credential.service";
+import { touchInstallationLiveness } from "@modules/security/installation/installation-liveness";
 import { InstallationPresence, isInstallationOnline } from "@modules/security/installation/installation-presence";
 
 /** Requested interval between client pings; echoed back in the ping response. */
@@ -202,14 +203,7 @@ export class HeartbeatInstallationService {
    * exactly once, lastSeenAt always advances, runtime facts refresh when sent.
    */
   async recordPing(installationId: string, facts: HeartbeatFacts): Promise<void> {
-    const now = new Date();
-    await this.prisma.$executeRaw`
-      UPDATE "module/security"."Installation"
-      SET "firstSeenAt" = COALESCE("firstSeenAt", ${now}),
-          "lastSeenAt" = ${now},
-          "updatedAt" = ${now}
-      WHERE "id" = ${installationId}
-    `;
+    await touchInstallationLiveness(this.prisma, installationId);
     await this.prisma.heartbeatAgentState.upsert({
       where: { installationId },
       create: {
@@ -239,10 +233,7 @@ export class HeartbeatInstallationService {
   }
 
   private toView(installation: Installation, facts: HeartbeatFacts | null): HeartbeatInstallationView {
-    const online =
-      !installation.revokedAt &&
-      installation.lastSeenAt != null &&
-      Date.now() - installation.lastSeenAt.getTime() <= ONLINE_THRESHOLD_MILLISECONDS;
+    const online = !installation.revokedAt && isInstallationOnline(installation.lastSeenAt, ONLINE_THRESHOLD_SECONDS);
     return {
       id: installation.id,
       label: installation.label,

@@ -3,6 +3,7 @@ import { Installation, InstallationKind, Prisma } from "@generated/prisma/client
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { AuditLogService } from "@modules/audit/audit-log.service";
 import { InstallationCredentialService } from "@modules/security/installation/installation-credential.service";
+import { touchInstallationLiveness } from "@modules/security/installation/installation-liveness";
 import { InstallationPresence, isInstallationOnline } from "@modules/security/installation/installation-presence";
 import { LivenessState, worseLivenessState } from "@modules/security/installation/liveness-state";
 
@@ -304,13 +305,7 @@ export class HealthInstallationService {
     },
   ): Promise<void> {
     const now = new Date();
-    await this.prisma.$executeRaw`
-      UPDATE "module/security"."Installation"
-      SET "firstSeenAt" = COALESCE("firstSeenAt", ${now}),
-          "lastSeenAt" = ${now},
-          "updatedAt" = ${now}
-      WHERE "id" = ${installationId}
-    `;
+    await touchInstallationLiveness(this.prisma, installationId, { now });
     await this.prisma.healthAgentState.upsert({
       where: { installationId },
       create: {

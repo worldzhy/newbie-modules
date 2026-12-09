@@ -3,6 +3,7 @@ import { Installation, InstallationKind, Prisma } from "@generated/prisma/client
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { AuditLogService } from "@modules/audit/audit-log.service";
 import { InstallationCredentialService } from "@modules/security/installation/installation-credential.service";
+import { touchInstallationLiveness } from "@modules/security/installation/installation-liveness";
 import {
   DEFAULT_INSTALLATION_ONLINE_THRESHOLD_SECONDS,
   InstallationPresence,
@@ -15,8 +16,6 @@ export const REPORT_INTERVAL_SECONDS = 60;
 
 /** Three missed 60s intervals marks an installation offline (design §4.2). */
 export const ONLINE_THRESHOLD_SECONDS = DEFAULT_INSTALLATION_ONLINE_THRESHOLD_SECONDS;
-
-const ONLINE_THRESHOLD_MILLISECONDS = ONLINE_THRESHOLD_SECONDS * 1000;
 
 /**
  * Module-hub audit events that are NOT part of the shared credential
@@ -445,23 +444,12 @@ export class ModuleHubInstallationService {
       registrySourceCommit?: string;
     },
   ) {
-    const now = new Date();
     if (facts.kind === "ping") {
-      await this.prisma.$executeRaw`
-        UPDATE "module/security"."Installation"
-        SET "lastSeenAt" = ${now}, "updatedAt" = ${now}
-        WHERE "id" = ${id}
-      `;
+      await touchInstallationLiveness(this.prisma, id, { initializeFirstSeen: false });
       return;
     }
     // kind === "full": advance liveness, then refresh the fact row.
-    await this.prisma.$executeRaw`
-      UPDATE "module/security"."Installation"
-      SET "firstSeenAt" = COALESCE("firstSeenAt", ${now}),
-          "lastSeenAt" = ${now},
-          "updatedAt" = ${now}
-      WHERE "id" = ${id}
-    `;
+    await touchInstallationLiveness(this.prisma, id);
     const modules = facts.modules ? await this.withPinCommitDates(facts.modules) : undefined;
     await this.prisma.moduleHubAgentState.upsert({
       where: { installationId: id },
@@ -500,10 +488,7 @@ export class ModuleHubInstallationService {
   }
 
   private toView(installation: Installation, facts: ModuleHubFacts | null): ModuleHubInstallationView {
-    const online =
-      !installation.revokedAt &&
-      installation.lastSeenAt != null &&
-      Date.now() - installation.lastSeenAt.getTime() <= ONLINE_THRESHOLD_MILLISECONDS;
+    const online = !installation.revokedAt && isInstallationOnline(installation.lastSeenAt, ONLINE_THRESHOLD_SECONDS);
     return {
       id: installation.id,
       label: installation.label,
