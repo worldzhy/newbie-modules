@@ -11,6 +11,12 @@ import { randomBytes } from "node:crypto";
 import { Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { EvaluationSubjectService } from "@modules/evaluation/evaluation-subject.service";
+import {
+  buildAssetVerificationFailureUpdate,
+  buildAssetVerificationSuccessUpdate,
+  parseEvaluationTargetPaths,
+  resolveAssetVerificationStatusForSubmission,
+} from "@modules/evaluation/evaluation-asset-verification";
 
 import {
   PENETRATION_TESTING_DNS_TXT_NAME_PREFIX,
@@ -175,7 +181,7 @@ export class PenetrationTestingTargetService {
         existing === null ||
         existing.environment !== environment ||
         !samePortSet(existing.declaredPorts, ports) ||
-        (targetPaths !== undefined && !samePathMap(parseTargetPaths(existing.targetPaths), targetPaths));
+        (targetPaths !== undefined && !samePathMap(parseEvaluationTargetPaths(existing.targetPaths), targetPaths));
 
       const target = existing
         ? await transaction.penetrationTestingTarget.update({
@@ -237,24 +243,22 @@ export class PenetrationTestingTargetService {
     if (matchedMethod) {
       const updated = await this.prisma.penetrationTestingTarget.update({
         where: { subjectId },
-        data: {
-          verificationStatus: "VERIFIED",
-          verificationMethod: matchedMethod,
-          verifiedAt: row.verifiedAt ?? now,
-          lastVerifiedAt: now,
-          verificationFailureCount: 0,
-        },
+        data: buildAssetVerificationSuccessUpdate({
+          method: matchedMethod,
+          now,
+          previousVerifiedAt: row.verifiedAt,
+        }),
       });
       return toVerificationCheck(subjectId, subject.subjectKey, updated);
     }
 
-    const failures = row.verificationFailureCount + 1;
     const updated = await this.prisma.penetrationTestingTarget.update({
       where: { subjectId },
-      data: {
-        verificationFailureCount: failures,
-        verificationStatus: failures >= this.reverifyFailureThreshold ? "FAILED" : row.verificationStatus,
-      },
+      data: buildAssetVerificationFailureUpdate({
+        previousFailureCount: row.verificationFailureCount,
+        currentStatus: row.verificationStatus,
+        failureThreshold: this.reverifyFailureThreshold,
+      }),
     });
     return toVerificationCheck(subjectId, subject.subjectKey, updated);
   }
@@ -280,17 +284,9 @@ export class PenetrationTestingTargetService {
     for (const row of rows) {
       const subject = subjectById.get(row.subjectId);
       if (!subject) continue;
-      const due = !row.lastVerifiedAt || Date.now() - row.lastVerifiedAt.getTime() >= this.verificationIntervalMs;
-      let status = row.verificationStatus;
-      if (due) {
-        try {
-          status = (await this.checkVerification(row.subjectId)).status;
-        } catch {
-          // A host-side lookup error is already counted inside checkVerification();
-          // an unbound port leaves the row untouched.
-          status = row.verificationStatus;
-        }
-      }
+      const status = await resolveAssetVerificationStatusForSubmission(row, this.verificationIntervalMs, () =>
+        this.checkVerification(row.subjectId),
+      );
       if (status !== "VERIFIED") continue;
       targets.push({
         subjectId: row.subjectId,
@@ -298,7 +294,7 @@ export class PenetrationTestingTargetService {
         label: subject.displayName,
         environment: row.environment as PenetrationTestingEnvironment,
         ports: row.declaredPorts,
-        targetPaths: parseTargetPaths(row.targetPaths),
+        targetPaths: parseEvaluationTargetPaths(row.targetPaths),
       });
     }
     return targets;
@@ -307,7 +303,7 @@ export class PenetrationTestingTargetService {
   /** The role → relative-path map the evidence provider resolves targets from. */
   async pathRoles(subjectId: string): Promise<Record<string, string>> {
     const { row } = await this.getTarget(subjectId);
-    return parseTargetPaths(row.targetPaths);
+    return parseEvaluationTargetPaths(row.targetPaths);
   }
 
   /** Target material for a run; throws when the subject has no target row. */
@@ -511,15 +507,6 @@ function requireEnvironment(value: string): PenetrationTestingEnvironment {
   return value as PenetrationTestingEnvironment;
 }
 
-function parseTargetPaths(value: Prisma.JsonValue): Record<string, string> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const parsed: Record<string, string> = {};
-  for (const [role, path] of Object.entries(value)) {
-    if (typeof path === "string") parsed[role] = path;
-  }
-  return parsed;
-}
-
 /** Port lists are a set: stored order is not part of the declared material. */
 function samePortSet(left: number[], right: number[]): boolean {
   if (left.length !== right.length) return false;
@@ -557,7 +544,7 @@ function toTargetMaterial(
     label: subject.displayName,
     environment: row.environment as PenetrationTestingEnvironment,
     ports: row.declaredPorts,
-    targetPaths: parseTargetPaths(row.targetPaths),
+    targetPaths: parseEvaluationTargetPaths(row.targetPaths),
     verificationStatus: row.verificationStatus,
     verificationMethod: row.verificationMethod as PenetrationTestingVerificationMethod | null,
     verificationFailureCount: row.verificationFailureCount,

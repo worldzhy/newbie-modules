@@ -10,6 +10,12 @@ import { randomBytes } from "node:crypto";
 import { Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { EvaluationSubjectService } from "@modules/evaluation/evaluation-subject.service";
+import {
+  buildAssetVerificationFailureUpdate,
+  buildAssetVerificationSuccessUpdate,
+  parseEvaluationTargetPaths,
+  resolveAssetVerificationStatusForSubmission,
+} from "@modules/evaluation/evaluation-asset-verification";
 
 import {
   SECURITY_EVALUATION_SUBJECT_KIND_WEB_ORIGIN,
@@ -177,7 +183,7 @@ export class SecurityEvaluationWebOriginService {
     patch: Record<string, string>,
   ): Promise<SecurityEvaluationWebOriginMaterialDto> {
     const { row } = await this.getWebOrigin(subjectId);
-    const targetPaths = { ...parseTargetPaths(row.targetPaths), ...normalizeTargetPaths(patch) };
+    const targetPaths = { ...parseEvaluationTargetPaths(row.targetPaths), ...normalizeTargetPaths(patch) };
     await this.prisma.securityEvaluationWebOrigin.update({
       where: { subjectId },
       data: { targetPaths: targetPaths as Prisma.InputJsonValue },
@@ -235,24 +241,22 @@ export class SecurityEvaluationWebOriginService {
     if (matchedMethod) {
       const updated = await this.prisma.securityEvaluationWebOrigin.update({
         where: { subjectId },
-        data: {
-          verificationStatus: "VERIFIED",
-          verificationMethod: matchedMethod,
-          verifiedAt: row.verifiedAt ?? now,
-          lastVerifiedAt: now,
-          verificationFailureCount: 0,
-        },
+        data: buildAssetVerificationSuccessUpdate({
+          method: matchedMethod,
+          now,
+          previousVerifiedAt: row.verifiedAt,
+        }),
       });
       return toVerificationCheckResponse(subjectId, subject.subjectKey, updated);
     }
 
-    const failures = row.verificationFailureCount + 1;
     const updated = await this.prisma.securityEvaluationWebOrigin.update({
       where: { subjectId },
-      data: {
-        verificationFailureCount: failures,
-        verificationStatus: failures >= this.reverifyFailureThreshold ? "FAILED" : row.verificationStatus,
-      },
+      data: buildAssetVerificationFailureUpdate({
+        previousFailureCount: row.verificationFailureCount,
+        currentStatus: row.verificationStatus,
+        failureThreshold: this.reverifyFailureThreshold,
+      }),
     });
     return toVerificationCheckResponse(subjectId, subject.subjectKey, updated);
   }
@@ -293,23 +297,15 @@ export class SecurityEvaluationWebOriginService {
     for (const row of rows) {
       const subject = subjectById.get(row.subjectId);
       if (!subject) continue;
-      const due = !row.lastVerifiedAt || Date.now() - row.lastVerifiedAt.getTime() >= this.verificationIntervalMs;
-      let status = row.verificationStatus;
-      if (due) {
-        try {
-          status = (await this.checkVerification(row.subjectId)).status;
-        } catch {
-          // A host-side lookup error is already counted inside checkVerification();
-          // an unbound port leaves the row untouched.
-          status = row.verificationStatus;
-        }
-      }
+      const status = await resolveAssetVerificationStatusForSubmission(row, this.verificationIntervalMs, () =>
+        this.checkVerification(row.subjectId),
+      );
       if (status !== "VERIFIED") continue;
       targets.push({
         subjectId: row.subjectId,
         origin: subject.subjectKey,
         label: subject.displayName,
-        targetPaths: parseTargetPaths(row.targetPaths),
+        targetPaths: parseEvaluationTargetPaths(row.targetPaths),
       });
     }
     return targets;
@@ -318,7 +314,7 @@ export class SecurityEvaluationWebOriginService {
   /** The role → relative-path map the evidence providers resolve targets from. */
   async pathRoles(subjectId: string): Promise<Record<string, string>> {
     const { row } = await this.getWebOrigin(subjectId);
-    return parseTargetPaths(row.targetPaths);
+    return parseEvaluationTargetPaths(row.targetPaths);
   }
 
   /** The web-origin branch of a subject's material (ADR-074 D1). */
@@ -328,7 +324,7 @@ export class SecurityEvaluationWebOriginService {
     const pending = verificationStatus === "PENDING" || verificationStatus === "FAILED";
     return {
       kind: SECURITY_EVALUATION_SUBJECT_KIND_WEB_ORIGIN,
-      targetPaths: parseTargetPaths(row.targetPaths),
+      targetPaths: parseEvaluationTargetPaths(row.targetPaths),
       verificationStatus,
       verificationMethod: row.verificationMethod as SecurityEvaluationWebOriginVerificationMethod | null,
       verification: pending ? buildVerification(subject.subjectKey, row.verificationToken) : null,
@@ -433,15 +429,6 @@ export function normalizeTargetPaths(input?: Record<string, string>): Record<str
     normalized[role] = path;
   }
   return normalized;
-}
-
-function parseTargetPaths(value: Prisma.JsonValue): Record<string, string> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const parsed: Record<string, string> = {};
-  for (const [role, path] of Object.entries(value)) {
-    if (typeof path === "string") parsed[role] = path;
-  }
-  return parsed;
 }
 
 function buildVerification(origin: string, token: string): WebOriginVerificationDto {
