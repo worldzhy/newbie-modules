@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { FrontendMonitorModelsService } from "../../../models/mongo/frontend-monitor-models.service";
 import { func } from "../../../shared/utils";
+import { mongoPagination } from "../../../shared/mongo-query.util";
 
 @Injectable()
 export class WebCustomService {
@@ -61,15 +62,7 @@ export class WebCustomService {
   ) {
     const filter: Record<string, unknown> = {};
     if (customName) filter.customName = { $regex: func.escapeRegExp(customName), $options: "i" };
-    const createTime: Record<string, unknown> = {};
-    if (beginTime) {
-      createTime.$gte = new Date(beginTime);
-      filter.createTime = createTime;
-    }
-    if (endTime) {
-      createTime.$lte = new Date(endTime);
-      filter.createTime = createTime;
-    }
+    func.setMatchTime({ beginTime, endTime }, filter);
     if (customFilter && Object.prototype.toString.apply(customFilter) === "[object Object]") {
       Object.keys(customFilter).forEach((key) => {
         if (customFilter[key] !== null && customFilter[key] !== "" && typeof customFilter[key] !== "undefined") {
@@ -78,14 +71,15 @@ export class WebCustomService {
       });
     }
     const model = this.models.WebCustom(appKey);
+    const { pageNo: normalizedPageNo, skip, limit } = mongoPagination(pageNo, pageSize);
     const totalNum = await model.count(filter).read("secondaryPreferred").exec();
     const dataList = await model
       .find(filter)
-      .skip((Number(pageNo) - 1) * Number(pageSize))
-      .limit(Number(pageSize))
+      .skip(skip)
+      .limit(limit)
       .sort({ createTime: -1 })
       .read("secondaryPreferred")
       .exec();
-    return { totalNum, dataList, pageNo: Number(pageNo) };
+    return { totalNum, dataList, pageNo: normalizedPageNo };
   }
 }

@@ -3,6 +3,7 @@ import { PipelineStage } from "mongoose";
 import { FrontendMonitorModelsService } from "../../../models/mongo/frontend-monitor-models.service";
 import { func } from "../../../shared/utils";
 import { FRONTEND_MONITOR_CONFIG } from "../../../shared/frontend-monitor-config";
+import { mongoPagination, mongoPaginationStages } from "../../../shared/mongo-query.util";
 
 @Injectable()
 export class PageService {
@@ -28,7 +29,8 @@ export class PageService {
     const model = this.models.WebPage(appKey);
     const distinct = (await model.distinct("url", match).read("secondaryPreferred").exec()) || [];
     const copdistinct = distinct.slice();
-    const slice = distinct.slice((pageNo - 1) * pageSize, (pageNo - 1) * pageSize + pageSize);
+    const { skip, limit } = mongoPagination(pageNo, pageSize);
+    const slice = distinct.slice(skip, skip + limit);
     let $group: PipelineStage.Group["$group"] = {
       _id: { url: "$url" },
       count: { $sum: 1 },
@@ -70,6 +72,7 @@ export class PageService {
     group_id: Record<string, unknown>,
   ) {
     const count = await this.models.WebPage(appKey).distinct("url", match).read("secondaryPreferred").exec();
+    const { skip, limit } = mongoPagination(pageNo, pageSize);
     const dataList = await this.models
       .WebPage(appKey)
       .aggregate([
@@ -88,9 +91,9 @@ export class PageService {
             readyTime: { $avg: "$readyTime" },
           },
         },
-        { $skip: (pageNo - 1) * pageSize },
+        { $skip: skip },
         { $sort: { count: -1 } },
-        { $limit: pageSize },
+        { $limit: limit },
       ])
       .read("secondaryPreferred")
       .exec();
@@ -184,12 +187,7 @@ export class PageService {
     const count = await this.models.WebPage(appKey).count(match).read("secondaryPreferred").exec();
     const dataList = await this.models
       .WebPage(appKey)
-      .aggregate([
-        { $match: match },
-        { $sort: { createTime: -1 } },
-        { $skip: (Number(pageNo) - 1) * Number(pageSize) },
-        { $limit: Number(pageSize) },
-      ])
+      .aggregate([{ $match: match }, { $sort: { createTime: -1 } }, ...mongoPaginationStages(pageNo, pageSize)])
       .read("secondaryPreferred")
       .exec();
     return { dataList, totalNum: count, pageNo: Number(pageNo) };

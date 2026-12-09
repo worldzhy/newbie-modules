@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { FrontendMonitorClickHouseService } from "../../../models/clickhouse/frontend-monitor-clickhouse.service";
 import { FRONTEND_MONITOR_CONFIG } from "../../../shared/frontend-monitor-config";
+import { ClickHouseFilter, clickHousePagination } from "../../../shared/clickhouse-query.util";
 
 @Injectable()
 export class ErrorService {
@@ -18,34 +19,14 @@ export class ErrorService {
       uid,
       phone,
     } = query;
-    const pageNo = Number(query.pageNo || 1);
-    const wheres: string[] = [];
-    const queryParams: Record<string, unknown> = {};
-    if (resourceUrl) {
-      wheres.push(`ilike(resourceUrl, {resourceUrl:String})`);
-      queryParams.resourceUrl = `%${resourceUrl}%`;
-    }
-    if (phone) {
-      wheres.push(`ilike(phone, {phone:String})`);
-      queryParams.phone = `%${phone}%`;
-    }
-    if (uid) {
-      wheres.push(`ilike(uid, {uid:String})`);
-      queryParams.uid = `%${uid}%`;
-    }
-    if (beginTime) {
-      wheres.push(`createTime >= toDateTime({beginTime:String})`);
-      queryParams.beginTime = beginTime;
-    }
-    if (endTime) {
-      wheres.push(`createTime <= toDateTime({endTime:String})`);
-      queryParams.endTime = endTime;
-    }
-    if (type) {
-      wheres.push(`type IN ({typeArr:Array(String)})`);
-      queryParams.typeArr = String(type).split("|");
-    }
-    const where = wheres.length ? wheres.join(" AND ") : undefined;
+    const { pageNo, limit, skip } = clickHousePagination(query.pageNo || 1, pageSize);
+    const filter = new ClickHouseFilter()
+      .contains("resourceUrl", "resourceUrl", resourceUrl)
+      .contains("phone", "phone", phone)
+      .contains("uid", "uid", uid)
+      .timeRange(beginTime, endTime);
+    if (type) filter.add("type IN ({typeArr:Array(String)})", { typeArr: String(type).split("|") });
+    const { where, queryParams } = filter.build();
     const model = await this.ch.WebError(String(appKey));
 
     if (String(realTime) === "1") {
@@ -53,8 +34,8 @@ export class ErrorService {
       const list = await model.find({
         where,
         select: "*",
-        limit: Number(pageSize),
-        skip: (pageNo - 1) * Number(pageSize),
+        limit,
+        skip,
         orderBy: "createTime DESC",
         queryParams,
       });
@@ -86,8 +67,8 @@ export class ErrorService {
       where,
       select: listSelect,
       groupBy: groupBy || undefined,
-      limit: Number(pageSize),
-      skip: (pageNo - 1) * Number(pageSize),
+      limit,
+      skip,
       orderBy: "count DESC",
       queryParams,
     });
@@ -98,50 +79,26 @@ export class ErrorService {
 
   async getOneErrorList(query: Record<string, unknown>) {
     const { appKey, url, name = "", status = "", type = "", beginTime, endTime, phone = "", uid = "" } = query;
-    const pageNo = Number(query.pageNo || 1);
-    const pageSize = Number(query.pageSize || FRONTEND_MONITOR_CONFIG.pageSize);
-    const wheres: string[] = [];
-    const queryParams: Record<string, unknown> = {};
-    if (url) {
-      wheres.push(`resourceUrl = {url:String}`);
-      queryParams.url = url;
-    }
-    if (name) {
-      wheres.push(`name = {name:String}`);
-      queryParams.name = name;
-    }
-    if (status) {
-      wheres.push(`status = {status:String}`);
-      queryParams.status = status;
-    }
-    if (type) {
-      wheres.push(`type = {type:String}`);
-      queryParams.type = type;
-    }
-    if (phone) {
-      wheres.push(`ilike(phone, {phone:String})`);
-      queryParams.phone = `%${phone}%`;
-    }
-    if (uid) {
-      wheres.push(`ilike(uid, {uid:String})`);
-      queryParams.uid = `%${uid}%`;
-    }
-    if (beginTime) {
-      wheres.push(`createTime >= toDateTime({beginTime:String})`);
-      queryParams.beginTime = beginTime;
-    }
-    if (endTime) {
-      wheres.push(`createTime <= toDateTime({endTime:String})`);
-      queryParams.endTime = endTime;
-    }
-    const where = wheres.length ? wheres.join(" AND ") : undefined;
+    const { pageNo, limit, skip } = clickHousePagination(
+      query.pageNo || 1,
+      query.pageSize || FRONTEND_MONITOR_CONFIG.pageSize,
+    );
+    const { where, queryParams } = new ClickHouseFilter()
+      .equal("resourceUrl", "url", url)
+      .equal("name", "name", name)
+      .equal("status", "status", status)
+      .equal("type", "type", type)
+      .contains("phone", "phone", phone)
+      .contains("uid", "uid", uid)
+      .timeRange(beginTime, endTime)
+      .build();
     const model = await this.ch.WebError(String(appKey));
     const countQuery = model.find({ where, select: "count() as total", queryParams });
     const listQuery = model.find({
       where,
       select: "*",
-      limit: pageSize,
-      skip: (pageNo - 1) * pageSize,
+      limit,
+      skip,
       orderBy: "createTime DESC",
       queryParams,
     });
@@ -149,7 +106,7 @@ export class ErrorService {
     const otherQuery = model.find({
       where,
       select: `${groupBy},MIN(createTime) AS first,MAX(createTime) AS last,COUNT() AS count,COUNT(DISTINCT markUser) AS userNum`,
-      limit: pageSize,
+      limit,
       groupBy,
       queryParams,
     });
@@ -167,21 +124,10 @@ export class ErrorService {
   }
 
   async getMarkUserErrorListCH(appKey: string, opts: { markUser?: string; beginTime?: string; endTime?: string }) {
-    const wheres: string[] = [];
-    const queryParams: Record<string, unknown> = {};
-    if (opts.markUser) {
-      wheres.push(`markUser = {markUser:String}`);
-      queryParams.markUser = opts.markUser;
-    }
-    if (opts.beginTime) {
-      wheres.push(`createTime >= toDateTime({beginTime:String})`);
-      queryParams.beginTime = opts.beginTime;
-    }
-    if (opts.endTime) {
-      wheres.push(`createTime < toDateTime({endTime:String})`);
-      queryParams.endTime = opts.endTime;
-    }
-    const where = wheres.length ? wheres.join(" AND ") : undefined;
+    const { where, queryParams } = new ClickHouseFilter()
+      .equal("markUser", "markUser", opts.markUser)
+      .timeRange(opts.beginTime, opts.endTime, true)
+      .build();
     const model = await this.ch.WebError(appKey);
     const list = await model.find({ where, select: "*", orderBy: "createTime ASC", queryParams });
     return { list };

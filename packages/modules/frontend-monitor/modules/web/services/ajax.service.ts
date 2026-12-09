@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { FRONTEND_MONITOR_CONFIG } from "../../../shared/frontend-monitor-config";
+import { ClickHouseFilter, clickHousePagination } from "../../../shared/clickhouse-query.util";
 import { FrontendMonitorClickHouseService } from "../../../models/clickhouse/frontend-monitor-clickhouse.service";
 
 @Injectable()
@@ -7,21 +8,10 @@ export class AjaxService {
   constructor(private readonly ch: FrontendMonitorClickHouseService) {}
 
   async getPageAjaxsAvg(appKey: string, url?: string, beginTime?: string, endTime?: string) {
-    const wheres: string[] = [];
-    const queryParams: Record<string, unknown> = {};
-    if (url) {
-      wheres.push(`callUrl = {url:String}`);
-      queryParams.url = url;
-    }
-    if (beginTime) {
-      wheres.push(`createTime >= toDateTime({beginTime:String})`);
-      queryParams.beginTime = beginTime;
-    }
-    if (endTime) {
-      wheres.push(`createTime <= toDateTime({endTime:String})`);
-      queryParams.endTime = endTime;
-    }
-    const where = wheres.length ? wheres.join(" AND ") : undefined;
+    const { where, queryParams } = new ClickHouseFilter()
+      .equal("callUrl", "url", url)
+      .timeRange(beginTime, endTime)
+      .build();
     const model = await this.ch.WebAjax(appKey);
     const countQuery = model.find([
       { where, select: "url", groupBy: "url,method", queryParams },
@@ -44,23 +34,11 @@ export class AjaxService {
 
   async getAverageAjaxList(query: Record<string, unknown>) {
     const { appKey, beginTime, endTime, type = 1, url, pageSize = FRONTEND_MONITOR_CONFIG.pageSize } = query;
-    const pageNo = Number(query.pageNo || 1);
-    const wheres: string[] = [];
-    const queryParams: Record<string, unknown> = {};
-    if (parseInt(String(type)) === 2) wheres.push("duration > 2000");
-    if (url) {
-      wheres.push(`ilike(url, {url:String})`);
-      queryParams.url = `%${url}%`;
-    }
-    if (beginTime) {
-      wheres.push(`createTime >= toDateTime({beginTime:String})`);
-      queryParams.beginTime = beginTime;
-    }
-    if (endTime) {
-      wheres.push(`createTime <= toDateTime({endTime:String})`);
-      queryParams.endTime = endTime;
-    }
-    const where = wheres.length ? wheres.join(" AND ") : undefined;
+    const { pageNo, limit, skip } = clickHousePagination(query.pageNo || 1, pageSize);
+    const filter = new ClickHouseFilter();
+    if (parseInt(String(type)) === 2) filter.add("duration > 2000");
+    filter.contains("url", "url", url).timeRange(beginTime, endTime);
+    const { where, queryParams } = filter.build();
     const model = await this.ch.WebAjax(String(appKey));
     const countQuery = model.find([
       { where, select: "url", groupBy: "url,method", queryParams },
@@ -70,8 +48,8 @@ export class AjaxService {
       where,
       select: "url,method,count() as count,floor(avg(duration)) as durationAvg,floor(avg(bodySize)) as bodySize",
       groupBy: "url,method",
-      limit: Number(pageSize),
-      skip: (pageNo - 1) * Number(pageSize),
+      limit,
+      skip,
       orderBy: "durationAvg DESC",
       queryParams,
     });
@@ -92,32 +70,20 @@ export class AjaxService {
     endTime?: string,
     type?: number,
   ) {
-    pageNo = Number(pageNo);
-    pageSize = Number(pageSize);
     type = Number(type || 1);
-    const wheres: string[] = [];
-    const queryParams: Record<string, unknown> = {};
-    if (parseInt(String(type)) === 2) wheres.push("duration > 2000");
-    if (url) {
-      wheres.push(`ilike(url, {url:String})`);
-      queryParams.url = `%${url}%`;
-    }
-    if (beginTime) {
-      wheres.push(`createTime >= toDateTime({beginTime:String})`);
-      queryParams.beginTime = beginTime;
-    }
-    if (endTime) {
-      wheres.push(`createTime <= toDateTime({endTime:String})`);
-      queryParams.endTime = endTime;
-    }
-    const where = wheres.length ? wheres.join(" AND ") : undefined;
+    const { pageNo: normalizedPageNo, limit, skip } = clickHousePagination(pageNo, pageSize);
+    pageNo = normalizedPageNo;
+    const filter = new ClickHouseFilter();
+    if (parseInt(String(type)) === 2) filter.add("duration > 2000");
+    filter.contains("url", "url", url).timeRange(beginTime, endTime);
+    const { where, queryParams } = filter.build();
     const model = await this.ch.WebAjax(appKey);
     const countQuery = model.find([{ where, select: "url", queryParams }, { select: "count() as total" }]);
     const listQuery = model.find({
       where,
       select: "*",
-      limit: pageSize,
-      skip: (pageNo - 1) * pageSize,
+      limit,
+      skip,
       orderBy: "createTime DESC",
       queryParams,
     });
@@ -126,21 +92,10 @@ export class AjaxService {
   }
 
   async getMarkUserAjaxList(appKey: string, opts: { markUser?: string; beginTime?: string; endTime?: string }) {
-    const wheres: string[] = [];
-    const queryParams: Record<string, unknown> = {};
-    if (opts.markUser) {
-      wheres.push(`markUser = {markUser:String}`);
-      queryParams.markUser = opts.markUser;
-    }
-    if (opts.beginTime) {
-      wheres.push(`createTime >= toDateTime({beginTime:String})`);
-      queryParams.beginTime = opts.beginTime;
-    }
-    if (opts.endTime) {
-      wheres.push(`createTime < toDateTime({endTime:String})`);
-      queryParams.endTime = opts.endTime;
-    }
-    const where = wheres.length ? wheres.join(" AND ") : undefined;
+    const { where, queryParams } = new ClickHouseFilter()
+      .equal("markUser", "markUser", opts.markUser)
+      .timeRange(opts.beginTime, opts.endTime, true)
+      .build();
     const model = await this.ch.WebAjax(appKey);
     const list = await model.find({ where, select: "*", orderBy: "createTime ASC", queryParams });
     return { list };
