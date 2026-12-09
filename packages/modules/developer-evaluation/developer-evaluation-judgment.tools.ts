@@ -222,7 +222,7 @@ export class DeveloperEvaluationJudgmentTools {
       return { error: "Document is not part of this evaluation's evidence." };
     }
     try {
-      const document = await this.evidence.getDocument(documentId);
+      const document = await this.evidence.getDocument(documentId, context.developerId);
       return {
         ...document,
         content: truncateText(document.content, MAX_TOOL_RESULT_CHARS),

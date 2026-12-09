@@ -231,7 +231,7 @@ export class DeveloperEvaluationEvidenceService {
    * content. Internal callers (the judgment tools) already pin the id to the
    * evaluation manifest and may omit it.
    */
-  async getDocument(id: string, developerId?: string) {
+  async getDocument(id: string, developerId: string) {
     const document = await this.prisma.developerEvaluationDeclaredDocument.findFirst({
       where: { id, ...(developerId ? { developerId } : {}) },
     });
