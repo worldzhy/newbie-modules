@@ -23,8 +23,9 @@ lands in a later slice on the same run and finding lifecycle.
 
 ## Subject kinds and scopes
 
-- `repository` — evidence is the repository's `package-lock.json`. Identity is
-  the natural coordinate `provider:namespace/name` (GitHub owner / Bitbucket
+- `repository` — evidence is the repository's `package-lock.json`,
+  `pnpm-lock.yaml` or `yarn.lock`. Identity is the natural coordinate
+  `provider:namespace/name` (GitHub owner / Bitbucket
   workspace both map to `namespace`, all lowercase); a monorepo is one subject
   no matter how many applications point at it.
 - `aws-account` — evidence is the account's configuration knowledge, collected
@@ -156,11 +157,13 @@ Every run records the skeleton's three buckets:
   (`cis-1-13`) or the specific resource (`cis-2-1-1:<bucket>`). Skipped always
   carries a note and the item ids, never just a number.
 
-Dependency evidence reads `package-lock.json` (lockfileVersion 2+) or a yarn
-classic (`yarn.lock`, v1) lockfile, in that order. yarn records no dev flag, so
-its development-only marking comes from `package.json`: a name declared in
-`devDependencies` alone is development-only, while a transitive dev dependency
-stays production — that overstates exposure instead of hiding it.
+Dependency evidence reads `package-lock.json` (lockfileVersion 2+),
+`pnpm-lock.yaml`, or a yarn classic (`yarn.lock`, v1) lockfile, in that order.
+pnpm package and snapshot keys provide exact versions, with peer suffixes
+removed. Older pnpm entries keep their explicit dev flag; when pnpm or yarn
+records no dev flag, development-only marking comes from `package.json`: a name
+declared in `devDependencies` alone is development-only, while a transitive dev
+dependency stays production — that overstates exposure instead of hiding it.
 
 An unreadable lockfile, an unsupported lockfile format, a lockfile resolving
 zero packages, or a cloud account whose knowledge all failed to collect fails the
@@ -251,8 +254,9 @@ criterionKey, path, contentHash, modelId, promptVersion, ruleSetVersion)`;
 
 ## Limitations
 
-- Only `package-lock.json` with lockfileVersion 2+ is parsed; `package.json`
-  ranges cannot be matched against vulnerability ranges.
+- Dependency versions come from `package-lock.json` (lockfileVersion 2+),
+  `pnpm-lock.yaml`, or yarn classic (`yarn.lock`, v1); `package.json` ranges
+  cannot be matched against vulnerability ranges.
 - Severity comes from OSV `database_specific.severity` free text; CVSS vectors
   are not interpreted, and a record without severity is reported as INFO with
   `severitySource: "unknown"`.

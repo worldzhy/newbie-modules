@@ -208,9 +208,11 @@ export const SECURITY_EVALUATION_KNOWLEDGE_TYPE_AWS_EC2_INSTANCE_NETWORK = "aws.
 export const SECURITY_EVALUATION_ECOSYSTEM_NPM = "npm";
 /** Lockfiles the dependency evidence can resolve installed packages from. */
 export const SECURITY_EVALUATION_LOCKFILE_NPM = "package-lock.json";
+export const SECURITY_EVALUATION_LOCKFILE_PNPM = "pnpm-lock.yaml";
 export const SECURITY_EVALUATION_LOCKFILE_YARN_V1 = "yarn.lock";
 export const SECURITY_EVALUATION_LOCKFILE_CANDIDATES = [
   SECURITY_EVALUATION_LOCKFILE_NPM,
+  SECURITY_EVALUATION_LOCKFILE_PNPM,
   SECURITY_EVALUATION_LOCKFILE_YARN_V1,
 ];
 

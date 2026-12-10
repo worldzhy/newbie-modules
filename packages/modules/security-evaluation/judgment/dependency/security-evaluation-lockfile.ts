@@ -1,3 +1,5 @@
+import { parse as parseYaml } from "yaml";
+
 import { SECURITY_EVALUATION_ECOSYSTEM_NPM } from "../../security-evaluation.constants";
 
 /** A package resolved by the lockfile: an exact name at an exact version. */
@@ -43,6 +45,56 @@ export function parsePackageLock(content: string): LockedPackage[] {
     byKey.set(key, { name, version: entry.version, dev: Boolean(entry.dev) });
   }
   return [...byKey.values()];
+}
+
+interface PnpmLockfile {
+  packages?: Record<string, LockfilePackageEntry | null>;
+  snapshots?: Record<string, LockfilePackageEntry | null>;
+}
+
+/**
+ * Parse pnpm package and snapshot keys. Peer suffixes identify installation
+ * contexts, not additional package versions. Modern pnpm omits `dev`, so the
+ * manifest provides the same conservative development-only split as yarn.
+ */
+export function parsePnpmLock(content: string, devOnlyNames: ReadonlySet<string> = new Set()): LockedPackage[] {
+  const lock = parseYaml(content) as PnpmLockfile | null;
+  const entryMaps = [lock?.packages, lock?.snapshots].filter(
+    (entries): entries is Record<string, LockfilePackageEntry | null> =>
+      typeof entries === "object" && entries !== null && !Array.isArray(entries),
+  );
+  if (entryMaps.length === 0) {
+    throw new Error(
+      `Unsupported ${SECURITY_EVALUATION_ECOSYSTEM_NPM} lockfile format: pnpm packages or snapshots map required.`,
+    );
+  }
+
+  const byKey = new Map<string, LockedPackage>();
+  for (const entries of entryMaps) {
+    for (const [entryKey, entry] of Object.entries(entries)) {
+      const resolved = parsePnpmEntryKey(entryKey);
+      if (!resolved) continue;
+      const { name, version } = resolved;
+      const key = `${name}@${version}`;
+      if (byKey.has(key)) continue;
+      byKey.set(key, {
+        name,
+        version,
+        dev: typeof entry?.dev === "boolean" ? entry.dev : devOnlyNames.has(name),
+      });
+    }
+  }
+  return [...byKey.values()];
+}
+
+function parsePnpmEntryKey(entryKey: string): { name: string; version: string } | null {
+  const normalized = entryKey.replace(/^\/+/, "").replace(/\(.*$/, "");
+  const separator = normalized.lastIndexOf("@");
+  if (separator <= 0) return null;
+  const name = normalized.slice(0, separator);
+  const version = normalized.slice(separator + 1);
+  if (!version || version.includes(":")) return null;
+  return { name, version };
 }
 
 const YARN_ENTRY_HEADER = /^[^\s#].*:$/;
