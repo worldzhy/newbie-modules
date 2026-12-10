@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import type {
-  EvaluationCoverageBucket,
   EvaluationEvidenceItem,
   EvaluationFindingCandidate,
   EvaluationFindingSeverity,
@@ -121,19 +120,10 @@ export class SecurityEvaluationWebPostureJudgment implements SecurityEvaluationJ
       evidenceRefs: [draft.evidenceRef],
     }));
 
-    const skipped: EvaluationCoverageBucket | undefined = api
-      ? undefined
-      : {
-          total: 1,
-          items: [API_SESSION_EVIDENCE_ID],
-          note: "api.session path role is not configured; API header criteria were skipped.",
-        };
-
     return Promise.resolve({
       verdicts: [],
       findings,
       evaluatedRefs,
-      ...(skipped ? { skipped } : {}),
       summary: `Web posture judged ${evaluatedRefs.length} observation(s): ${findings.length} finding(s).`,
       metadata: { rule: SECURITY_EVALUATION_KEY_WEB_POSTURE },
     });
