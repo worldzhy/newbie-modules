@@ -1,7 +1,8 @@
 # ADR-075: penetration-testing —— 在 evaluation 骨架上承载 L1–L4 主动安全测试
 
-状态：已采纳（2026-11-21；编号取 registry 历史最大号 074 + 1）
+状态：已采纳（授权/审批与配置模型由 ADR-078 取代）
 日期：2026-11-21
+Superseded by: ADR-078（2026-12-11，§2 审批要求、§3 授权记录与测试对象审批、§4 书面授权、§5/§7/§8 的授权引用、审批前提与授权端点；其余目标身份、criteria、预算和执行审计继续生效）
 更新：2026-11-21 — 四项待拍板已定：L1/L2 周扫、所有成员可发起申请（审批归 ADMIN）、`environment` 放 target material、扫描隔离用 Docker socket-proxy + 每次容器（宿主侧见 ADR-049）。同日按「env 不得有默认值」原则把目标 CIDR 从部署 env 收进授权记录（`allowedCidrs`）；L3 明确为受控利用层（宿主侧加入 sqlmap 只读模式），并补「严重性口径」。L4 定为 **B′：平台执行固定 playbook**（团队没有 L4 人工操作能力，专家流程必须固化进平台），新增 `PenetrationTestingTestObject` 与独立破坏性动作端口。评审后收敛契约：全部 criterion 为 `ASSERTION`；`standardKey` 走 `judgmentConfig`；L4 增加跨 level 互斥；`PenetrationTestingExecution` 在 `collect` 内立即写；`KILLED` / `CLEANUP_FAILED` 只落 feature；删除 `manual-finding`（骨架没有人工创建 finding 的入口）。
 
 > 归属：本仓只定 registry 契约（subject kind、evaluation key、material 表、端口形状、criteria/finding 语义）。宿主如何归属资产、如何启动临时容器与出网代理、引擎集与许可，见 nightwatch-backend ADR-049。跨仓引用写双编号。
