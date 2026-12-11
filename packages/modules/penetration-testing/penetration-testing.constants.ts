@@ -227,15 +227,6 @@ export const PENETRATION_TESTING_PATH_ROLES = ["entry", "api.session"] as const;
 
 export type PenetrationTestingPathRole = (typeof PENETRATION_TESTING_PATH_ROLES)[number];
 
-/** Only L1 is scheduled; every dispatch captures the then-current configuration (ADR-078). */
-export const PENETRATION_TESTING_SCHEDULES = [
-  {
-    standardKey: PENETRATION_TESTING_KEY_ATTACK_SURFACE,
-    subjectKind: PENETRATION_TESTING_SUBJECT_KIND_WEB_TARGET,
-    recommendedInterval: "weekly",
-  },
-] as const;
-
 /** Evidence retention of raw engine artefacts (ADR-075 §7). */
 export const PENETRATION_TESTING_RAW_EVIDENCE_RETENTION_DAYS = 180;
 

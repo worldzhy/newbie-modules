@@ -1,8 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { Transform, Type } from "class-transformer";
+import { Type } from "class-transformer";
 import {
   IsArray,
-  IsBoolean,
   IsEnum,
   IsIn,
   IsInt,
@@ -429,18 +428,6 @@ export class ListSecurityEvaluationFindingsRequestDto extends CommonListRequestD
   @IsOptional()
   @IsIn(["P1", "P2", "P3", "P4"])
   urgency?: "P1" | "P2" | "P3" | "P4";
-
-  @ApiPropertyOptional({
-    type: Boolean,
-    description:
-      'When "true", only OPEN findings not re-observed within the staleness window ' +
-      "(the run that used to reproduce them stopped covering them without resolving them). " +
-      "Implies status=OPEN unless status is given explicitly.",
-  })
-  @IsOptional()
-  @Transform(({ value }) => value === "true" || value === true)
-  @IsBoolean()
-  staleOnly?: boolean;
 }
 
 /** Mirrors the skeleton's EvaluationFinding row. */
@@ -538,9 +525,6 @@ export class GetSecurityEvaluationReportRequestDto {
 
 export class SecurityEvaluationReportAssetsDto {
   @ApiProperty() total!: number;
-  @ApiProperty({ description: "Assets not observed within the staleness window" })
-  stale!: number;
-  @ApiPropertyOptional({ type: Date }) lastObservedAt?: Date | null;
 }
 
 export class SecurityEvaluationReportCoverageDto {

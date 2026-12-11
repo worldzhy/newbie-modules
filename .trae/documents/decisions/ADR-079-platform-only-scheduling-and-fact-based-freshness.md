@@ -3,7 +3,7 @@
 状态：已采纳
 日期：2026-12-11
 归属：registry 模块契约（security-evaluation、penetration-testing）；宿主实现见 nightwatch-backend `.trae/documents/specs/security-evaluation-evidence-and-intel/spec.md`
-Supersedes: ADR-039 中“模块声明推荐间隔、宿主决定触发条件并逐个 subject 派发”的调度条款；finding 与资产两级 stale 的时间窗读模型约定
+Supersedes: ADR-039 中“模块声明推荐间隔、宿主决定触发条件并逐个 subject 派发”的调度条款；nightwatch-backend ADR-049 的 weekly 派发条款；finding 与资产两级 stale 的时间窗读模型约定
 
 ## 背景
 
@@ -69,4 +69,5 @@ ADR-039 的划分是：模块只声明 `SECURITY_EVALUATION_SCHEDULES`（standar
 - 模块侧：删除调度声明、stale 常量、列表参数与 DTO 字段，README 同步；这属于 wire 契约变更，前端与 `apits` 必须同批落地。
 - 宿主侧：删除 scan job、收缩 intel job、新增 maintenance job、删除报告与前端 stale 展示；staging 不再产生自动 run 与失败噪音。
 - 运维语义变化：评估节奏由人决定；需要时通过手动触发执行，run 历史提供时间事实。
+- 调度平台现状：删除 job 类不会删除数据库里的 `JobSchedule` 行，缺少 handler 的行会持续记录失败；部署时必须一次性删除这两个 key 的行及其运行历史，不留残留。
 - 后续工作：本决定是 security-evaluation 证据归属与 subject 覆盖工作的阶段 0；阶段 1 起按 spec 推进。

@@ -29,8 +29,6 @@ export interface ListEvaluationFindingsInput {
    * Equality filter on the JSON path; unknown values simply match nothing.
    */
   urgency?: string;
-  /** Only findings last observed before this instant (staleness views). */
-  lastSeenBefore?: Date;
   page?: number;
   pageSize?: number;
 }
@@ -209,7 +207,6 @@ export class EvaluationFindingService {
           // Urgency is not a column; it lives in the JSON metadata blob, so the
           // filter goes through a JSON path equality check (JsonB on Postgres).
           ...(query.urgency ? { metadata: { path: ["urgency"], equals: query.urgency } } : {}),
-          ...(query.lastSeenBefore ? { lastSeenAt: { lt: query.lastSeenBefore } } : {}),
         },
         orderBy: [{ status: "asc" }, { severity: "desc" }, { lastSeenAt: "desc" }],
       },

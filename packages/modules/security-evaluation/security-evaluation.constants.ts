@@ -223,56 +223,9 @@ export const SECURITY_EVALUATION_OSV_QUERY_BATCH_SIZE = 500;
 export const SECURITY_EVALUATION_OSV_DETAIL_CONCURRENCY = 10;
 export const SECURITY_EVALUATION_OSV_REQUEST_TIMEOUT_MS = 30_000;
 
-/** Reported as stale when an asset has not been observed within this window. */
-export const SECURITY_EVALUATION_ASSET_STALE_AFTER_DAYS = 7;
-
-/**
- * An OPEN finding not re-observed within this window is stale: the run that
- * used to reproduce it stopped covering it (asset no longer evaluated, rule
- * removed) without ever resolving it — worth surfacing for triage.
- */
-export const SECURITY_EVALUATION_FINDING_STALE_AFTER_DAYS = 7;
-
 /** Trend and mean-time-to-resolve windows of the report read model. */
 export const SECURITY_EVALUATION_REPORT_TREND_WEEKS = 12;
 
 /** Default and maximum window of the report's daily severity trend. */
 export const SECURITY_EVALUATION_REPORT_SEVERITY_TREND_DAYS = 30;
 export const SECURITY_EVALUATION_REPORT_SEVERITY_TREND_DAYS_MAX = 365;
-
-/**
- * Scheduling declarations only. The host decides the cron and the trigger
- * conditions; the module never registers a scheduler of its own.
- */
-export const SECURITY_EVALUATION_SCHEDULES = [
-  {
-    standardKey: SECURITY_EVALUATION_KEY_NPM_OSV,
-    subjectKind: SECURITY_EVALUATION_SUBJECT_KIND_REPOSITORY,
-    recommendedInterval: "daily",
-  },
-  {
-    standardKey: SECURITY_EVALUATION_KEY_AWS_CIS_1_5,
-    subjectKind: SECURITY_EVALUATION_SUBJECT_KIND_AWS_ACCOUNT,
-    recommendedInterval: "daily",
-  },
-  {
-    standardKey: SECURITY_EVALUATION_KEY_AWS_CUSTOM,
-    subjectKind: SECURITY_EVALUATION_SUBJECT_KIND_AWS_ACCOUNT,
-    recommendedInterval: "daily",
-  },
-  {
-    standardKey: SECURITY_EVALUATION_KEY_THREAT_INTEL,
-    subjectKind: SECURITY_EVALUATION_SUBJECT_KIND_REPOSITORY,
-    recommendedInterval: "hourly",
-  },
-  {
-    standardKey: SECURITY_EVALUATION_KEY_CODE_SCAN,
-    subjectKind: SECURITY_EVALUATION_SUBJECT_KIND_REPOSITORY,
-    recommendedInterval: "daily",
-  },
-  {
-    standardKey: SECURITY_EVALUATION_KEY_WEB_POSTURE,
-    subjectKind: SECURITY_EVALUATION_SUBJECT_KIND_WEB_ORIGIN,
-    recommendedInterval: "daily",
-  },
-] as const;

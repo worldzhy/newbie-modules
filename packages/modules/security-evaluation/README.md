@@ -176,22 +176,6 @@ The report adds one subject-level bucket beside the per-result buckets:
   evidence at all. Surfacing them separately keeps an un-integrated subject
   from reading as coverage.
 
-## Scheduling
-
-The module declares but never registers schedules; the host owns cron and
-trigger conditions:
-
-```ts
-SECURITY_EVALUATION_SCHEDULES = [
-  { standardKey: "npm-osv", subjectKind: "repository", recommendedInterval: "daily" },
-  { standardKey: "aws-cis-1.5", subjectKind: "aws-account", recommendedInterval: "daily" },
-  { standardKey: "aws-custom", subjectKind: "aws-account", recommendedInterval: "daily" },
-  { standardKey: "threat-intel", subjectKind: "repository", recommendedInterval: "hourly" },
-  { standardKey: "code-scan", subjectKind: "repository", recommendedInterval: "daily" },
-  { standardKey: "web-posture", subjectKind: "web-origin", recommendedInterval: "daily" },
-];
-```
-
 ## WEB_POSTURE (ADR-066)
 
 `web-posture` judges an owned web origin from the outside: one HTML request, an
@@ -213,7 +197,7 @@ call per file against five risk-category ASSERTION criteria
 (`code-scan.injection`, `code-scan.auth-boundary`, `code-scan.secret-exposure`,
 `code-scan.crypto-misuse`, `code-scan.dangerous-config`). It never auto-fires:
 a repository subject stays on `npm-osv` unless the run carries
-`judgmentConfig.standardKey: "code-scan"` (or the host schedules it explicitly).
+`judgmentConfig.standardKey: "code-scan"` (or the host triggers it explicitly).
 
 Judgment identity and caching:
 
@@ -230,7 +214,7 @@ criterionKey, path, contentHash, modelId, promptVersion, ruleSetVersion)`;
   a policy value, identical in every deployment) so long-unchanged files are
   re-judged against model drift, and the TTL is enforced physically: `SecurityEvaluationRetentionService.pruneExpired()`
   deletes expired rows instead of leaving them as permanent read-side misses
-  (the host schedules that call, next to the daily scan).
+  (the host schedules that call, next to the daily intel collection).
 - The LLM connection binds to the `security-evaluation-code-scan` scope.
   Without a bound model every file lands in the run's skipped bucket and no
   verdict is cached; the run still succeeds.

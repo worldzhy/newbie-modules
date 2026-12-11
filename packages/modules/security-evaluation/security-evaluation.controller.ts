@@ -15,7 +15,7 @@ import {
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiExtraModels, ApiOperation, ApiResponse, ApiTags, getSchemaPath } from "@nestjs/swagger";
 import type { Response } from "express";
-import { EvaluationFindingStatus, PermissionAction, Prisma } from "@generated/prisma/client";
+import { PermissionAction, Prisma } from "@generated/prisma/client";
 import { EvaluationCriteriaService } from "@modules/evaluation/evaluation-criteria.service";
 import { EvaluationFindingService } from "@modules/evaluation/evaluation-finding.service";
 import { EvaluationResultService } from "@modules/evaluation/evaluation-result.service";
@@ -33,7 +33,6 @@ import {
   SecurityEvaluationWebOriginMaterialDto,
   type SecurityEvaluationSubjectMaterial,
 } from "./security-evaluation-material.dto";
-import { SECURITY_EVALUATION_FINDING_STALE_AFTER_DAYS } from "./security-evaluation.constants";
 import {
   GetSecurityEvaluationFindingRequestDto,
   GetSecurityEvaluationReportRequestDto,
@@ -323,24 +322,17 @@ export class SecurityEvaluationController {
   @RequirePermission(PermissionAction.List, Prisma.ModelName.EvaluationFinding)
   @ApiOperation({
     summary:
-      "List findings (platform view), optionally filtered by subject, run, standardKey, status, severity, urgency, staleness",
+      "List findings (platform view), optionally filtered by subject, run, standardKey, status, severity, urgency",
   })
   @ApiResponse({ status: 200, type: ListSecurityEvaluationFindingsResponseDto })
   async listFindings(@Query() query: ListSecurityEvaluationFindingsRequestDto) {
-    // Stale = OPEN but not re-observed within the window: the run that used to
-    // reproduce the finding stopped covering it without resolving it. An
-    // explicit status filter always wins over the implied OPEN.
-    const staleBefore = query.staleOnly
-      ? new Date(Date.now() - SECURITY_EVALUATION_FINDING_STALE_AFTER_DAYS * 24 * 60 * 60 * 1000)
-      : undefined;
     return this.findings.listFindings({
       subjectId: query.subjectId,
       runId: query.runId,
       standardKey: query.standardKey,
-      status: query.status ?? (staleBefore ? EvaluationFindingStatus.OPEN : undefined),
+      status: query.status,
       severity: query.severity,
       urgency: query.urgency,
-      lastSeenBefore: staleBefore,
       page: query.page,
       pageSize: query.pageSize,
     });
