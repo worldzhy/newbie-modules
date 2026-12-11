@@ -489,3 +489,36 @@ carry-over 复验：R50-01（definitions 与 producer alertKey 无绑定）仍 o
 注：`security-evaluation.constants.ts:45-47` 的 `_nightwatch-verify` 等属对外协议命名空间（类比 `google-site-verification`）且改动为破坏性契约，本轮不计入 finding。
 | R56-01 | newbie-modules | developer-evaluation `getDocument(id, developerId?)` 作用域参数可选，跨成员隔离靠 controller 行作用域与 judgment manifest 两套前置防护，服务层默认形态可裸读 | P2 | source + live | 当前不可达（两调用点均有前置守卫） | fixed | newbie-modules e84bbe8 + nightwatch-backend 2297876b | `developer-evaluation-evidence.access.test.ts`（77 模块测试绿） |
 | R56-02 | nightwatch-frontend | 更名尾巴：`[subjectId]/evaluations` 路由段与 `EvaluationsTable` 导出符号未跟随 runs-table 改名，同页 runs/evaluations 两种拼法 | P2 | live | 全部用户（仅命名层面） | fixed | nightwatch-frontend 185f7fcb | 路由探针 `/runs` 200、旧 `/evaluations` 404 + 前端 build |
+
+## round112（2026-12-11，scope=`modules: [evaluation, security-evaluation, penetration-testing]`）
+
+报告：`.trae/documents/reviews/expert-review-2026-12-11-round112-evaluation-se-pt.md`。锚点：newbie-modules `9614099`（0 dirty）、nightwatch-backend `5294ea36`（0 dirty）、nightwatch-frontend `f8bf2a8d`（0 dirty）、devbie `df797d8d`（1 dirty，非被审域）；装配 `diff -rq` 零内容差异（PT 仅未跟踪空目录 `authorization/`）；`modules lint` 1 error / 28 warnings（见 R111-01）。本轮只读，P1 两条新发现 + 一条 carry-over。
+
+| ID | 仓 | 标题 | severity | 暴露面 | 可达性 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| R112-01 | newbie-modules + nightwatch-backend | evaluation 并发不变量无数据库约束：消费仓迁移不存在部分唯一索引 `EvaluationRun_one_active_per_subject_version`（只活在注释与测试 fake 里），`startRun` 的 409 防线与 `isUniqueViolation` 均为死路径 | P1 | live | 任一可触发 run 的登录用户 | open |
+| R112-02 | newbie-modules + nightwatch-backend | PT 门禁可被 `POST /security-evaluation/runs` 绕过：任意 subjectId + ruleSetVersionId + judgmentConfig 可注入 PT 快照，跳过 `requireForRun`、L4 清理失败暂停与跨级互斥 | P1 | live | 持 `EvaluationRun.Create`（MEMBER 继承）；不构成提权 | open（反驳轮建议 P2，主会话裁决维持 P1） |
+| R112-03 | newbie-modules | INTEL 零实体/零候选返回空判定，run SUCCEEDED 且关闭该 subject 全部 threat-intel OPEN finding（R31-01 同类 fail-open，剩空集分支） | P2 | live | 持 `EvaluationRun.Create` 手动触发 | open |
+| R112-04 | newbie-modules | OSV querybatch 不校验 results 长度，缺项包被当作无漏洞，coverage 仍声称已判定 | P2 | live | 被动 | open |
+| R112-05 | newbie-modules | knowledge 抓取无响应体上限；RSS 正则对未闭合 `<item>` 二次方回溯（400KB 实测 7.1s，API 进程事件循环阻塞） | P2 | live | 被动（daily intel job） | open |
+| R112-06 | newbie-modules + nightwatch-backend | `markCancelled` 后 runner catch 无差别广播 FAILED：行是 CANCELLED、事件与 PT 告警是“运行失败” | P2 | live | PT 停止操作者 | open |
+| R112-07 | newbie-modules | `lastSeenAt` 非单调 + CAS 失败后无守卫 updateMany，可让同 standardKey 双版本并发时被另一 run 观测的 finding 被解析为 RESOLVED | P2 | live | 双版本并发 | open |
+| R112-08 | newbie-modules | coverage 校验可绕过：evaluated 省略 items 即跳过 manifest 归属校验；skipped.items 不校验归属；同一 id 可同计两桶（探针返回 `[]`） | P2 | source | 直接调用 `createResult` 的 feature 代码 | open |
+| R112-09 | nightwatch-backend + newbie-modules | web-origin 重验只剩读模型副作用：项目读请求触发外部 I/O 与写库（GET 有副作用），ADR-079 后无周期触发 | P2 | live | 任一项目读路径 | open |
+| R112-10 | newbie-modules | ADR-079 删 weekly 派发后 PT 惰性重验与 deactivate 无消费方，`VERIFIED` 目标不再过期 | P2 | live/source | 无人调用即永不重验 | open |
+| R112-11 | newbie-modules | L4 执行审计以占位 `outcome=FAILED` 建行，runner 超时/崩溃时清理门禁读不到 `CLEANUP_FAILED`，下次 L4 直接放行 | P2 | live | L4 触发者（时序） | open |
+| R112-12 | nightwatch-backend | ADR-079 要求删除的两个 JobSchedule 行只有 spec 散文，无迁移/脚本；缺 handler 的启用行持续写 failed JobRun | P2 | ops/source | 部署期 | open |
+| R112-13 | newbie-modules | 报告 `latestResultsBySubject` 的 `findMany({distinct})` 无 take，distinct 在引擎侧去重、行仍全量取回 | P3 | live | 报告读取者 | open（inferred，需 `prisma:query` 复核） |
+| R112-14 | newbie-modules | ADR-080 已采纳且用现在时描述删除 matchEvidence/证据只随 finding 删除，但代码仍执行旧契约，无“阶段 1 待实施”状态标注 | P3 | docs | 读者/实现者 | open |
+| R112-15 | newbie-modules | finding 详情 `observedAt` 被伪造成请求时刻（JsonB 读回 ISO 字符串，`instanceof Date` 恒 false） | P3 | live | 详情读取者 | open |
+| R112-16 | newbie-modules | reaper 与存活 runner 可能各发一次同文本终态事件；README“exactly once”只覆盖多副本 reaper 之间 | P3 | live | 进程卡顿/DB 抖动 | open |
+| R112-17 | newbie-modules | fencing 是每阶段一次而非“before every write”；finding 循环与逐条 resolve 通知可在 run 被 reap 后继续写入 | P3 | source/live | 并发 reap | open |
+| R112-18 | newbie-modules | 抑制/重开无状态守卫（重复通知）；checkpoint.status 为自由字符串 | P3 | live | 决策面调用者 | open |
+| R112-19 | newbie-modules | 报告聚合静默偏差：未知 severity 使 open ≠ Σ bySeverity；缺失/非法 urgency 记 P4 并参与 topOpen | P3 | live | 报告读取者 | open |
+| R112-20 | newbie-modules | `GET /executions/:auditId` 的 auditId 只做 `@IsString`（列 Uuid，非 UUID 500）；executions offset/limit 反推 page 在 pageSize>200 或负值时错位 | P3 | live | API 调用者 | open |
+| R112-21 | newbie-modules | L1–L3 未知引擎规则兜底到首个允许判据；L1 无 unclassified，未知规则被报成具体高危判据（换引擎即成真） | P3 | source | 换扫描引擎 | open |
+| R112-22 | newbie-modules | 文档-实现漂移：README 并发验证承诺、Tables/Ports 未收录 asset-verification、决策 DTO 三桶 vs 四桶 | P3 | docs | 读者 | open |
+| R112-23 | newbie-modules | `evaluation-asset-verification.ts` 携带 origin 核验词汇且仅 PT 使用，按准入标准更适合宿主 `src/application/` | P3 | source | 维护期 | open |
+| R112-24 | nightwatch-backend + newbie-modules | ADR-079 未把 ADR-088 D2 标为 superseded；宿主注释仍写 daily scan / scheduler 派发 | P3 | docs | 读者 | open |
+
+carry-over 复验：R31-03 **fixed**（前端筛选与运行菜单已含 code-scan）；R34-11 **fixed**（excerpt 读侧 cutoff）；R46-01 **fixed**（导出 `SECURITY_EVALUATION_WEB_ORIGIN_PATH_ROLES` 且 ingest 校验）；R46-02 **resolved**（占位值改为占位账号名/口令，OTP 规则停止）；R51-02 **仍 open**（前端绕过子句失效，剩直连 API 未知 kind）；R51-03 **仍 open，降 P3**（scan job 删除后无自动重放路径）；R51-04 **仍 open，范围扩大**（http 与非 443 https 均恒失败）；R51-05/R51-06 未复验（需连库）；R111-01 **仍 open（P1）**，本轮 lint 在 CLI 1.23.0 与 CI pin 1.20.0 上均报错。
