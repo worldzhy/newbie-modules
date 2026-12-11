@@ -40,7 +40,7 @@ const RULE_TABLE: readonly { engine?: string; pattern: RegExp; criterion: string
     criterion: PENETRATION_TESTING_CRITERION_INJECTION,
   },
   {
-    pattern: /(access[\s-]?control|authorization|auth[\s-]?bypass|idor|broken[\s-]?auth)/i,
+    pattern: /(access[\s-]?control|auth[\s-]?bypass|idor|broken[\s-]?auth|privilege[\s-]?escalation)/i,
     criterion: PENETRATION_TESTING_CRITERION_BROKEN_ACCESS_CONTROL,
   },
   {

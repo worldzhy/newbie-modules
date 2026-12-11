@@ -31,12 +31,19 @@ export const PENETRATION_TESTING_KEYS = [
 
 export type PenetrationTestingKey = (typeof PENETRATION_TESTING_KEYS)[number];
 
-/** Level → key, the only mapping; the gate and criteria provider both read it. */
+/** Level ↔ key mappings shared by run admission and criteria selection. */
 export const PENETRATION_TESTING_LEVEL_BY_KEY: Readonly<Record<PenetrationTestingKey, PenetrationTestingLevel>> = {
   [PENETRATION_TESTING_KEY_ATTACK_SURFACE]: "L1",
   [PENETRATION_TESTING_KEY_VULNERABILITY_SCAN]: "L2",
   [PENETRATION_TESTING_KEY_EXPLOIT_VERIFICATION]: "L3",
   [PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING]: "L4",
+};
+
+export const PENETRATION_TESTING_KEY_BY_LEVEL: Readonly<Record<PenetrationTestingLevel, PenetrationTestingKey>> = {
+  L1: PENETRATION_TESTING_KEY_ATTACK_SURFACE,
+  L2: PENETRATION_TESTING_KEY_VULNERABILITY_SCAN,
+  L3: PENETRATION_TESTING_KEY_EXPLOIT_VERIFICATION,
+  L4: PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING,
 };
 
 export function isPenetrationTestingKey(value: unknown): value is PenetrationTestingKey {
@@ -109,10 +116,6 @@ export const PENETRATION_TESTING_CRITERIA_BY_KEY: Readonly<Record<PenetrationTes
 export const PENETRATION_TESTING_ENVIRONMENTS = ["PRODUCTION", "NON_PRODUCTION"] as const;
 
 export type PenetrationTestingEnvironment = (typeof PENETRATION_TESTING_ENVIRONMENTS)[number];
-
-export const PENETRATION_TESTING_AUTHORIZATION_STATUSES = ["PENDING", "APPROVED", "REVOKED", "EXPIRED"] as const;
-
-export type PenetrationTestingAuthorizationStatus = (typeof PENETRATION_TESTING_AUTHORIZATION_STATUSES)[number];
 
 export const PENETRATION_TESTING_TEST_OBJECT_KINDS = ["RECORD", "ACCOUNT", "FILE", "PATH"] as const;
 
@@ -224,18 +227,10 @@ export const PENETRATION_TESTING_PATH_ROLES = ["entry", "api.session"] as const;
 
 export type PenetrationTestingPathRole = (typeof PENETRATION_TESTING_PATH_ROLES)[number];
 
-/**
- * Scheduling declarations only. The host decides the cron; L1/L2 are the only
- * levels that may ever be scheduled (ADR-075 §2, ADR-049 §2).
- */
+/** Only L1 is scheduled; every dispatch captures the then-current configuration (ADR-078). */
 export const PENETRATION_TESTING_SCHEDULES = [
   {
     standardKey: PENETRATION_TESTING_KEY_ATTACK_SURFACE,
-    subjectKind: PENETRATION_TESTING_SUBJECT_KIND_WEB_TARGET,
-    recommendedInterval: "weekly",
-  },
-  {
-    standardKey: PENETRATION_TESTING_KEY_VULNERABILITY_SCAN,
     subjectKind: PENETRATION_TESTING_SUBJECT_KIND_WEB_TARGET,
     recommendedInterval: "weekly",
   },

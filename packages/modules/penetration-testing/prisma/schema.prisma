@@ -1,20 +1,18 @@
-// Prisma schema fragment for the penetration-testing module (ADR-075).
+// Prisma schema fragment for the penetration-testing module (ADR-075, ADR-078).
 // This file is managed by @devbie/newbie-cli, which assembles it into the
 // consumer Prisma tree on `newbie modules apply`.
 //
 // The run, result, criteria and finding tables belong to the evaluation
-// skeleton (`module/evaluation`, ADR-020). This module owns the target material,
-// the authorization (RoE) record, the L4 disposable test objects and the
-// per-execution audit snapshot. `subjectId` is a plain scalar with no relation,
-// because foreign keys never cross schema boundaries. Identity is the subject
-// coordinate `(subjectType, kind, subjectKey)`; a target row holds only what is
-// specific to a web target.
+// skeleton (`module/evaluation`, ADR-020). This module owns target material,
+// current per-level configurations, disposable test objects and per-execution
+// audit snapshots. `subjectId` is a plain scalar with no relation because
+// foreign keys never cross schema boundaries.
 
 // !! ------------------------------------------------------------ //
 // !!             [Module] Penetration Testing models              //
 // !! ------------------------------------------------------------ //
 // * PenetrationTestingTarget                                     //
-// * PenetrationTestingAuthorization                              //
+// * PenetrationTestingConfiguration                              //
 // * PenetrationTestingTestObject                                 //
 // * PenetrationTestingExecution                                  //
 // !! ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄  //
@@ -31,7 +29,7 @@ model PenetrationTestingTarget {
   subjectId                String    @unique @db.Uuid
   // PRODUCTION | NON_PRODUCTION; L4 is admitted only in NON_PRODUCTION.
   environment              String    @db.VarChar(16)
-  // Ports the authorization declares; empty means the scheme default.
+  // Declared ports; empty means the scheme default.
   declaredPorts            Int[]
   // Path role to relative path, e.g. { "entry": "/", "api.session": "/api/me" }.
   targetPaths              Json      @default("{}") @db.JsonB
@@ -53,52 +51,35 @@ model PenetrationTestingTarget {
   @@schema("module/penetration-testing")
 }
 
-/// Written authorization (rules of engagement) for one level of one subject
-/// (ADR-075 §4).
-///
-/// The three-layer gate reads this row, never the run config: a request may only
-/// name `authorizationId` as intent, and the gate reloads the approved row by
-/// `subjectId` + `level`. L3 binds a finding and an attack class; L4 binds a
-/// maintenance window. `requestedBy` and `approvedBy` must differ — one person
-/// cannot both ask and authorize.
-model PenetrationTestingAuthorization {
-  id               String    @id @default(uuid()) @db.Uuid
+/// The single current execution configuration for one level of one subject
+/// (ADR-078). Saving replaces this row; every run carries its own value snapshot.
+model PenetrationTestingConfiguration {
+  id                String    @id @default(uuid()) @db.Uuid
   // EvaluationSubject.id in "module/evaluation"; scalar, no FK
-  subjectId        String    @db.Uuid
+  subjectId         String    @db.Uuid
   // L1 | L2 | L3 | L4
-  level            String    @db.VarChar(32)
-  // PENDING | APPROVED | REVOKED | EXPIRED
-  status           String    @default("PENDING") @db.VarChar(16)
-  // Opaque reference to the signed document held by the host document system.
-  roeDocumentRef   String    @db.VarChar(512)
-  scopeNote        String?   @db.Text
-  requestedBy      String    @db.VarChar(128)
-  approvedBy       String?   @db.VarChar(128)
-  approvedAt       DateTime?
-  revokedAt        DateTime?
-  revokeReason     String?   @db.Text
-  validFrom        DateTime
-  validUntil       DateTime
+  level             String    @db.VarChar(4)
   // Allowed target address ranges; empty means "public addresses only".
-  allowedCidrs     String[]
-  // L3: the finding being verified and the one attack class allowed.
-  findingId        String?   @db.Uuid
-  attackClass      String?   @db.VarChar(64)
-  // L4: { start, end, timezone }.
-  maintenanceWindow Json?    @db.JsonB
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  allowedCidrs      String[]
+  // L3 only.
+  findingId         String?   @db.Uuid
+  attackClass       String?   @db.VarChar(64)
+  // L4 only: { start, end, timezone } and the fixed action coordinates.
+  maintenanceWindow Json?     @db.JsonB
+  playbookId        String?   @db.VarChar(64)
+  testObjectId      String?   @db.Uuid
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
-  @@index([subjectId, level, status])
-  @@index([validUntil])
+  @@unique([subjectId, level])
+  @@index([subjectId])
   @@schema("module/penetration-testing")
 }
 
 /// A disposable object an L4 playbook may destroy (ADR-075 §2, §3).
 ///
 /// The playbook can only act inside this row's locator; the object must be
-/// disposable, approved by a second operator, and unexpired. Without a matching
-/// row the L4 gate refuses to start, regardless of the authorization.
+/// disposable and unexpired, and must match the target and playbook kind.
 model PenetrationTestingTestObject {
   id             String    @id @default(uuid()) @db.Uuid
   // EvaluationSubject.id in "module/evaluation"; scalar, no FK
@@ -110,9 +91,8 @@ model PenetrationTestingTestObject {
   // Cleanup locator when the playbook cannot self-clean by marker.
   cleanupLocator Json?     @db.JsonB
   disposable     Boolean   @default(false)
+  // Audit-only actor id; it does not participate in access decisions.
   createdBy      String    @db.VarChar(128)
-  approvedBy     String?   @db.VarChar(128)
-  approvedAt     DateTime?
   expiresAt      DateTime
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
@@ -145,7 +125,7 @@ model PenetrationTestingExecution {
   level         String    @db.VarChar(4)
   // attack-surface | vulnerability-scan | exploit-verification | destructive-testing
   standardKey   String    @db.VarChar(64)
-  authorizationId String  @db.Uuid
+  configurationId String  @db.Uuid
   snapshot      Json      @db.JsonB
   startedAt     DateTime
   finishedAt    DateTime?

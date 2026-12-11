@@ -15,10 +15,8 @@ import {
   PENETRATION_TESTING_LEVEL_BY_KEY,
 } from "../penetration-testing.constants";
 import { PenetrationTestingTargetService } from "../assets/penetration-testing-target.service";
-import { PenetrationTestingAuthorizationService } from "../authorization/penetration-testing-authorization.service";
-import type { PenetrationTestingAuthorizationRecord } from "../authorization/penetration-testing-authorization.service";
-import { PenetrationTestingTestObjectService } from "../authorization/penetration-testing-test-object.service";
-import { insideMaintenanceWindow } from "../gate/penetration-testing-gate";
+import { PenetrationTestingConfigurationService } from "../configurations/penetration-testing-configuration.service";
+import { PenetrationTestingTestObjectService } from "../assets/penetration-testing-test-object.service";
 import { PenetrationTestingExecutionService } from "./penetration-testing-execution.service";
 import { PENETRATION_TESTING_SCANNER_ACCESS, type PenetrationTestingScannerAccess } from "../ports/scanner.access";
 import {
@@ -30,6 +28,7 @@ import type {
   PenetrationTestingEngineFinding,
   PenetrationTestingExecutionSnapshot,
   PenetrationTestingScanResult,
+  PenetrationTestingConfigurationSnapshot,
   PenetrationTestingTargetDescriptor,
 } from "../ports/penetration-testing.contracts";
 
@@ -38,10 +37,9 @@ import type {
  * the single L4 playbook action (ADR-075 §5).
  *
  * Fail-closed rules enforced here, after the run gate already admitted the run:
- * - the authorization row is reloaded by id and must still approve this subject,
- *   level and time window;
- * - L3 must match the bound finding and attack class, L4 the approved disposable
- *   test object and its playbook kind;
+ * - the immutable run snapshot is revalidated without reading current settings;
+ * - L3 must reference a finding on this subject, and L4 a disposable, unexpired
+ *   test object matching the fixed playbook;
  * - an unbound host port throws, never returns an empty "clean" collection;
  * - the execution audit row is written immediately after the host call returns,
  *   and its outcome is FAILED when the budget is exceeded.
@@ -51,7 +49,7 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
   constructor(
     private readonly prisma: PrismaService,
     private readonly targets: PenetrationTestingTargetService,
-    private readonly authorizations: PenetrationTestingAuthorizationService,
+    private readonly configurations: PenetrationTestingConfigurationService,
     private readonly testObjects: PenetrationTestingTestObjectService,
     private readonly executions: PenetrationTestingExecutionService,
     @Optional()
@@ -73,9 +71,9 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
     }
     const level = PENETRATION_TESTING_LEVEL_BY_KEY[standardKey];
     const auditId = readString(runConfig, "auditId");
-    const authorizationId = readString(runConfig, "authorizationId");
+    const configurationId = readString(runConfig, "configurationId");
     if (!auditId) throw new BadRequestException("judgmentConfig.auditId is required.");
-    if (!authorizationId) throw new BadRequestException("judgmentConfig.authorizationId is required.");
+    if (!configurationId) throw new BadRequestException("judgmentConfig.configurationId is required.");
 
     const material = await this.targets.material(subject.id);
     if (!material.isActive || material.verificationStatus !== "VERIFIED") {
@@ -87,22 +85,12 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
     }
 
     const now = new Date();
-    const authorization = await this.authorizations.findById(authorizationId);
-    assertAuthorization(authorization, subject.id, level, now);
-    if (level === "L3") {
-      if (readString(runConfig, "findingId") !== authorization.findingId) {
-        throw new BadRequestException("L3 findingId does not match the approved authorization.");
-      }
-      if (readString(runConfig, "attackClass") !== authorization.attackClass) {
-        throw new BadRequestException("L3 attackClass does not match the approved authorization.");
-      }
-    }
-    if (
-      level === "L4" &&
-      (!authorization.maintenanceWindow || !insideMaintenanceWindow(authorization.maintenanceWindow, now))
-    ) {
-      throw new BadRequestException("L4 run is outside the approved maintenance window.");
-    }
+    const configuration = await this.configurations.assertSnapshotForExecution(
+      subject.id,
+      level,
+      configurationId,
+      runConfig?.configurationSnapshot,
+    );
 
     const target: PenetrationTestingTargetDescriptor = {
       origin: material.origin,
@@ -140,11 +128,11 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
         level: "L4",
         standardKey,
         auditId,
-        authorizationId,
+        configurationId,
+        configuration,
         target,
         budget,
         startedAt,
-        runConfig,
         now,
       });
     } else {
@@ -155,7 +143,8 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
         level: level as "L1" | "L2" | "L3",
         standardKey,
         auditId,
-        authorizationId,
+        configurationId,
+        configuration,
         target,
         budget,
         startedAt,
@@ -186,7 +175,8 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
     level: "L1" | "L2" | "L3";
     standardKey: string;
     auditId: string;
-    authorizationId: string;
+    configurationId: string;
+    configuration: PenetrationTestingConfigurationSnapshot;
     target: PenetrationTestingTargetDescriptor;
     budget: (typeof PENETRATION_TESTING_BUDGET_BY_KEY)["attack-surface"];
     startedAt: Date;
@@ -205,7 +195,8 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
         target: input.target,
         level: input.level,
         standardKey: input.standardKey,
-        authorizationRef: input.authorizationId,
+        configurationId: input.configurationId,
+        configuration: input.configuration,
         budget: input.budget,
       });
     } catch (error) {
@@ -215,7 +206,7 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
         subjectId: input.subjectId,
         level: input.level,
         standardKey: input.standardKey,
-        authorizationId: input.authorizationId,
+        configurationId: input.configurationId,
         snapshot: unresolvedSnapshot(input.target, input.now),
         startedAt: input.startedAt,
       });
@@ -228,7 +219,7 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
       subjectId: input.subjectId,
       level: input.level,
       standardKey: input.standardKey,
-      authorizationId: input.authorizationId,
+      configurationId: input.configurationId,
       snapshot: result.execution.snapshot,
       startedAt: input.startedAt,
     });
@@ -254,11 +245,11 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
     level: "L4";
     standardKey: string;
     auditId: string;
-    authorizationId: string;
+    configurationId: string;
+    configuration: PenetrationTestingConfigurationSnapshot;
     target: PenetrationTestingTargetDescriptor;
     budget: (typeof PENETRATION_TESTING_BUDGET_BY_KEY)["destructive-testing"];
     startedAt: Date;
-    runConfig?: Record<string, unknown> | null;
     now: Date;
   }): Promise<void> {
     const destructive = this.destructive;
@@ -268,18 +259,18 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
       );
     }
 
-    const playbook = findPlaybook(readString(input.runConfig, "playbookId"));
+    const playbook = findPlaybook(input.configuration.playbookId);
     if (!playbook) throw new BadRequestException("L4 requires a known playbookId.");
-    const testObjectId = readString(input.runConfig, "testObjectId");
+    const testObjectId = input.configuration.testObjectId;
     if (!testObjectId) throw new BadRequestException("L4 requires a testObjectId.");
-    const testObject = await this.testObjects.findApprovedForGate(
+    const testObject = await this.testObjects.findUsable(
       testObjectId,
       input.subjectId,
       playbook.testObjectKind,
       input.now,
     );
     if (!testObject) {
-      throw new BadRequestException("L4 test object is missing, unapproved, expired or not disposable.");
+      throw new BadRequestException("L4 test object is missing, expired, mismatched or not disposable.");
     }
 
     let result: PenetrationTestingDestructiveActionResult;
@@ -293,7 +284,8 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
           locator: testObject.locator,
           cleanupLocator: testObject.cleanupLocator,
         },
-        authorizationRef: input.authorizationId,
+        configurationId: input.configurationId,
+        configuration: input.configuration,
         marker: `nw-${input.auditId}`,
         budget: input.budget,
       });
@@ -304,7 +296,7 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
         subjectId: input.subjectId,
         level: input.level,
         standardKey: input.standardKey,
-        authorizationId: input.authorizationId,
+        configurationId: input.configurationId,
         snapshot: unresolvedSnapshot(input.target, input.now),
         startedAt: input.startedAt,
       });
@@ -317,7 +309,7 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
       subjectId: input.subjectId,
       level: input.level,
       standardKey: input.standardKey,
-      authorizationId: input.authorizationId,
+      configurationId: input.configurationId,
       snapshot: result.execution.snapshot,
       startedAt: input.startedAt,
     });
@@ -362,23 +354,6 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
     if (result.outcome !== "SUCCEEDED") {
       throw new BadRequestException(`L4 playbook ${playbook.id} ended with outcome ${result.outcome}.`);
     }
-  }
-}
-
-function assertAuthorization(
-  authorization: PenetrationTestingAuthorizationRecord | null,
-  subjectId: string,
-  level: string,
-  now: Date,
-): asserts authorization is PenetrationTestingAuthorizationRecord {
-  if (!authorization || authorization.subjectId !== subjectId || authorization.level !== level) {
-    throw new BadRequestException("Approved authorization not found for this subject and level.");
-  }
-  if (authorization.status !== "APPROVED") {
-    throw new BadRequestException(`Authorization is ${authorization.status}, not APPROVED.`);
-  }
-  if (now.getTime() < authorization.validFrom.getTime() || now.getTime() > authorization.validUntil.getTime()) {
-    throw new BadRequestException("Authorization is outside its validity window.");
   }
 }
 

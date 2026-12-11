@@ -5,8 +5,8 @@ import { evidenceProviderToken } from "@modules/evaluation/ports/evidence.provid
 import { judgmentPortToken } from "@modules/evaluation/ports/judgment.port";
 
 import { PenetrationTestingTargetService } from "./assets/penetration-testing-target.service";
-import { PenetrationTestingAuthorizationService } from "./authorization/penetration-testing-authorization.service";
-import { PenetrationTestingTestObjectService } from "./authorization/penetration-testing-test-object.service";
+import { PenetrationTestingTestObjectService } from "./assets/penetration-testing-test-object.service";
+import { PenetrationTestingConfigurationService } from "./configurations/penetration-testing-configuration.service";
 import { PenetrationTestingCriteriaProvider } from "./criteria/penetration-testing-criteria.provider";
 import { PenetrationTestingCriteriaSeed } from "./criteria/penetration-testing-criteria.seed";
 import { PenetrationTestingEvidenceProvider } from "./evidence/penetration-testing-evidence.provider";
@@ -18,7 +18,7 @@ import { PenetrationTestingRunService } from "./runs/penetration-testing-run.ser
 
 /**
  * PenetrationTestingModule — the `web-target` feature on the evaluation skeleton
- * (ADR-075).
+ * (ADR-075, ADR-078).
  *
  * Globally exported like the other evaluation features, because the host binds
  * the three host ports (scanner, destructive action, verification) from its own
@@ -34,7 +34,7 @@ import { PenetrationTestingRunService } from "./runs/penetration-testing-run.ser
   controllers: [PenetrationTestingController],
   providers: [
     PenetrationTestingTargetService,
-    PenetrationTestingAuthorizationService,
+    PenetrationTestingConfigurationService,
     PenetrationTestingTestObjectService,
     PenetrationTestingCriteriaSeed,
     PenetrationTestingCriteriaProvider,
@@ -57,7 +57,7 @@ import { PenetrationTestingRunService } from "./runs/penetration-testing-run.ser
   ],
   exports: [
     PenetrationTestingTargetService,
-    PenetrationTestingAuthorizationService,
+    PenetrationTestingConfigurationService,
     PenetrationTestingTestObjectService,
     PenetrationTestingExecutionService,
     PenetrationTestingCriteriaSeed,

@@ -48,7 +48,7 @@ export interface CreatePenetrationTestingTargetInput {
   /** Label shown in the UI; defaults to the normalized origin. */
   label?: string;
   environment: PenetrationTestingEnvironment;
-  /** Ports the authorization declares; empty means the scheme default. */
+  /** Declared target ports; empty means the scheme default. */
   declaredPorts?: number[];
   /** Path role → relative path; unknown roles are rejected. */
   targetPaths?: Record<string, string>;

@@ -16,7 +16,7 @@ export interface RecordPenetrationTestingExecutionInput {
   subjectId: string;
   level: PenetrationTestingLevel;
   standardKey: string;
-  authorizationId: string;
+  configurationId: string;
   snapshot: PenetrationTestingExecutionSnapshot;
   startedAt: Date;
 }
@@ -43,7 +43,7 @@ export class PenetrationTestingExecutionService {
         subjectId: input.subjectId,
         level: input.level,
         standardKey: input.standardKey,
-        authorizationId: input.authorizationId,
+        configurationId: input.configurationId,
         snapshot: input.snapshot as unknown as Prisma.InputJsonValue,
         startedAt: input.startedAt,
         outcome: "FAILED",

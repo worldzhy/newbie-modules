@@ -4,8 +4,8 @@ import type { PenetrationTestingScanRequest, PenetrationTestingScanResult } from
  * PenetrationScannerAccess — the host-provided executor of L1–L3 scans
  * (ADR-075 §5).
  *
- * The module states only the target semantics and the budget; it performs no
- * network I/O, holds no URL allowlist and resolves no DNS. The host owns the
+ * The module states only the target semantics, immutable run configuration and
+ * budget; it performs no network I/O and resolves no DNS. The host owns the
  * temporary container, the egress proxy, the engine set and the kill switch.
  *
  * L4 never calls this port: destructive actions have their own single-action
