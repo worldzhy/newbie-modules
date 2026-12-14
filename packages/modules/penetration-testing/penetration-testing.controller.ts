@@ -1,5 +1,7 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Put, Query, Req } from "@nestjs/common";
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { PermissionAction, Prisma } from "@generated/prisma/client";
+import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
 import { UserRequest } from "@modules/security/security.interface";
 
 import { PenetrationTestingTestObjectService } from "./assets/penetration-testing-test-object.service";
@@ -45,8 +47,8 @@ import { PENETRATION_TESTING_PLAYBOOKS } from "./penetration-testing.constants";
 import { PenetrationTestingRunService } from "./runs/penetration-testing-run.service";
 
 /**
- * Penetration-testing HTTP surface (ADR-078). The global authentication guard
- * admits every signed-in user; actor ids are read only from that session.
+ * Penetration-testing HTTP surface (ADR-078, ADR-080). Global authentication
+ * establishes the session and each route declares its atomic permission.
  * Configuration and run admission stay in the module so every caller shares one
  * fail-closed implementation.
  */
@@ -65,6 +67,7 @@ export class PenetrationTestingController {
   // --- Targets -----------------------------------------------------------
 
   @Post("targets")
+  @RequirePermission(PermissionAction.Create, Prisma.ModelName.PenetrationTestingTarget)
   @ApiOperation({ summary: "Register (or refresh) a web target and return its ownership token" })
   @ApiResponse({ status: 201, type: PenetrationTestingTargetRegistrationResponseDto })
   async createTarget(
@@ -74,6 +77,7 @@ export class PenetrationTestingController {
   }
 
   @Patch("targets/:subjectId")
+  @RequirePermission(PermissionAction.Update, Prisma.ModelName.PenetrationTestingTarget)
   @ApiOperation({
     summary: "Patch declared target material; a changed environment, port set or path map resets verification",
   })
@@ -86,6 +90,7 @@ export class PenetrationTestingController {
   }
 
   @Get("targets")
+  @RequirePermission(PermissionAction.List, Prisma.ModelName.PenetrationTestingTarget)
   @ApiOperation({ summary: "List registered targets with verification state; the token is never returned" })
   @ApiOkResponse({ type: PenetrationTestingTargetListResponseDto })
   async listTargets(
@@ -95,6 +100,7 @@ export class PenetrationTestingController {
   }
 
   @Get("targets/:subjectId")
+  @RequirePermission(PermissionAction.Get, Prisma.ModelName.PenetrationTestingTarget)
   @ApiOperation({ summary: "Read one target's declared material and verification state" })
   @ApiOkResponse({ type: PenetrationTestingTargetMaterialResponseDto })
   async getTarget(
@@ -105,6 +111,7 @@ export class PenetrationTestingController {
 
   @Post("targets/:subjectId/verification")
   @HttpCode(HttpStatus.OK)
+  @RequirePermission(PermissionAction.Update, Prisma.ModelName.PenetrationTestingTarget)
   @ApiOperation({ summary: "Return the ownership token and both publish placements" })
   @ApiOkResponse({ type: PenetrationTestingVerificationChallengeResponseDto })
   async getVerificationChallenge(
@@ -115,6 +122,7 @@ export class PenetrationTestingController {
 
   @Post("targets/:subjectId/verification/check")
   @HttpCode(HttpStatus.OK)
+  @RequirePermission(PermissionAction.Update, Prisma.ModelName.PenetrationTestingTarget)
   @ApiOperation({ summary: "Probe the published token (DNS TXT first, then well-known) and persist the outcome" })
   @ApiOkResponse({ type: PenetrationTestingVerificationCheckResponseDto })
   async checkVerification(
@@ -126,6 +134,7 @@ export class PenetrationTestingController {
   // --- Current configurations -------------------------------------------
 
   @Get("targets/:subjectId/configurations")
+  @RequirePermission(PermissionAction.List, Prisma.ModelName.PenetrationTestingConfiguration)
   @ApiOperation({ summary: "List the target's current per-level configurations and readiness" })
   @ApiOkResponse({ type: PenetrationTestingConfigurationListResponseDto })
   async listConfigurations(
@@ -135,6 +144,7 @@ export class PenetrationTestingController {
   }
 
   @Put("targets/:subjectId/configurations/:level")
+  @RequirePermission(PermissionAction.Update, Prisma.ModelName.PenetrationTestingConfiguration)
   @ApiOperation({ summary: "Replace one level's current configuration" })
   @ApiOkResponse({ type: PenetrationTestingConfigurationResponseDto })
   async saveConfiguration(
@@ -147,6 +157,7 @@ export class PenetrationTestingController {
   // --- L4 test objects ---------------------------------------------------
 
   @Post("test-objects")
+  @RequirePermission(PermissionAction.Create, Prisma.ModelName.PenetrationTestingTestObject)
   @ApiOperation({ summary: "Register a disposable object an L4 playbook may destroy" })
   @ApiResponse({ status: 201, type: PenetrationTestingTestObjectResponseDto })
   async createTestObject(
@@ -157,6 +168,7 @@ export class PenetrationTestingController {
   }
 
   @Get("test-objects")
+  @RequirePermission(PermissionAction.List, Prisma.ModelName.PenetrationTestingTestObject)
   @ApiOperation({ summary: "List a subject's L4 test objects, newest first" })
   @ApiOkResponse({ type: PenetrationTestingTestObjectListResponseDto })
   async listTestObjects(
@@ -168,6 +180,7 @@ export class PenetrationTestingController {
   // --- Playbooks ---------------------------------------------------------
 
   @Get("playbooks")
+  @RequirePermission(PermissionAction.List, Prisma.ModelName.PenetrationTestingTarget)
   @ApiOperation({ summary: "The fixed L4 playbook catalogue (a projection of code constants)" })
   @ApiOkResponse({ type: PenetrationTestingPlaybookListResponseDto })
   listPlaybooks(): PenetrationTestingPlaybookListResponseDto {
@@ -178,6 +191,7 @@ export class PenetrationTestingController {
 
   @Post("runs")
   @HttpCode(HttpStatus.ACCEPTED)
+  @RequirePermission(PermissionAction.Create, Prisma.ModelName.EvaluationRun)
   @ApiOperation({ summary: "Dispatch one L1–L4 run from the selected level's current configuration" })
   @ApiResponse({ status: 202, type: PenetrationTestingRunAcceptedResponseDto })
   async startRun(
@@ -192,6 +206,7 @@ export class PenetrationTestingController {
   }
 
   @Get("runs")
+  @RequirePermission(PermissionAction.List, Prisma.ModelName.EvaluationRun)
   @ApiOperation({ summary: "List this feature's runs, newest first" })
   @ApiOkResponse({ type: ListPenetrationTestingRunsResponseDto })
   async listRuns(@Query() query: ListPenetrationTestingRunsRequestDto) {
@@ -204,6 +219,7 @@ export class PenetrationTestingController {
   }
 
   @Get("runs/:runId")
+  @RequirePermission(PermissionAction.Get, Prisma.ModelName.EvaluationRun)
   @ApiOperation({ summary: "Read one run and its immutable configuration snapshot" })
   @ApiOkResponse({ type: PenetrationTestingRunResponseDto })
   getRun(@Param() params: PenetrationTestingRunParamsDto) {
@@ -212,6 +228,7 @@ export class PenetrationTestingController {
 
   @Patch("runs/:runId/stop")
   @HttpCode(HttpStatus.OK)
+  @RequirePermission(PermissionAction.Update, Prisma.ModelName.EvaluationRun)
   @ApiOperation({
     summary: "Stop a QUEUED or RUNNING run — transitions to CANCELLED; terminal runs are a no-op",
   })
@@ -229,6 +246,7 @@ export class PenetrationTestingController {
   // --- Findings / results ------------------------------------------------
 
   @Get("findings")
+  @RequirePermission(PermissionAction.List, Prisma.ModelName.EvaluationFinding)
   @ApiOperation({ summary: "List findings for one subject (anchored, so other features never mix in)" })
   @ApiOkResponse({ type: ListPenetrationTestingFindingsResponseDto })
   async listFindings(@Query() query: ListPenetrationTestingFindingsRequestDto) {
@@ -243,6 +261,7 @@ export class PenetrationTestingController {
   }
 
   @Get("results")
+  @RequirePermission(PermissionAction.List, Prisma.ModelName.EvaluationResult)
   @ApiOperation({ summary: "List archived results for one subject, newest first" })
   @ApiOkResponse({ type: ListPenetrationTestingResultsResponseDto })
   async listResults(@Query() query: ListPenetrationTestingResultsRequestDto) {
@@ -257,6 +276,7 @@ export class PenetrationTestingController {
   // --- Executions --------------------------------------------------------
 
   @Get("executions")
+  @RequirePermission(PermissionAction.List, Prisma.ModelName.PenetrationTestingExecution)
   @ApiOperation({
     summary:
       "List execution audit rows — the destructive-action trail is visible here even when the skeleton run is orphaned",
@@ -275,6 +295,7 @@ export class PenetrationTestingController {
   }
 
   @Get("executions/:auditId")
+  @RequirePermission(PermissionAction.Get, Prisma.ModelName.PenetrationTestingExecution)
   @ApiOperation({ summary: "Read one execution audit row by its correlation id" })
   @ApiOkResponse({ type: PenetrationTestingExecutionResponseDto })
   async getExecution(@Param() params: PenetrationTestingExecutionParamsDto) {

@@ -1,9 +1,10 @@
 # ADR-078: penetration-testing 当前执行配置与 Run 不可变快照
 
-状态：已采纳
+状态：已采纳（D4 的权限边界与 Cross-host check 的身份行由 ADR-080 取代）
 日期：2026-12-11
 归属：registry 模块契约；宿主迁移与执行适配见 nightwatch-backend ADR-088
 Supersedes: ADR-075 的授权申请/审批/撤销模型、授权表、测试对象审批、授权引用及其权限分离；其余目标身份、criteria、预算与执行审计契约继续生效
+Superseded by: ADR-080（2026-12-14，D4 的“仅登录、不使用 `@RequirePermission`、不维护 penetration-testing 权限组”条款及 Cross-host check 的身份行；其余配置、快照与执行边界继续生效）
 
 ## 背景
 
