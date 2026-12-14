@@ -154,6 +154,11 @@ model EvaluationSubject {
   subjectKey  String @db.VarChar(255)
   displayName String @db.VarChar(255)
 
+  // Human-reference code that prefixes this subject's finding numbers (ADR-081).
+  // Mutable like displayName — it is the name people quote, not an identity; the
+  // id stays the identity. Globally unique; NULL means "not assigned yet".
+  code String? @db.VarChar(16)
+
   // Opaque host-side credential pointer; feature-defined, never resolved here
   credentialRef String? @db.VarChar(255)
 
@@ -168,6 +173,7 @@ model EvaluationSubject {
   remediationPlans EvaluationRemediationPlan[]
 
   @@unique([subjectType, kind, subjectKey])
+  @@unique([code])
   @@schema("module/evaluation")
 }
 
@@ -273,6 +279,10 @@ model EvaluationFinding {
   // Stable identity of the assertion within the subject and standardKey
   fingerprint  String                    @db.VarChar(128)
   criterionKey String                    @db.VarChar(64)
+  // Per-subject running number of this finding (ADR-081). Assigned once at
+  // creation, never rewritten by later observations, resolve, suppress or
+  // reopen; the subject-scoped unique key is also the allocation guard.
+  sequence     Int
   severity     EvaluationFindingSeverity
   status       EvaluationFindingStatus   @default(OPEN)
 
@@ -299,6 +309,7 @@ model EvaluationFinding {
   lastSeenRun  EvaluationRun?    @relation("EvaluationFindingLastSeenRun", fields: [lastSeenRunId], references: [id], onDelete: SetNull)
 
   @@unique([subjectId, standardKey, fingerprint])
+  @@unique([subjectId, sequence])
   @@index([subjectId, status])
   @@index([status, severity])
   @@schema("module/evaluation")

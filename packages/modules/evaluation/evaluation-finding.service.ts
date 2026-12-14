@@ -78,9 +78,14 @@ export class EvaluationFindingService {
 
     const { standardKey } = await this.criteria.getVersion(run.ruleSetVersionId);
     const observedAt = run.startedAt ?? run.createdAt;
+    // One allocation read per batch (ADR-081 D2): the starting number is read
+    // once and handed out in memory, so a run with many findings pays a single
+    // aggregate query. A concurrent writer that lands in the same window is
+    // caught by the (subjectId, sequence) unique key and re-read.
+    const allocation: SequenceAllocation = { next: await this.nextSequence(run.subjectId) };
     const recorded: EvaluationFinding[] = [];
     for (const candidate of candidates) {
-      recorded.push(await this.observe(run, standardKey, candidate, observedAt));
+      recorded.push(await this.observe(run, standardKey, candidate, observedAt, allocation));
     }
     return recorded;
   }
@@ -186,11 +191,13 @@ export class EvaluationFindingService {
   }
 
   async getFinding(id: string) {
-    return this.requireFinding(id);
+    const finding = await this.requireFinding(id);
+    const [withCode] = await this.withSubjectCode([finding]);
+    return withCode;
   }
 
   async listFindings(query: ListEvaluationFindingsInput) {
-    return this.prisma.findManyInManyPages({
+    const page = await this.prisma.findManyInManyPages({
       model: Prisma.ModelName.EvaluationFinding,
       pagination: { page: query.page, pageSize: query.pageSize },
       findManyArgs: {
@@ -211,6 +218,32 @@ export class EvaluationFindingService {
         orderBy: [{ status: "asc" }, { severity: "desc" }, { lastSeenAt: "desc" }],
       },
     });
+    return { ...page, records: await this.withSubjectCode(page.records as EvaluationFinding[]) };
+  }
+
+  /**
+   * The read contract carries the two halves of a finding number separately
+   * (ADR-081 D3): `sequence` is a column, `subjectCode` is joined here. The
+   * skeleton never formats `CODE-sequence` itself — that is a product decision.
+   */
+  private async withSubjectCode<T extends { subjectId: string }>(records: readonly T[]) {
+    if (records.length === 0) return records.map((record) => ({ ...record, subjectCode: null }));
+    const subjectIds = [...new Set(records.map((record) => record.subjectId))];
+    const subjects = await this.prisma.evaluationSubject.findMany({
+      where: { id: { in: subjectIds } },
+      select: { id: true, code: true },
+    });
+    const codeById = new Map(subjects.map((subject) => [subject.id, subject.code]));
+    return records.map((record) => ({ ...record, subjectCode: codeById.get(record.subjectId) ?? null }));
+  }
+
+  /** The subject's next running number; the caller hands out the rest in memory. */
+  private async nextSequence(subjectId: string): Promise<number> {
+    const aggregate = await this.prisma.evaluationFinding.aggregate({
+      where: { subjectId },
+      _max: { sequence: true },
+    });
+    return (aggregate._max.sequence ?? 0) + 1;
   }
 
   private async observe(
@@ -218,9 +251,10 @@ export class EvaluationFindingService {
     standardKey: string,
     candidate: EvaluationFindingCandidate,
     observedAt: Date,
+    allocation: SequenceAllocation,
   ): Promise<EvaluationFinding> {
     const existing = await this.findByFingerprint(run.subjectId, standardKey, candidate.fingerprint);
-    if (!existing) return this.createFinding(run, standardKey, candidate, observedAt);
+    if (!existing) return this.createFinding(run, standardKey, candidate, observedAt, allocation);
     return this.updateFinding(run, existing, candidate, observedAt);
   }
 
@@ -229,25 +263,47 @@ export class EvaluationFindingService {
     standardKey: string,
     candidate: EvaluationFindingCandidate,
     observedAt: Date,
+    allocation: SequenceAllocation,
   ): Promise<EvaluationFinding> {
-    try {
-      const created = await this.prisma.evaluationFinding.create({
-        data: {
-          subjectId: run.subjectId,
-          standardKey,
-          fingerprint: candidate.fingerprint,
-          criterionKey: candidate.criterionKey,
-          severity: toPersistedSeverity(candidate.severity),
-          status: EvaluationFindingStatus.OPEN,
-          title: candidate.title,
-          description: candidate.detail,
-          metadata: candidate.metadata as Prisma.InputJsonValue | undefined,
-          firstSeenRunId: run.id,
-          lastSeenRunId: run.id,
-          firstSeenAt: observedAt,
-          lastSeenAt: observedAt,
-        },
-      });
+    for (let attempt = 0; ; attempt += 1) {
+      const sequence = allocation.next;
+      let created: EvaluationFinding;
+      try {
+        created = await this.prisma.evaluationFinding.create({
+          data: {
+            subjectId: run.subjectId,
+            standardKey,
+            fingerprint: candidate.fingerprint,
+            criterionKey: candidate.criterionKey,
+            sequence,
+            severity: toPersistedSeverity(candidate.severity),
+            status: EvaluationFindingStatus.OPEN,
+            title: candidate.title,
+            description: candidate.detail,
+            metadata: candidate.metadata as Prisma.InputJsonValue | undefined,
+            firstSeenRunId: run.id,
+            lastSeenRunId: run.id,
+            firstSeenAt: observedAt,
+            lastSeenAt: observedAt,
+          },
+        });
+      } catch (error) {
+        // Two unique keys can collide here and they mean opposite things: the
+        // sequence was taken by a concurrent writer (allocate again), or another
+        // writer already created this very finding (fall through to the update
+        // path). Telling them apart is mandatory — misreading one as the other
+        // would either duplicate a finding or burn the run.
+        if (isSequenceConflict(error) && attempt < MAX_SEQUENCE_ALLOCATION_ATTEMPTS) {
+          allocation.next = await this.nextSequence(run.subjectId);
+          continue;
+        }
+        if (isUniqueViolation(error)) {
+          const existing = await this.findByFingerprint(run.subjectId, standardKey, candidate.fingerprint);
+          if (existing) return this.updateFinding(run, existing, candidate, observedAt);
+        }
+        throw error;
+      }
+      allocation.next = sequence + 1;
       await this.notifyFindingChanged({
         findingId: created.id,
         subjectId: created.subjectId,
@@ -257,13 +313,6 @@ export class EvaluationFindingService {
         change: "created",
       });
       return created;
-    } catch (error) {
-      // A concurrent writer created the same fingerprint first; fall through to
-      // the update path rather than failing the whole run.
-      if (!isUniqueViolation(error)) throw error;
-      const existing = await this.findByFingerprint(run.subjectId, standardKey, candidate.fingerprint);
-      if (!existing) throw error;
-      return this.updateFinding(run, existing, candidate, observedAt);
     }
   }
 
@@ -346,9 +395,41 @@ export class EvaluationFindingService {
   }
 }
 
+/** Next number handed out inside one `recordFindings` call (ADR-081 D2). */
+interface SequenceAllocation {
+  next: number;
+}
+
+/** A lost allocation race is retried by re-reading the subject's maximum. */
+const MAX_SEQUENCE_ALLOCATION_ATTEMPTS = 5;
+
+const FINGERPRINT_UNIQUE_CONSTRAINT = "EvaluationFinding_subjectId_standardKey_fingerprint_key";
+const SEQUENCE_UNIQUE_CONSTRAINT = "EvaluationFinding_subjectId_sequence_key";
+
+/**
+ * Target fields of a P2002, when the driver reports them. `null` means the error
+ * is not a unique violation at all; an empty list means "unique violation,
+ * target not reported" — the caller then falls back to a fingerprint read.
+ */
+function uniqueViolationFields(error: unknown): string[] | null {
+  if (typeof error !== "object" || error === null) return null;
+  const { code, meta, message } = error as { code?: unknown; meta?: { target?: unknown }; message?: unknown };
+  if (code !== "P2002") return null;
+  const target = meta?.target;
+  if (Array.isArray(target)) return target.map(String);
+  if (typeof target === "string") return [target];
+  if (typeof message === "string") {
+    if (message.includes(SEQUENCE_UNIQUE_CONSTRAINT)) return ["subjectId", "sequence"];
+    if (message.includes(FINGERPRINT_UNIQUE_CONSTRAINT)) return ["fingerprint"];
+  }
+  return [];
+}
+
 function isUniqueViolation(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  const { code, message } = error as { code?: unknown; message?: unknown };
-  if (code === "P2002") return true;
-  return typeof message === "string" && message.includes("EvaluationFinding_subjectId_standardKey_fingerprint_key");
+  return uniqueViolationFields(error) !== null;
+}
+
+/** The sequence we handed out was taken by a concurrent writer: allocate again. */
+function isSequenceConflict(error: unknown): boolean {
+  return uniqueViolationFields(error)?.includes("sequence") ?? false;
 }

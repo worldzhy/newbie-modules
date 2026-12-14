@@ -17,6 +17,13 @@
 export type EvaluationFindingSeverity = "INFO" | "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
 
 /**
+ * Shape every host must produce for a subject code (ADR-081 D1). It lives next
+ * to the descriptor so hosts can validate their own input with the same rule the
+ * skeleton enforces, instead of each inventing a shape.
+ */
+export const EVALUATION_SUBJECT_CODE_PATTERN = /^[A-Z0-9]{2,4}$/;
+
+/**
  * A subject as its feature describes it (ADR-068, ADR-069). Identity is
  * `(subjectType, kind, subjectKey)`; `subjectType` is the feature key that owns
  * the subject, and `subjectKey` is the feature's stable natural identity inside
@@ -33,6 +40,13 @@ export interface EvaluationSubjectDescriptor {
   kind: string;
   subjectKey: string;
   displayName: string;
+  /**
+   * Human-reference code prefixed to this subject's finding numbers (ADR-081),
+   * e.g. `"XYZ"` for `XYZ-2`. Same nature as `displayName`: mutable, optional,
+   * never part of the identity. Omitted means "leave the stored value alone";
+   * `null` clears it.
+   */
+  code?: string | null;
   metadata?: Record<string, unknown>;
   credentialRef?: string | null;
 }
@@ -44,6 +58,8 @@ export interface EvaluationSubjectRef {
   kind: string;
   subjectKey: string;
   displayName: string;
+  /** Human-reference code prefixed to finding numbers; null when not assigned. */
+  code?: string | null;
   /** Opaque host-side credential pointer registered at ingest; null when none. */
   credentialRef?: string | null;
 }

@@ -27,6 +27,7 @@ interface FakeFindingRow {
   standardKey: string;
   fingerprint: string;
   criterionKey: string;
+  sequence: number;
   severity: string;
   status: "OPEN" | "RESOLVED" | "SUPPRESSED";
   title: string;
@@ -43,12 +44,25 @@ interface FakeFindingRow {
   updatedAt: Date;
 }
 
-function fakePrisma() {
+interface FakePrismaOptions {
+  /**
+   * Runs at the top of `create`, before the fake's own checks: lets a test put a
+   * competing row on the table between the sequence read and the write, which is
+   * exactly the race the service has to survive.
+   */
+  beforeCreate?: (data: Omit<FakeFindingRow, "id" | "createdAt" | "updatedAt">, rows: FakeFindingRow[]) => void;
+}
+
+function fakePrisma(options: FakePrismaOptions = {}) {
   const rows: FakeFindingRow[] = [];
   let nextId = 1;
 
   const prisma = {
     evaluationFinding: {
+      aggregate: async (args: { where: { subjectId: string } }) => {
+        const sequences = rows.filter((row) => row.subjectId === args.where.subjectId).map((row) => row.sequence);
+        return { _max: { sequence: sequences.length > 0 ? Math.max(...sequences) : null } };
+      },
       findUnique: async (args: {
         where: {
           id?: string;
@@ -69,6 +83,7 @@ function fakePrisma() {
         return rows.find((row) => row.id === args.where.id) ?? null;
       },
       create: async ({ data }: { data: Omit<FakeFindingRow, "id" | "createdAt" | "updatedAt"> }) => {
+        options.beforeCreate?.(data, rows);
         const duplicate = rows.some(
           (row) =>
             row.subjectId === data.subjectId &&
@@ -80,6 +95,16 @@ function fakePrisma() {
             "Unique constraint failed: EvaluationFinding_subjectId_standardKey_fingerprint_key",
           ) as Error & { code: string };
           error.code = "P2002";
+          throw error;
+        }
+        const takenSequence = rows.some((row) => row.subjectId === data.subjectId && row.sequence === data.sequence);
+        if (takenSequence) {
+          const error = new Error("Unique constraint failed: EvaluationFinding_subjectId_sequence_key") as Error & {
+            code: string;
+            meta: { target: string[] };
+          };
+          error.code = "P2002";
+          error.meta = { target: ["subjectId", "sequence"] };
           throw error;
         }
         const row: FakeFindingRow = {
@@ -225,4 +250,86 @@ test("a suppressed finding stays suppressed when a later run observes it again",
   const thirdRun = runRow("run-3", new Date("2026-01-03T00:00:00.000Z"));
   assert.equal(await service.resolveAbsentFindings(thirdRun), 0);
   assert.equal(rows[0].status, "SUPPRESSED");
+});
+
+const secondCandidate = {
+  ...candidate,
+  fingerprint: "npm:express:GHSA-dddd-eeee-ffff",
+  title: "express: open redirect",
+};
+
+const thirdCandidate = {
+  ...candidate,
+  fingerprint: "npm:minimist:GHSA-gggg-hhhh-iiii",
+  title: "minimist: prototype pollution",
+};
+
+test("each finding gets a running number inside its subject, and later observations keep it (ADR-081 D2)", async () => {
+  const { prisma, rows } = fakePrisma();
+  const service = serviceFor(prisma);
+
+  const firstRun = runRow("run-1", new Date("2026-01-01T00:00:00.000Z"));
+  const created = await service.recordFindings(firstRun, [candidate, secondCandidate], [EVIDENCE_ID]);
+  assert.deepEqual(
+    created.map((finding) => finding.sequence),
+    [1, 2],
+  );
+
+  // A rerun that still observes both hands out the next number only to the new
+  // finding: sequences belong to the finding, not to the run.
+  const secondRun = runRow("run-2", new Date("2026-01-02T00:00:00.000Z"));
+  const reobserved = await service.recordFindings(
+    secondRun,
+    [candidate, secondCandidate, thirdCandidate],
+    [EVIDENCE_ID],
+  );
+  assert.deepEqual(
+    reobserved.map((finding) => finding.sequence),
+    [1, 2, 3],
+  );
+  assert.equal(rows.length, 3);
+});
+
+test("a sequence taken by a concurrent writer is re-allocated instead of failing the run", async () => {
+  let raced = false;
+  const { prisma, rows } = fakePrisma({
+    beforeCreate: (data, currentRows) => {
+      if (raced) return;
+      raced = true;
+      // Another run of the same subject lands the number we were about to use.
+      currentRows.push({
+        id: "finding-competitor",
+        subjectId: data.subjectId,
+        standardKey: "npm-osv",
+        fingerprint: "npm:other:GHSA-race",
+        criterionKey: CRITERION_KEY,
+        sequence: data.sequence,
+        severity: "HIGH",
+        status: "OPEN",
+        title: "other: concurrent finding",
+        description: undefined,
+        metadata: undefined,
+        firstSeenRunId: "run-other",
+        lastSeenRunId: "run-other",
+        firstSeenAt: new Date("2026-01-01T00:00:00.000Z"),
+        lastSeenAt: new Date("2026-01-01T00:00:00.000Z"),
+        resolvedAt: null,
+        suppressionNote: null,
+        suppressedAt: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    },
+  });
+  const service = serviceFor(prisma);
+
+  const [created] = await service.recordFindings(
+    runRow("run-1", new Date("2026-01-02T00:00:00.000Z")),
+    [candidate],
+    [EVIDENCE_ID],
+  );
+
+  // The run survives and the finding gets the next free number, not a duplicate.
+  assert.equal(created.sequence, 2);
+  assert.equal(rows.length, 2);
 });
