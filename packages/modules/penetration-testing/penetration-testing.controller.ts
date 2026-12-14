@@ -1,4 +1,17 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Put, Query, Req } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+} from "@nestjs/common";
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { PermissionAction, Prisma } from "@generated/prisma/client";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
@@ -86,6 +99,18 @@ export class PenetrationTestingController {
     @Body() body: UpdatePenetrationTestingTargetRequestDto,
   ): Promise<PenetrationTestingTargetMaterialResponseDto> {
     return this.targets.update(params.subjectId, body);
+  }
+
+  @Delete("targets/:subjectId")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermission(PermissionAction.Delete, Prisma.ModelName.PenetrationTestingTarget)
+  @ApiOperation({
+    summary: "Delete one target with its configuration, test objects, execution audit and run history",
+    description: "Rejected with 409 while a run of the target is queued or running.",
+  })
+  @ApiResponse({ status: 204, description: "The target and everything scoped to it are gone." })
+  async deleteTarget(@Param() params: PenetrationTestingTargetParamsDto): Promise<void> {
+    await this.targets.delete(params.subjectId);
   }
 
   @Get("targets")

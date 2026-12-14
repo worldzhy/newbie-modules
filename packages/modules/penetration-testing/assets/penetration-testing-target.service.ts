@@ -8,7 +8,7 @@ import {
   Optional,
 } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
-import { Prisma } from "@generated/prisma/client";
+import { EvaluationRunStatus, Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { EvaluationSubjectService } from "@modules/evaluation/evaluation-subject.service";
 import {
@@ -390,6 +390,32 @@ export class PenetrationTestingTargetService {
         body: row.verificationToken,
       },
     };
+  }
+
+  /**
+   * Remove the target and everything scoped to its subject. Module-owned rows
+   * use scalar subject ids, so they are deleted explicitly; the evaluation
+   * subject cascades its runs, results, findings and remediation plans.
+   */
+  async delete(subjectId: string): Promise<void> {
+    await this.getTarget(subjectId);
+    const activeRunCount = await this.prisma.evaluationRun.count({
+      where: {
+        subjectId,
+        status: { in: [EvaluationRunStatus.QUEUED, EvaluationRunStatus.RUNNING] },
+      },
+    });
+    if (activeRunCount > 0) {
+      throw new ConflictException(`Penetration target ${subjectId} is being evaluated; wait for the run to finish.`);
+    }
+    const scope = { where: { subjectId } };
+    await this.prisma.$transaction([
+      this.prisma.penetrationTestingExecution.deleteMany(scope),
+      this.prisma.penetrationTestingTestObject.deleteMany(scope),
+      this.prisma.penetrationTestingConfiguration.deleteMany(scope),
+      this.prisma.penetrationTestingTarget.deleteMany(scope),
+      this.prisma.evaluationSubject.delete({ where: { id: subjectId } }),
+    ]);
   }
 
   async deactivate(subjectId: string): Promise<void> {
