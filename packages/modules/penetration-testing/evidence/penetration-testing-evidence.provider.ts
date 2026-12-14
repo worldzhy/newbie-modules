@@ -76,11 +76,19 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
     if (!configurationId) throw new BadRequestException("judgmentConfig.configurationId is required.");
 
     const material = await this.targets.material(subject.id);
-    if (!material.isActive || material.verificationStatus !== "VERIFIED") {
+    if (!material.isActive) {
       throw new BadRequestException(
-        `Penetration target ${material.origin} is ${material.verificationStatus} and ${
-          material.isActive ? "active" : "inactive"
-        }; the gate must have refused this run.`,
+        `Penetration target ${material.origin} is inactive; the gate must have refused this run.`,
+      );
+    }
+    if (material.verificationStatus === "REVOKED") {
+      throw new BadRequestException(
+        `Penetration target ${material.origin} is revoked; the gate must have refused this run.`,
+      );
+    }
+    if (!material.skipVerification && material.verificationStatus !== "VERIFIED") {
+      throw new BadRequestException(
+        `Penetration target ${material.origin} is ${material.verificationStatus}; ownership verification is required to run unless the bypass is enabled.`,
       );
     }
 

@@ -11,7 +11,12 @@ import {
 import type { PenetrationTestingTestObjectRecord } from "../assets/penetration-testing-test-object.service";
 
 const now = new Date("2026-11-21T10:00:00.000Z"); // 18:00 in Asia/Shanghai
-const target = { environment: "NON_PRODUCTION", verificationStatus: "VERIFIED", isActive: true };
+const target = {
+  environment: "NON_PRODUCTION",
+  verificationStatus: "VERIFIED",
+  isActive: true,
+  skipVerification: false,
+};
 const maintenanceWindow = { startTime: "17:00", endTime: "19:00", timezone: "Asia/Shanghai" };
 const allLevels = ["L1", "L2", "L3", "L4"] as const;
 
@@ -59,16 +64,44 @@ function input(overrides: Partial<PenetrationTestingGateInput> = {}): Penetratio
 }
 
 describe("penetration-testing gate", () => {
-  it("fails closed for inactive, unverified or missing target scope", () => {
+  it("fails closed for inactive, unverified, revoked or missing target scope", () => {
     for (const [candidate, reason] of [
       [input({ target: { ...target, isActive: false } }), "TARGET_NOT_ACTIVE"],
       [input({ target: { ...target, verificationStatus: "PENDING" } }), "TARGET_NOT_VERIFIED"],
+      [input({ target: { ...target, verificationStatus: "REVOKED" } }), "TARGET_REVOKED"],
       [input({ configuration: null }), "CONFIGURATION_MISSING"],
     ] as const) {
       const decision = evaluatePenetrationTestingGate(candidate);
       assert.equal(decision.ok, false);
       if (!decision.ok) assert.equal(decision.reason, reason);
     }
+  });
+
+  it("bypasses the VERIFIED requirement when skipVerification is set, but never revokes or reactivates", () => {
+    const l1Config = { level: "L1" as const };
+    for (const status of ["PENDING", "FAILED"] as const) {
+      const bypassed = evaluatePenetrationTestingGate(
+        input({
+          target: { ...target, verificationStatus: status, skipVerification: true },
+          level: "L1",
+          configuration: configuration(l1Config),
+          runnerLevels: ["L1"],
+        }),
+      );
+      assert.equal(bypassed.ok, true);
+    }
+
+    const revokedStillBlocked = evaluatePenetrationTestingGate(
+      input({ target: { ...target, verificationStatus: "REVOKED", skipVerification: true } }),
+    );
+    assert.equal(revokedStillBlocked.ok, false);
+    if (!revokedStillBlocked.ok) assert.equal(revokedStillBlocked.reason, "TARGET_REVOKED");
+
+    const inactiveStillBlocked = evaluatePenetrationTestingGate(
+      input({ target: { ...target, isActive: false, skipVerification: true } }),
+    );
+    assert.equal(inactiveStillBlocked.ok, false);
+    if (!inactiveStillBlocked.ok) assert.equal(inactiveStillBlocked.reason, "TARGET_NOT_ACTIVE");
   });
 
   it("refuses a level the deployment's runner cannot execute", () => {

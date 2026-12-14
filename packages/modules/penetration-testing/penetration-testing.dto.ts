@@ -160,6 +160,12 @@ export class UpdatePenetrationTestingTargetRequestDto {
   targetPaths?: Record<string, string>;
 }
 
+export class UpdatePenetrationTestingVerificationBypassRequestDto {
+  @ApiProperty({ description: "When true, runs are admitted without VERIFIED ownership proof (ADR-083)" })
+  @IsBoolean()
+  skipVerification!: boolean;
+}
+
 export class ListPenetrationTestingTargetsRequestDto {
   @ApiPropertyOptional({ enum: PENETRATION_TESTING_ENVIRONMENTS })
   @IsOptional()
@@ -209,6 +215,8 @@ export class PenetrationTestingTargetMaterialResponseDto {
   @ApiPropertyOptional({ type: Date, nullable: true }) verifiedAt?: Date | null;
   @ApiPropertyOptional({ type: Date, nullable: true }) lastVerifiedAt?: Date | null;
   @ApiProperty() isActive!: boolean;
+  @ApiProperty({ description: "When true, runs are admitted without VERIFIED ownership proof (ADR-083)" })
+  skipVerification!: boolean;
 }
 
 export class PenetrationTestingTargetListResponseDto {

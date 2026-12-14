@@ -188,7 +188,7 @@ export class PenetrationTestingConfigurationService {
     const checkCleanupRecovery = options.checkCleanupRecovery ?? true;
     const target = await this.prisma.penetrationTestingTarget.findUnique({
       where: { subjectId },
-      select: { environment: true, verificationStatus: true, isActive: true },
+      select: { environment: true, verificationStatus: true, isActive: true, skipVerification: true },
     });
     if (!target) throw new NotFoundException(`Penetration testing target ${subjectId} not found`);
 

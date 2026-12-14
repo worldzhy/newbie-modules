@@ -22,7 +22,8 @@
 /// One row per subject. The subject carries the identity (`subjectKey` is the
 /// normalized origin, `displayName` the label); this table owns the environment,
 /// the declared ports, the path roles and the ownership-verification lifecycle.
-/// Only active, `VERIFIED` targets are submitted for evaluation.
+/// Only active targets are submitted for evaluation; `VERIFIED` is required
+/// unless `skipVerification` is set (ADR-083).
 model PenetrationTestingTarget {
   id                       String    @id @default(uuid()) @db.Uuid
   // EvaluationSubject.id in "module/evaluation"; scalar, no FK
@@ -42,6 +43,9 @@ model PenetrationTestingTarget {
   verificationFailureCount Int       @default(0)
   verifiedAt               DateTime?
   lastVerifiedAt           DateTime?
+  // When true, run admission and execution no longer require VERIFIED (ADR-083).
+  // REVOKED targets and isActive=false are never bypassed.
+  skipVerification         Boolean   @default(false)
   isActive                 Boolean   @default(true)
   createdAt                DateTime  @default(now())
   updatedAt                DateTime  @updatedAt

@@ -40,6 +40,7 @@ import {
   StartPenetrationTestingRunRequestDto,
   StopPenetrationTestingRunRequestDto,
   UpdatePenetrationTestingTargetRequestDto,
+  UpdatePenetrationTestingVerificationBypassRequestDto,
 } from "./penetration-testing.dto";
 import { PENETRATION_TESTING_PLAYBOOKS } from "./penetration-testing.constants";
 import { PenetrationTestingRunService } from "./runs/penetration-testing-run.service";
@@ -127,6 +128,19 @@ export class PenetrationTestingController {
     @Param() params: PenetrationTestingTargetParamsDto,
   ): Promise<PenetrationTestingVerificationCheckResponseDto> {
     return this.targets.checkVerification(params.subjectId);
+  }
+
+  @Patch("targets/:subjectId/verification-bypass")
+  @RequirePermission(PermissionAction.Update, Prisma.ModelName.PenetrationTestingTarget)
+  @ApiOperation({
+    summary: "Toggle the ownership-verification bypass; when on, runs no longer require VERIFIED (ADR-083)",
+  })
+  @ApiOkResponse({ type: PenetrationTestingTargetMaterialResponseDto })
+  async updateVerificationBypass(
+    @Param() params: PenetrationTestingTargetParamsDto,
+    @Body() body: UpdatePenetrationTestingVerificationBypassRequestDto,
+  ): Promise<PenetrationTestingTargetMaterialResponseDto> {
+    return this.targets.setVerificationBypass(params.subjectId, body.skipVerification);
   }
 
   // --- Execution scope ----------------------------------------------------

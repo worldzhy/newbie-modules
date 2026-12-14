@@ -80,6 +80,8 @@ export interface PenetrationTestingTargetMaterial {
   verifiedAt: Date | null;
   lastVerifiedAt: Date | null;
   isActive: boolean;
+  /** When true, runs are admitted without VERIFIED ownership proof (ADR-083). */
+  skipVerification: boolean;
 }
 
 export interface PenetrationTestingActiveTarget {
@@ -395,6 +397,17 @@ export class PenetrationTestingTargetService {
     await this.prisma.penetrationTestingTarget.update({ where: { subjectId }, data: { isActive: false } });
   }
 
+  /**
+   * Toggle the ownership-verification bypass (ADR-083). Independent of the
+   * material patch: changing this flag never resets `verificationStatus`, and a
+   * `REVOKED` target is still refused by the gate even when bypass is on.
+   */
+  async setVerificationBypass(subjectId: string, skipVerification: boolean): Promise<PenetrationTestingTargetMaterial> {
+    await this.getTarget(subjectId);
+    await this.prisma.penetrationTestingTarget.update({ where: { subjectId }, data: { skipVerification } });
+    return this.material(subjectId);
+  }
+
   /** Raw row + subject, used by the run gate. */
   async getTarget(subjectId: string) {
     const row = await this.prisma.penetrationTestingTarget.findUnique({ where: { subjectId } });
@@ -544,6 +557,7 @@ function toTargetMaterial(
     verifiedAt: Date | null;
     lastVerifiedAt: Date | null;
     isActive: boolean;
+    skipVerification: boolean;
   },
   subject: { subjectKey: string; displayName: string; code: string | null },
 ): PenetrationTestingTargetMaterial {
@@ -561,6 +575,7 @@ function toTargetMaterial(
     verifiedAt: row.verifiedAt,
     lastVerifiedAt: row.lastVerifiedAt,
     isActive: row.isActive,
+    skipVerification: row.skipVerification,
   };
 }
 

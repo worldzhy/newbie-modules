@@ -21,6 +21,7 @@ export interface PenetrationTestingRunGateRecord extends PenetrationTestingConfi
 export type PenetrationTestingGateReason =
   | "TARGET_NOT_ACTIVE"
   | "TARGET_NOT_VERIFIED"
+  | "TARGET_REVOKED"
   | "CONFIGURATION_MISSING"
   | "LEVEL_NOT_SUPPORTED"
   | "L3_FINDING_REQUIRED"
@@ -37,7 +38,7 @@ export type PenetrationTestingGateReason =
 export interface PenetrationTestingGateInput {
   subjectId: string;
   level: PenetrationTestingLevel;
-  target: { environment: string; verificationStatus: string; isActive: boolean };
+  target: { environment: string; verificationStatus: string; isActive: boolean; skipVerification: boolean };
   /** Null when the target has no saved execution scope. */
   configuration: PenetrationTestingRunGateRecord | null;
   /** Levels the deployment's runner can execute; an empty list blocks every level. */
@@ -70,7 +71,10 @@ export type PenetrationTestingGateDecision =
  */
 export function evaluatePenetrationTestingGate(input: PenetrationTestingGateInput): PenetrationTestingGateDecision {
   if (!input.target.isActive) return { ok: false, reason: "TARGET_NOT_ACTIVE" };
-  if (input.target.verificationStatus !== "VERIFIED") {
+  if (input.target.verificationStatus === "REVOKED") {
+    return { ok: false, reason: "TARGET_REVOKED" };
+  }
+  if (!input.target.skipVerification && input.target.verificationStatus !== "VERIFIED") {
     return { ok: false, reason: "TARGET_NOT_VERIFIED", detail: input.target.verificationStatus };
   }
 
