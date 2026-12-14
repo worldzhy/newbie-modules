@@ -21,8 +21,6 @@ import {
   ListPenetrationTestingRunsResponseDto,
   ListPenetrationTestingTargetsRequestDto,
   ListPenetrationTestingTestObjectsRequestDto,
-  PenetrationTestingConfigurationListResponseDto,
-  PenetrationTestingConfigurationParamsDto,
   PenetrationTestingConfigurationResponseDto,
   PenetrationTestingExecutionParamsDto,
   PenetrationTestingExecutionResponseDto,
@@ -38,10 +36,10 @@ import {
   PenetrationTestingTestObjectResponseDto,
   PenetrationTestingVerificationChallengeResponseDto,
   PenetrationTestingVerificationCheckResponseDto,
+  SavePenetrationTestingScopeRequestDto,
   StartPenetrationTestingRunRequestDto,
   StopPenetrationTestingRunRequestDto,
   UpdatePenetrationTestingTargetRequestDto,
-  UpsertPenetrationTestingConfigurationRequestDto,
 } from "./penetration-testing.dto";
 import { PENETRATION_TESTING_PLAYBOOKS } from "./penetration-testing.constants";
 import { PenetrationTestingRunService } from "./runs/penetration-testing-run.service";
@@ -131,27 +129,29 @@ export class PenetrationTestingController {
     return this.targets.checkVerification(params.subjectId);
   }
 
-  // --- Current configurations -------------------------------------------
+  // --- Execution scope ----------------------------------------------------
 
-  @Get("targets/:subjectId/configurations")
-  @RequirePermission(PermissionAction.List, Prisma.ModelName.PenetrationTestingConfiguration)
-  @ApiOperation({ summary: "List the target's current per-level configurations and readiness" })
-  @ApiOkResponse({ type: PenetrationTestingConfigurationListResponseDto })
-  async listConfigurations(
+  @Get("targets/:subjectId/configuration")
+  @RequirePermission(PermissionAction.Get, Prisma.ModelName.PenetrationTestingConfiguration)
+  @ApiOperation({
+    summary: "Read the target's execution scope (shared CIDRs, optional L4 window) and per-level readiness",
+  })
+  @ApiOkResponse({ type: PenetrationTestingConfigurationResponseDto })
+  async getConfiguration(
     @Param() params: PenetrationTestingTargetParamsDto,
-  ): Promise<PenetrationTestingConfigurationListResponseDto> {
-    return { configurations: await this.configurations.list(params.subjectId) };
+  ): Promise<PenetrationTestingConfigurationResponseDto> {
+    return this.configurations.read(params.subjectId);
   }
 
-  @Put("targets/:subjectId/configurations/:level")
+  @Put("targets/:subjectId/configuration")
   @RequirePermission(PermissionAction.Update, Prisma.ModelName.PenetrationTestingConfiguration)
-  @ApiOperation({ summary: "Replace one level's current configuration" })
+  @ApiOperation({ summary: "Replace the target's execution scope; every level shares it" })
   @ApiOkResponse({ type: PenetrationTestingConfigurationResponseDto })
   async saveConfiguration(
-    @Param() params: PenetrationTestingConfigurationParamsDto,
-    @Body() body: UpsertPenetrationTestingConfigurationRequestDto,
+    @Param() params: PenetrationTestingTargetParamsDto,
+    @Body() body: SavePenetrationTestingScopeRequestDto,
   ): Promise<PenetrationTestingConfigurationResponseDto> {
-    return this.configurations.save(params.subjectId, params.level, body);
+    return this.configurations.saveScope(params.subjectId, body);
   }
 
   // --- L4 test objects ---------------------------------------------------
@@ -192,7 +192,9 @@ export class PenetrationTestingController {
   @Post("runs")
   @HttpCode(HttpStatus.ACCEPTED)
   @RequirePermission(PermissionAction.Create, Prisma.ModelName.EvaluationRun)
-  @ApiOperation({ summary: "Dispatch one L1–L4 run from the selected level's current configuration" })
+  @ApiOperation({
+    summary: "Dispatch one L1–L4 run from the target's execution scope plus this level's inputs",
+  })
   @ApiResponse({ status: 202, type: PenetrationTestingRunAcceptedResponseDto })
   async startRun(
     @Body() body: StartPenetrationTestingRunRequestDto,
@@ -201,6 +203,10 @@ export class PenetrationTestingController {
     return this.runs.startRun({
       subjectId: body.subjectId,
       level: body.level,
+      findingId: body.findingId,
+      attackClass: body.attackClass,
+      playbookId: body.playbookId,
+      testObjectId: body.testObjectId,
       requestedBy: request.user.userId,
     });
   }

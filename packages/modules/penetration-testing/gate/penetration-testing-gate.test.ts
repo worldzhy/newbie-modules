@@ -4,31 +4,27 @@ import { describe, it } from "node:test";
 import {
   evaluatePenetrationTestingGate,
   insideMaintenanceWindow,
-  type PenetrationTestingConfigurationGateRecord,
+  parseClockMinutes,
   type PenetrationTestingGateInput,
+  type PenetrationTestingRunGateRecord,
 } from "./penetration-testing-gate";
 import type { PenetrationTestingTestObjectRecord } from "../assets/penetration-testing-test-object.service";
 
-const now = new Date("2026-11-21T03:00:00.000Z");
+const now = new Date("2026-11-21T10:00:00.000Z"); // 18:00 in Asia/Shanghai
 const target = { environment: "NON_PRODUCTION", verificationStatus: "VERIFIED", isActive: true };
-const maintenanceWindow = {
-  start: "2026-11-21T02:00:00.000Z",
-  end: "2026-11-21T04:00:00.000Z",
-  timezone: "UTC",
-};
+const maintenanceWindow = { startTime: "17:00", endTime: "19:00", timezone: "Asia/Shanghai" };
+const allLevels = ["L1", "L2", "L3", "L4"] as const;
 
-function configuration(
-  overrides: Partial<PenetrationTestingConfigurationGateRecord> = {},
-): PenetrationTestingConfigurationGateRecord {
+function configuration(overrides: Partial<PenetrationTestingRunGateRecord> = {}): PenetrationTestingRunGateRecord {
   return {
-    id: "configuration-1",
+    configurationId: "configuration-1",
     subjectId: "subject-1",
     level: "L4",
+    scopeUpdatedAt: now,
     allowedCidrs: ["93.184.216.0/24"],
     maintenanceWindow,
     playbookId: "sqli-write-proof",
     testObjectId: "object-1",
-    updatedAt: now,
     ...overrides,
   };
 }
@@ -53,17 +49,17 @@ function input(overrides: Partial<PenetrationTestingGateInput> = {}): Penetratio
     level: "L4",
     target,
     configuration: configuration(),
+    runnerLevels: allLevels,
     findingExists: false,
     testObject: testObject(),
     lastL4CleanupFailedAt: null,
     now,
-    forRun: true,
     ...overrides,
   };
 }
 
 describe("penetration-testing gate", () => {
-  it("fails closed for inactive, unverified or missing target configuration", () => {
+  it("fails closed for inactive, unverified or missing target scope", () => {
     for (const [candidate, reason] of [
       [input({ target: { ...target, isActive: false } }), "TARGET_NOT_ACTIVE"],
       [input({ target: { ...target, verificationStatus: "PENDING" } }), "TARGET_NOT_VERIFIED"],
@@ -75,21 +71,21 @@ describe("penetration-testing gate", () => {
     }
   });
 
-  it("binds the configuration to the requested subject and level", () => {
-    const otherSubject = evaluatePenetrationTestingGate(input({ subjectId: "subject-2" }));
-    assert.equal(otherSubject.ok, false);
-    if (!otherSubject.ok) assert.equal(otherSubject.reason, "CONFIGURATION_SUBJECT_MISMATCH");
+  it("refuses a level the deployment's runner cannot execute", () => {
+    const l1 = input({ level: "L1", configuration: configuration({ level: "L1" }), runnerLevels: ["L1"] });
+    assert.equal(evaluatePenetrationTestingGate(l1).ok, true);
 
-    const otherLevel = evaluatePenetrationTestingGate(
-      input({ level: "L1", configuration: configuration({ level: "L1" }) }),
-    );
-    assert.equal(otherLevel.ok, true);
+    const l3 = input({ level: "L3", configuration: configuration({ level: "L3" }), runnerLevels: ["L1", "L4"] });
+    const decision = evaluatePenetrationTestingGate(l3);
+    assert.equal(decision.ok, false);
+    if (!decision.ok) {
+      assert.equal(decision.reason, "LEVEL_NOT_SUPPORTED");
+      assert.equal(decision.detail, "L3");
+    }
 
-    const mismatch = evaluatePenetrationTestingGate(
-      input({ level: "L2", configuration: configuration({ level: "L1" }) }),
-    );
-    assert.equal(mismatch.ok, false);
-    if (!mismatch.ok) assert.equal(mismatch.reason, "CONFIGURATION_LEVEL_MISMATCH");
+    const unbound = evaluatePenetrationTestingGate(input({ level: "L1", runnerLevels: [] }));
+    assert.equal(unbound.ok, false);
+    if (!unbound.ok) assert.equal(unbound.reason, "LEVEL_NOT_SUPPORTED");
   });
 
   it("requires an L3 finding on the subject and a known attack class", () => {
@@ -117,18 +113,39 @@ describe("penetration-testing gate", () => {
     assert.equal(valid.ok, true);
   });
 
-  it("allows settings to store a future L4 window but refuses dispatch outside it", () => {
-    const future = configuration({
-      maintenanceWindow: {
-        start: "2026-11-21T05:00:00.000Z",
-        end: "2026-11-21T06:00:00.000Z",
-        timezone: "UTC",
-      },
-    });
-    assert.equal(evaluatePenetrationTestingGate(input({ configuration: future, forRun: false })).ok, true);
-    const dispatch = evaluatePenetrationTestingGate(input({ configuration: future }));
-    assert.equal(dispatch.ok, false);
-    if (!dispatch.ok) assert.equal(dispatch.reason, "L4_OUTSIDE_MAINTENANCE_WINDOW");
+  it("skips dispatch inputs in the readiness projection", () => {
+    const l3 = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: configuration({ level: "L3" }),
+        testObject: null,
+        scopeOnly: true,
+      }),
+    );
+    assert.equal(l3.ok, true);
+
+    const l4WithoutObject = evaluatePenetrationTestingGate(
+      input({
+        level: "L4",
+        configuration: configuration({ playbookId: undefined }),
+        testObject: null,
+        scopeOnly: true,
+      }),
+    );
+    assert.equal(l4WithoutObject.ok, true);
+
+    const l4OutsideWindow = evaluatePenetrationTestingGate(
+      input({
+        level: "L4",
+        configuration: configuration({
+          maintenanceWindow: { ...maintenanceWindow, startTime: "01:00", endTime: "02:00" },
+        }),
+        testObject: null,
+        scopeOnly: true,
+      }),
+    );
+    assert.equal(l4OutsideWindow.ok, false);
+    if (!l4OutsideWindow.ok) assert.equal(l4OutsideWindow.reason, "L4_OUTSIDE_MAINTENANCE_WINDOW");
   });
 
   it("refuses L4 outside a non-production target", () => {
@@ -137,7 +154,13 @@ describe("penetration-testing gate", () => {
     if (!decision.ok) assert.equal(decision.reason, "L4_ENVIRONMENT_NOT_ALLOWED");
   });
 
-  it("requires a registered playbook and a usable test object", () => {
+  it("requires a saved window, a registered playbook and a usable test object", () => {
+    const missingWindow = evaluatePenetrationTestingGate(
+      input({ configuration: configuration({ maintenanceWindow: undefined }) }),
+    );
+    assert.equal(missingWindow.ok, false);
+    if (!missingWindow.ok) assert.equal(missingWindow.reason, "L4_MAINTENANCE_WINDOW_MISSING");
+
     const unknownPlaybook = evaluatePenetrationTestingGate(
       input({ configuration: configuration({ playbookId: "unknown" }) }),
     );
@@ -156,11 +179,11 @@ describe("penetration-testing gate", () => {
     }
   });
 
-  it("keeps L4 paused after failed cleanup until the current configuration is saved again", () => {
-    const failedAt = new Date("2026-11-21T02:30:00.000Z");
+  it("keeps L4 paused after failed cleanup until the scope is saved again", () => {
+    const failedAt = new Date("2026-11-21T09:30:00.000Z");
     const paused = evaluatePenetrationTestingGate(
       input({
-        configuration: configuration({ updatedAt: new Date("2026-11-21T02:00:00.000Z") }),
+        configuration: configuration({ scopeUpdatedAt: new Date("2026-11-21T09:00:00.000Z") }),
         lastL4CleanupFailedAt: failedAt,
       }),
     );
@@ -169,16 +192,31 @@ describe("penetration-testing gate", () => {
 
     const recovered = evaluatePenetrationTestingGate(
       input({
-        configuration: configuration({ updatedAt: new Date("2026-11-21T02:45:00.000Z") }),
+        configuration: configuration({ scopeUpdatedAt: new Date("2026-11-21T09:45:00.000Z") }),
         lastL4CleanupFailedAt: failedAt,
       }),
     );
     assert.equal(recovered.ok, true);
   });
 
-  it("evaluates absolute maintenance windows", () => {
+  it("evaluates daily windows in their own time zone, including windows crossing midnight", () => {
     assert.equal(insideMaintenanceWindow(maintenanceWindow, now), true);
-    assert.equal(insideMaintenanceWindow(maintenanceWindow, new Date("2026-11-21T04:00:01.000Z")), false);
-    assert.equal(insideMaintenanceWindow({ ...maintenanceWindow, start: "bad", end: "worse" }, now), false);
+    assert.equal(insideMaintenanceWindow(maintenanceWindow, new Date("2026-11-21T11:00:00.000Z")), false);
+
+    const overnight = { startTime: "22:00", endTime: "02:00", timezone: "Asia/Shanghai" };
+    assert.equal(insideMaintenanceWindow(overnight, new Date("2026-11-21T15:00:00.000Z")), true); // 23:00 local
+    assert.equal(insideMaintenanceWindow(overnight, new Date("2026-11-21T17:00:00.000Z")), true); // 01:00 local
+    assert.equal(insideMaintenanceWindow(overnight, new Date("2026-11-21T10:00:00.000Z")), false); // 18:00 local
+
+    assert.equal(insideMaintenanceWindow({ ...maintenanceWindow, startTime: "bad" }, now), false);
+    assert.equal(insideMaintenanceWindow({ ...maintenanceWindow, timezone: "Not/AZone" }, now), false);
+    assert.equal(insideMaintenanceWindow({ startTime: "02:00", endTime: "02:00", timezone: "UTC" }, now), false);
+  });
+
+  it("parses only wall-clock times", () => {
+    assert.equal(parseClockMinutes("02:30"), 150);
+    assert.equal(parseClockMinutes("24:00"), null);
+    assert.equal(parseClockMinutes("2:30"), null);
+    assert.equal(parseClockMinutes(150), null);
   });
 });

@@ -21,16 +21,17 @@ function harness(activeStandardKeys: string[] = []) {
     },
     penetrationTestingExecution: { updateMany: async () => ({ count: 0 }) },
   };
-  const configuration = {
-    id: "configuration-1",
-    subjectId: "subject-1",
-    level: "L3",
-    allowedCidrs: ["93.184.216.0/24"],
-    findingId: "finding-1",
-    attackClass: "sql-injection",
-    updatedAt: new Date("2026-12-11T03:00:00.000Z"),
+  const admitted = {
+    configurationId: "configuration-1",
+    snapshot: {
+      allowedCidrs: ["93.184.216.0/24"],
+      findingId: "finding-1",
+      attackClass: "sql-injection",
+    },
   };
-  const configurations = { requireForRun: async () => configuration };
+  const configurations = {
+    requireForRun: async (_subjectId: string, _level: string, _inputs: Record<string, unknown>) => admitted,
+  };
   const runs = {
     findById: async () => ({
       id: "run-1",
@@ -66,7 +67,13 @@ function harness(activeStandardKeys: string[] = []) {
 describe("penetration-testing run snapshots", () => {
   it("persists a server-generated level snapshot and only the audit actor from the session", async () => {
     const { service, opened } = harness();
-    const result = await service.startRun({ subjectId: "subject-1", level: "L3", requestedBy: "user-1" });
+    const result = await service.startRun({
+      subjectId: "subject-1",
+      level: "L3",
+      findingId: "finding-1",
+      attackClass: "sql-injection",
+      requestedBy: "user-1",
+    });
     assert.deepEqual(result, { runId: "run-1" });
     assert.equal(opened.length, 1);
     assert.equal(opened[0].requestedBy, "user-1");

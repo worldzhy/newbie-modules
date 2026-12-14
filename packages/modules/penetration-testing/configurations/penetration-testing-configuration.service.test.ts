@@ -1,42 +1,39 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { PenetrationTestingConfigurationService, normalizeCidrs } from "./penetration-testing-configuration.service";
+import {
+  PenetrationTestingConfigurationService,
+  normalizeCidrs,
+  normalizeConfigurationSnapshot,
+} from "./penetration-testing-configuration.service";
 
 const now = new Date("2026-12-11T03:00:00.000Z");
 
 function row(overrides: Record<string, unknown> = {}) {
   return {
-    id: "configuration-l1",
+    id: "configuration-1",
     subjectId: "subject-1",
-    level: "L1",
     allowedCidrs: ["93.184.216.0/24"],
-    findingId: null,
-    attackClass: null,
     maintenanceWindow: null,
-    playbookId: null,
-    testObjectId: null,
     createdAt: now,
     updatedAt: now,
     ...overrides,
   };
 }
 
-function harness(initialRows: ReturnType<typeof row>[] = []) {
-  const rows = [...initialRows];
-  let currentReads = 0;
+function harness(options: { rows?: ReturnType<typeof row>[]; levels?: string[]; window?: unknown } = {}) {
+  const rows = [...(options.rows ?? [row()])];
+  let scopeReads = 0;
   let upserts = 0;
   const prisma = {
     penetrationTestingConfiguration: {
-      findMany: async ({ where }: { where: { subjectId: string } }) =>
-        rows.filter((candidate) => candidate.subjectId === where.subjectId),
-      findUnique: async () => {
-        currentReads += 1;
-        return rows[0] ?? null;
+      findUnique: async ({ where }: { where: { subjectId: string } }) => {
+        scopeReads += 1;
+        return rows.find((candidate) => candidate.subjectId === where.subjectId) ?? null;
       },
       upsert: async ({ create, update }: { create: Record<string, unknown>; update: Record<string, unknown> }) => {
         upserts += 1;
-        const next = row({ ...create, ...update, id: "configuration-l1", createdAt: now, updatedAt: now });
+        const next = row({ ...create, ...update, id: "configuration-1", createdAt: now, updatedAt: now });
         rows.splice(0, rows.length, next);
         return next;
       },
@@ -44,65 +41,117 @@ function harness(initialRows: ReturnType<typeof row>[] = []) {
     penetrationTestingTarget: {
       findUnique: async () => ({ environment: "NON_PRODUCTION", verificationStatus: "VERIFIED", isActive: true }),
     },
-    evaluationFinding: { findFirst: async () => ({ id: "finding-1" }) },
+    evaluationFinding: { findFirst: async ({ where }: { where: { id: string } }) => ({ id: where.id }) },
     penetrationTestingExecution: { findFirst: async () => null },
   };
   const testObjects = { findUsable: async () => null };
+  const runner = { levels: () => (options.levels ?? ["L1", "L4"]) as never };
   return {
-    service: new PenetrationTestingConfigurationService(prisma as never, testObjects as never),
-    currentReads: () => currentReads,
+    service: new PenetrationTestingConfigurationService(prisma as never, testObjects as never, runner as never),
+    scopeReads: () => scopeReads,
     upserts: () => upserts,
   };
 }
 
-describe("penetration-testing current configurations", () => {
-  it("returns all four levels and marks missing rows explicitly", async () => {
-    const { service } = harness([row()]);
-    const states = await service.list("subject-1");
+describe("penetration-testing execution scope", () => {
+  it("projects one saved scope into four level readiness entries", async () => {
+    const { service } = harness();
+    const state = await service.read("subject-1");
+    assert.equal(state.configuration?.id, "configuration-1");
     assert.deepEqual(
-      states.map((state) => state.level),
-      ["L1", "L2", "L3", "L4"],
+      state.levels.map((level) => [level.level, level.isReady, level.issue]),
+      [
+        ["L1", true, null],
+        ["L2", false, "LEVEL_NOT_SUPPORTED (L2)"],
+        ["L3", false, "LEVEL_NOT_SUPPORTED (L3)"],
+        ["L4", false, "L4_MAINTENANCE_WINDOW_MISSING"],
+      ],
     );
-    assert.equal(states[0].isReady, true);
-    assert.equal(states[1].id, null);
-    assert.equal(states[1].updatedAt, null);
-    assert.equal(states[1].issue, "CONFIGURATION_MISSING");
   });
 
-  it("upserts one closed level union and rejects fields belonging to another level", async () => {
+  it("reports the whole target as missing while no scope is saved", async () => {
+    const { service } = harness({ rows: [] });
+    const state = await service.read("subject-1");
+    assert.equal(state.configuration, null);
+    assert.deepEqual(
+      state.levels.map((level) => level.issue),
+      ["CONFIGURATION_MISSING", "CONFIGURATION_MISSING", "CONFIGURATION_MISSING", "CONFIGURATION_MISSING"],
+    );
+  });
+
+  it("upserts one scope row and validates the CIDR list and the daily window", async () => {
     const { service, upserts } = harness();
-    const saved = await service.save("subject-1", "L3", {
-      allowedCidrs: ["93.184.216.34"],
+    const state = await service.saveScope("subject-1", {
+      allowedCidrs: [" 93.184.216.0/24 ", "93.184.216.0/24"],
+      maintenanceWindow: { startTime: "02:00", endTime: "04:00", timezone: "Asia/Shanghai" },
+    });
+    assert.equal(upserts(), 1);
+    assert.deepEqual(state.configuration?.allowedCidrs, ["93.184.216.0/24"]);
+    assert.deepEqual(state.configuration?.maintenanceWindow, {
+      startTime: "02:00",
+      endTime: "04:00",
+      timezone: "Asia/Shanghai",
+    });
+
+    await assert.rejects(
+      service.saveScope("subject-1", { allowedCidrs: ["example.com"] }),
+      /not a valid IPv4 or IPv6 CIDR/,
+    );
+    await assert.rejects(
+      service.saveScope("subject-1", {
+        allowedCidrs: [],
+        maintenanceWindow: { startTime: "04:00", endTime: "04:00", timezone: "UTC" },
+      }),
+      /must differ from startTime/,
+    );
+    await assert.rejects(
+      service.saveScope("subject-1", {
+        allowedCidrs: [],
+        maintenanceWindow: { startTime: "02:00", endTime: "04:00", timezone: "Not/AZone" },
+      }),
+      /not a known IANA time zone/,
+    );
+  });
+
+  it("admits a run from the scope plus the level inputs and refuses the other levels' fields", async () => {
+    const { service } = harness({ levels: ["L1", "L3"] });
+    const admitted = await service.requireForRun("subject-1", "L3", {
       findingId: "finding-1",
       attackClass: "sql-injection",
     });
-    assert.equal(upserts(), 1);
-    assert.equal(saved.findingId, "finding-1");
-    assert.equal(saved.attackClass, "sql-injection");
-    assert.equal(saved.maintenanceWindow, undefined);
+    assert.equal(admitted.configurationId, "configuration-1");
+    assert.deepEqual(admitted.snapshot, {
+      allowedCidrs: ["93.184.216.0/24"],
+      findingId: "finding-1",
+      attackClass: "sql-injection",
+    });
 
+    await assert.rejects(service.requireForRun("subject-1", "L1", { findingId: "finding-1" }), /only valid for L3/);
     await assert.rejects(
-      service.save("subject-1", "L1", { allowedCidrs: [], findingId: "finding-1" }),
-      /only valid for L3/,
+      service.requireForRun("subject-1", "L3", { findingId: "finding-1", attackClass: "not-a-class" }),
+      /L3_ATTACK_CLASS_UNKNOWN/,
     );
-    await assert.rejects(
-      service.save("subject-1", "L4", { allowedCidrs: [], playbookId: "sqli-write-proof" }),
-      /requires maintenanceWindow, playbookId and testObjectId/,
-    );
+    await assert.rejects(harness().service.requireForRun("subject-1", "L2", {}), /LEVEL_NOT_SUPPORTED/);
   });
 
-  it("validates an execution snapshot without reading the current configuration", async () => {
-    const { service, currentReads } = harness([row({ allowedCidrs: ["198.51.100.0/24"] })]);
-    const snapshot = await service.assertSnapshotForExecution("subject-1", "L1", "configuration-l1", {
+  it("refuses to admit a run without a saved scope", async () => {
+    const { service } = harness({ rows: [] });
+    await assert.rejects(service.requireForRun("subject-1", "L1", {}), /CONFIGURATION_MISSING/);
+  });
+
+  it("validates an execution snapshot without reading the current scope", async () => {
+    const { service, scopeReads } = harness({ levels: ["L1"] });
+    const snapshot = await service.assertSnapshotForExecution("subject-1", "L1", "configuration-1", {
       allowedCidrs: ["93.184.216.0/24"],
     });
     assert.deepEqual(snapshot, { allowedCidrs: ["93.184.216.0/24"] });
-    assert.equal(currentReads(), 0);
+    assert.equal(scopeReads(), 0);
   });
 
   it("normalizes CIDR syntax and rejects malformed ranges", () => {
     assert.deepEqual(normalizeCidrs([" 93.184.216.0/24 ", "93.184.216.0/24"]), ["93.184.216.0/24"]);
     assert.throws(() => normalizeCidrs(["example.com"]), /not a valid IPv4 or IPv6 CIDR/);
     assert.throws(() => normalizeCidrs(["10.0.0.0/33"]), /prefix of 0-32/);
+    assert.deepEqual(normalizeConfigurationSnapshot("L1", { allowedCidrs: [] }), { allowedCidrs: [] });
   });
 });

@@ -1,213 +1,232 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { isIP } from "node:net";
 import { Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 
 import { PenetrationTestingTestObjectService } from "../assets/penetration-testing-test-object.service";
-import {
-  evaluatePenetrationTestingGate,
-  type PenetrationTestingConfigurationGateRecord,
-} from "../gate/penetration-testing-gate";
+import { evaluatePenetrationTestingGate, parseClockMinutes } from "../gate/penetration-testing-gate";
+import type { PenetrationTestingGateDecision } from "../gate/penetration-testing-gate";
 import {
   findPlaybook,
   PENETRATION_TESTING_LEVELS,
   type PenetrationTestingLevel,
 } from "../penetration-testing.constants";
+import {
+  PENETRATION_TESTING_RUNNER_CAPABILITY,
+  type PenetrationTestingRunnerCapability,
+} from "../ports/runner-capability.access";
 import type {
   PenetrationTestingConfigurationSnapshot,
   PenetrationTestingMaintenanceWindow,
+  PenetrationTestingRunInputs,
 } from "../ports/penetration-testing.contracts";
 
-export type SavePenetrationTestingConfigurationInput = PenetrationTestingConfigurationSnapshot;
+/** The saved execution scope of one target: CIDRs for every level plus the L4 window (ADR-082). */
+export interface PenetrationTestingScope {
+  id: string;
+  subjectId: string;
+  allowedCidrs: string[];
+  maintenanceWindow?: PenetrationTestingMaintenanceWindow;
+  updatedAt: Date;
+}
 
-export type PenetrationTestingConfigurationRecord = PenetrationTestingConfigurationGateRecord;
-
-export interface PenetrationTestingConfigurationState extends Omit<
-  PenetrationTestingConfigurationRecord,
-  "id" | "updatedAt"
-> {
-  id: string | null;
-  updatedAt: Date | null;
+export interface PenetrationTestingLevelReadiness {
+  level: PenetrationTestingLevel;
   isReady: boolean;
   issue: string | null;
 }
 
-type ConfigurationRow = {
+export interface PenetrationTestingConfigurationState {
+  configuration: PenetrationTestingScope | null;
+  levels: PenetrationTestingLevelReadiness[];
+}
+
+export interface SavePenetrationTestingScopeInput {
+  allowedCidrs: string[];
+  maintenanceWindow?: PenetrationTestingMaintenanceWindow;
+}
+
+export interface AdmittedPenetrationTestingRun {
+  configurationId: string;
+  snapshot: PenetrationTestingConfigurationSnapshot;
+}
+
+type ScopeRow = {
   id: string;
   subjectId: string;
-  level: string;
   allowedCidrs: string[];
-  findingId: string | null;
-  attackClass: string | null;
   maintenanceWindow: Prisma.JsonValue;
-  playbookId: string | null;
-  testObjectId: string | null;
   updatedAt: Date;
 };
 
-/** Current per-level settings and their run-readiness projection (ADR-078). */
+/**
+ * The target's execution scope and its per-level readiness projection
+ * (ADR-082).
+ *
+ * Scope is written once per target and shared by every level. What is specific
+ * to one dispatch — the L3 finding and attack class, the L4 playbook and test
+ * object — is supplied by the caller and validated here, then frozen into the
+ * run snapshot. Readiness answers "could this level dispatch right now"; it
+ * never claims a level is ready because of a value the caller must still pick.
+ */
 @Injectable()
 export class PenetrationTestingConfigurationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly testObjects: PenetrationTestingTestObjectService,
+    @Optional()
+    @Inject(PENETRATION_TESTING_RUNNER_CAPABILITY)
+    private readonly runner?: PenetrationTestingRunnerCapability | null,
   ) {}
 
-  async list(subjectId: string): Promise<PenetrationTestingConfigurationState[]> {
-    const rows = await this.prisma.penetrationTestingConfiguration.findMany({
-      where: { subjectId },
-      orderBy: { level: "asc" },
-    });
-    const byLevel = new Map(rows.map((row) => [row.level, row]));
-    return Promise.all(
+  async read(subjectId: string): Promise<PenetrationTestingConfigurationState> {
+    const row = await this.prisma.penetrationTestingConfiguration.findUnique({ where: { subjectId } });
+    const configuration = row ? toScope(row) : null;
+    const scopeSnapshot: PenetrationTestingConfigurationSnapshot | null = configuration
+      ? {
+          allowedCidrs: configuration.allowedCidrs,
+          ...(configuration.maintenanceWindow ? { maintenanceWindow: configuration.maintenanceWindow } : {}),
+        }
+      : null;
+    const levels = await Promise.all(
       PENETRATION_TESTING_LEVELS.map(async (level) => {
-        const row = byLevel.get(level);
-        if (row) return this.inspect(row, true);
-        return {
-          id: null,
-          subjectId,
-          level,
-          allowedCidrs: [],
-          updatedAt: null,
-          isReady: false,
-          issue: "CONFIGURATION_MISSING",
-        };
+        const decision = await this.evaluate(subjectId, level, configuration, scopeSnapshot, { scopeOnly: true });
+        return { level, isReady: decision.ok, issue: decision.ok ? null : formatIssue(decision) };
       }),
     );
+    return { configuration, levels };
   }
 
-  async save(
+  async saveScope(
     subjectId: string,
-    level: PenetrationTestingLevel,
-    input: SavePenetrationTestingConfigurationInput,
+    input: SavePenetrationTestingScopeInput,
   ): Promise<PenetrationTestingConfigurationState> {
-    requireLevel(level);
-    const snapshot = normalizeConfigurationSnapshot(level, input);
-    const candidate: PenetrationTestingConfigurationRecord = {
-      id: "pending",
-      subjectId,
-      level,
-      updatedAt: new Date(),
-      ...snapshot,
-    };
-    const decision = await this.evaluate(candidate, false);
-    if (!decision.ok) throw new BadRequestException(formatIssue(decision));
+    const scope = normalizeScopeInput(input);
+    const target = await this.prisma.penetrationTestingTarget.findUnique({
+      where: { subjectId },
+      select: { id: true },
+    });
+    if (!target) throw new NotFoundException(`Penetration testing target ${subjectId} not found`);
 
     const data = {
-      allowedCidrs: snapshot.allowedCidrs,
-      findingId: snapshot.findingId ?? null,
-      attackClass: snapshot.attackClass ?? null,
-      maintenanceWindow: snapshot.maintenanceWindow
-        ? (snapshot.maintenanceWindow as unknown as Prisma.InputJsonValue)
+      allowedCidrs: scope.allowedCidrs,
+      maintenanceWindow: scope.maintenanceWindow
+        ? (scope.maintenanceWindow as unknown as Prisma.InputJsonValue)
         : Prisma.DbNull,
-      playbookId: snapshot.playbookId ?? null,
-      testObjectId: snapshot.testObjectId ?? null,
     };
-    const row = await this.prisma.penetrationTestingConfiguration.upsert({
-      where: { subjectId_level: { subjectId, level } },
-      create: { subjectId, level, ...data },
+    await this.prisma.penetrationTestingConfiguration.upsert({
+      where: { subjectId },
+      create: { subjectId, ...data },
       update: data,
     });
-    return this.inspect(row, true);
+    return this.read(subjectId);
   }
 
-  /** Load and validate the current row at the single run admission point. */
+  /**
+   * The single run admission point: read the scope, validate the caller's level
+   * inputs against it, and freeze both into the run's immutable snapshot.
+   */
   async requireForRun(
     subjectId: string,
     level: PenetrationTestingLevel,
-  ): Promise<PenetrationTestingConfigurationRecord> {
+    inputs: PenetrationTestingRunInputs,
+  ): Promise<AdmittedPenetrationTestingRun> {
     requireLevel(level);
-    const row = await this.prisma.penetrationTestingConfiguration.findUnique({
-      where: { subjectId_level: { subjectId, level } },
-    });
-    if (!row) {
+    const row = await this.prisma.penetrationTestingConfiguration.findUnique({ where: { subjectId } });
+    const scope = row ? toScope(row) : null;
+    if (!scope) {
       throw new BadRequestException(
-        `${level} configuration is missing; save it in target settings before creating a run.`,
+        `${level} cannot start a run: CONFIGURATION_MISSING (save the target's execution scope first).`,
       );
     }
-    const record = toConfigurationRecord(row);
-    const decision = await this.evaluate(record, true);
+
+    const snapshot = normalizeConfigurationSnapshot(level, {
+      allowedCidrs: scope.allowedCidrs,
+      ...(level === "L4" ? { maintenanceWindow: scope.maintenanceWindow } : {}),
+      ...inputs,
+    });
+    const decision = await this.evaluate(subjectId, level, scope, snapshot);
     if (!decision.ok) {
-      throw new BadRequestException(`${level} configuration cannot start a run: ${formatIssue(decision)}`);
+      throw new BadRequestException(`${level} cannot start a run: ${formatIssue(decision)}`);
     }
-    return record;
+    return { configurationId: scope.id, snapshot };
   }
 
-  /** Validate a run's immutable values without reading the current configuration row. */
+  /**
+   * Revalidate a run's frozen inputs at execution time without reading the
+   * current scope. Cleanup recovery is not re-checked: it gates new runs, and
+   * this run was already admitted.
+   */
   async assertSnapshotForExecution(
     subjectId: string,
     level: PenetrationTestingLevel,
     configurationId: string,
     value: unknown,
   ): Promise<PenetrationTestingConfigurationSnapshot> {
+    requireLevel(level);
     const snapshot = normalizeConfigurationSnapshot(level, value);
-    const candidate: PenetrationTestingConfigurationRecord = {
-      id: configurationId,
+    const decision = await this.evaluate(
       subjectId,
       level,
-      updatedAt: new Date(0),
-      ...snapshot,
-    };
-    const decision = await this.evaluate(candidate, true, null);
-    if (!decision.ok)
+      { id: configurationId, subjectId, allowedCidrs: snapshot.allowedCidrs, updatedAt: new Date(0) },
+      snapshot,
+      { checkCleanupRecovery: false },
+    );
+    if (!decision.ok) {
       throw new BadRequestException(`Run configuration is no longer executable: ${formatIssue(decision)}`);
+    }
     return snapshot;
   }
 
-  private async inspect(row: ConfigurationRow, forRun: boolean): Promise<PenetrationTestingConfigurationState> {
-    const record = toConfigurationRecord(row);
-    const decision = await this.evaluate(record, forRun);
-    return {
-      ...record,
-      isReady: decision.ok,
-      issue: decision.ok ? null : formatIssue(decision),
-    };
-  }
-
   private async evaluate(
-    configuration: PenetrationTestingConfigurationRecord,
-    forRun: boolean,
-    cleanupOverride?: Date | null,
-  ) {
+    subjectId: string,
+    level: PenetrationTestingLevel,
+    scope: PenetrationTestingScope | null,
+    snapshot: PenetrationTestingConfigurationSnapshot | null,
+    options: { checkCleanupRecovery?: boolean; scopeOnly?: boolean } = {},
+  ): Promise<PenetrationTestingGateDecision> {
+    const checkCleanupRecovery = options.checkCleanupRecovery ?? true;
     const target = await this.prisma.penetrationTestingTarget.findUnique({
-      where: { subjectId: configuration.subjectId },
+      where: { subjectId },
       select: { environment: true, verificationStatus: true, isActive: true },
     });
-    if (!target) throw new NotFoundException(`Penetration testing target ${configuration.subjectId} not found`);
+    if (!target) throw new NotFoundException(`Penetration testing target ${subjectId} not found`);
 
-    const finding = configuration.findingId
-      ? await this.prisma.evaluationFinding.findFirst({
-          where: { id: configuration.findingId, subjectId: configuration.subjectId },
-          select: { id: true },
-        })
-      : null;
-    const playbook = findPlaybook(configuration.playbookId);
+    const finding =
+      snapshot?.findingId != null
+        ? await this.prisma.evaluationFinding.findFirst({
+            where: { id: snapshot.findingId, subjectId },
+            select: { id: true },
+          })
+        : null;
+    const playbook = findPlaybook(snapshot?.playbookId);
     const testObject =
-      configuration.level === "L4" && playbook && configuration.testObjectId
-        ? await this.testObjects.findUsable(
-            configuration.testObjectId,
-            configuration.subjectId,
-            playbook.testObjectKind,
-            new Date(),
-          )
+      level === "L4" && playbook && snapshot?.testObjectId
+        ? await this.testObjects.findUsable(snapshot.testObjectId, subjectId, playbook.testObjectKind, new Date())
         : null;
     const lastL4CleanupFailedAt =
-      cleanupOverride !== undefined
-        ? cleanupOverride
-        : forRun && configuration.level === "L4"
-          ? await this.lastL4CleanupFailedAt(configuration.subjectId)
-          : null;
+      checkCleanupRecovery && level === "L4" ? await this.lastL4CleanupFailedAt(subjectId) : null;
 
     return evaluatePenetrationTestingGate({
-      subjectId: configuration.subjectId,
-      level: configuration.level,
+      subjectId,
+      level,
       target,
-      configuration,
+      configuration:
+        scope && snapshot
+          ? {
+              configurationId: scope.id,
+              subjectId,
+              level,
+              scopeUpdatedAt: scope.updatedAt,
+              ...snapshot,
+            }
+          : null,
+      runnerLevels: this.runner?.levels() ?? [],
       findingExists: Boolean(finding),
       testObject,
       lastL4CleanupFailedAt,
       now: new Date(),
-      forRun,
+      scopeOnly: options.scopeOnly,
     });
   }
 
@@ -221,68 +240,59 @@ export class PenetrationTestingConfigurationService {
   }
 }
 
-export function toConfigurationSnapshot(row: ConfigurationRow): PenetrationTestingConfigurationSnapshot {
-  const snapshot: PenetrationTestingConfigurationSnapshot = { allowedCidrs: row.allowedCidrs };
-  if (row.level === "L3") {
-    if (row.findingId) snapshot.findingId = row.findingId;
-    if (row.attackClass) snapshot.attackClass = row.attackClass;
-  }
-  if (row.level === "L4") {
-    const maintenanceWindow = parseMaintenanceWindow(row.maintenanceWindow);
-    if (maintenanceWindow) snapshot.maintenanceWindow = maintenanceWindow;
-    if (row.playbookId) snapshot.playbookId = row.playbookId;
-    if (row.testObjectId) snapshot.testObjectId = row.testObjectId;
-  }
-  return snapshot;
-}
-
-function toConfigurationRecord(row: ConfigurationRow): PenetrationTestingConfigurationRecord {
+function toScope(row: ScopeRow): PenetrationTestingScope {
+  const maintenanceWindow = parseMaintenanceWindow(row.maintenanceWindow);
   return {
     id: row.id,
     subjectId: row.subjectId,
-    level: row.level as PenetrationTestingLevel,
+    allowedCidrs: row.allowedCidrs,
+    ...(maintenanceWindow ? { maintenanceWindow } : {}),
     updatedAt: row.updatedAt,
-    ...toConfigurationSnapshot(row),
   };
 }
 
-function normalizeConfigurationSnapshot(
-  level: PenetrationTestingLevel,
-  input: unknown,
-): PenetrationTestingConfigurationSnapshot {
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    throw new BadRequestException("Configuration must be an object.");
-  }
-  const value = input as Record<string, unknown>;
-  if (!Array.isArray(value.allowedCidrs) || value.allowedCidrs.some((entry) => typeof entry !== "string")) {
+/** Syntax of the saved scope: CIDR list plus the optional daily L4 window. */
+export function normalizeScopeInput(input: unknown): SavePenetrationTestingScopeInput {
+  if (!isRecord(input)) throw new BadRequestException("Execution scope must be an object.");
+  if (!Array.isArray(input.allowedCidrs) || input.allowedCidrs.some((entry) => typeof entry !== "string")) {
     throw new BadRequestException("allowedCidrs must be an array of strings.");
   }
-  const snapshot: PenetrationTestingConfigurationSnapshot = {
-    allowedCidrs: normalizeCidrs(value.allowedCidrs),
+  const maintenanceWindow = normalizeMaintenanceWindow(input.maintenanceWindow);
+  return {
+    allowedCidrs: normalizeCidrs(input.allowedCidrs),
+    ...(maintenanceWindow ? { maintenanceWindow } : {}),
   };
+}
 
-  if (level === "L3") {
-    snapshot.findingId = optionalString(value.findingId, "findingId");
-    snapshot.attackClass = optionalString(value.attackClass, "attackClass");
-    if (!snapshot.findingId || !snapshot.attackClass) {
-      throw new BadRequestException("L3 requires both findingId and attackClass.");
-    }
-  } else if (value.findingId != null || value.attackClass != null) {
+/** Which level-specific inputs a dispatch may carry; anything else is refused. */
+export function normalizeRunInputs(level: PenetrationTestingLevel, input: unknown): PenetrationTestingRunInputs {
+  if (!isRecord(input)) throw new BadRequestException("Run inputs must be an object.");
+  const findingId = optionalString(input.findingId, "findingId");
+  const attackClass = optionalString(input.attackClass, "attackClass");
+  const playbookId = optionalString(input.playbookId, "playbookId");
+  const testObjectId = optionalString(input.testObjectId, "testObjectId");
+
+  if (level !== "L3" && (findingId || attackClass)) {
     throw new BadRequestException("findingId and attackClass are only valid for L3.");
   }
-
-  if (level === "L4") {
-    snapshot.maintenanceWindow = parseMaintenanceWindow(value.maintenanceWindow);
-    snapshot.playbookId = optionalString(value.playbookId, "playbookId");
-    snapshot.testObjectId = optionalString(value.testObjectId, "testObjectId");
-    if (!snapshot.maintenanceWindow || !snapshot.playbookId || !snapshot.testObjectId) {
-      throw new BadRequestException("L4 requires maintenanceWindow, playbookId and testObjectId.");
-    }
-    requireWindow(snapshot.maintenanceWindow);
-  } else if (value.maintenanceWindow != null || value.playbookId != null || value.testObjectId != null) {
-    throw new BadRequestException("maintenanceWindow, playbookId and testObjectId are only valid for L4.");
+  if (level !== "L4" && (playbookId || testObjectId)) {
+    throw new BadRequestException("playbookId and testObjectId are only valid for L4.");
   }
-  return snapshot;
+  return {
+    ...(findingId ? { findingId } : {}),
+    ...(attackClass ? { attackClass } : {}),
+    ...(playbookId ? { playbookId } : {}),
+    ...(testObjectId ? { testObjectId } : {}),
+  };
+}
+
+/** Snapshot shape of one run: the saved scope values this level uses plus its inputs. */
+export function normalizeConfigurationSnapshot(
+  level: PenetrationTestingLevel,
+  value: unknown,
+): PenetrationTestingConfigurationSnapshot {
+  const scope = normalizeScopeInput(value);
+  return { ...scope, ...normalizeRunInputs(level, value) };
 }
 
 export function normalizeCidrs(input: string[]): string[] {
@@ -305,22 +315,46 @@ export function normalizeCidrs(input: string[]): string[] {
   return [...new Set(normalized)];
 }
 
-function requireWindow(window: PenetrationTestingMaintenanceWindow): void {
-  const start = Date.parse(window.start);
-  const end = Date.parse(window.end);
-  if (!Number.isFinite(start) || !Number.isFinite(end)) {
-    throw new BadRequestException("maintenanceWindow.start and .end must be ISO-8601 instants.");
+function normalizeMaintenanceWindow(value: unknown): PenetrationTestingMaintenanceWindow | undefined {
+  if (value == null) return undefined;
+  if (!isRecord(value)) throw new BadRequestException("maintenanceWindow must be an object.");
+  const startTime = typeof value.startTime === "string" ? value.startTime.trim() : "";
+  const endTime = typeof value.endTime === "string" ? value.endTime.trim() : "";
+  const timezone = typeof value.timezone === "string" ? value.timezone.trim() : "";
+  const start = parseClockMinutes(startTime);
+  const end = parseClockMinutes(endTime);
+  if (start === null || end === null) {
+    throw new BadRequestException("maintenanceWindow.startTime and .endTime must be HH:mm wall-clock times.");
   }
-  if (end <= start) throw new BadRequestException("maintenanceWindow.end must be after maintenanceWindow.start.");
+  if (start === end) {
+    throw new BadRequestException("maintenanceWindow.endTime must differ from startTime.");
+  }
+  if (!timezone) throw new BadRequestException("maintenanceWindow.timezone is required.");
+  if (!isTimeZone(timezone)) {
+    throw new BadRequestException(`maintenanceWindow.timezone '${timezone}' is not a known IANA time zone.`);
+  }
+  return { startTime, endTime, timezone };
 }
 
 function parseMaintenanceWindow(value: unknown): PenetrationTestingMaintenanceWindow | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const record = value as Record<string, unknown>;
-  if (typeof record.start !== "string" || typeof record.end !== "string" || typeof record.timezone !== "string") {
+  if (!isRecord(value)) return undefined;
+  if (typeof value.startTime !== "string" || typeof value.endTime !== "string" || typeof value.timezone !== "string") {
     return undefined;
   }
-  return { start: record.start, end: record.end, timezone: record.timezone };
+  return { startTime: value.startTime, endTime: value.endTime, timezone: value.timezone };
+}
+
+function isTimeZone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function optionalString(value: unknown, field: string): string | undefined {
@@ -337,6 +371,7 @@ function requireLevel(value: string): void {
   }
 }
 
-function formatIssue(decision: { reason: string; detail?: string }): string {
+function formatIssue(decision: PenetrationTestingGateDecision): string {
+  if (decision.ok) return "OK";
   return `${decision.reason}${decision.detail ? ` (${decision.detail})` : ""}`;
 }

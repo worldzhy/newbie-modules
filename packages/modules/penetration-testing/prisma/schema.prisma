@@ -51,28 +51,23 @@ model PenetrationTestingTarget {
   @@schema("module/penetration-testing")
 }
 
-/// The single current execution configuration for one level of one subject
-/// (ADR-078). Saving replaces this row; every run carries its own value snapshot.
+/// The single execution scope of one subject (ADR-082).
+///
+/// Every level shares the CIDR list; the daily maintenance window is used by L4
+/// only. What one dispatch chooses — the L3 finding and attack class, the L4
+/// playbook and test object — is validated at dispatch and frozen into that
+/// run's snapshot, never stored here.
 model PenetrationTestingConfiguration {
   id                String    @id @default(uuid()) @db.Uuid
   // EvaluationSubject.id in "module/evaluation"; scalar, no FK
-  subjectId         String    @db.Uuid
-  // L1 | L2 | L3 | L4
-  level             String    @db.VarChar(4)
+  subjectId         String    @unique @db.Uuid
   // Allowed target address ranges; empty means "public addresses only".
   allowedCidrs      String[]
-  // L3 only.
-  findingId         String?   @db.Uuid
-  attackClass       String?   @db.VarChar(64)
-  // L4 only: { start, end, timezone } and the fixed action coordinates.
+  // L4 only: { startTime, endTime, timezone } as a daily window.
   maintenanceWindow Json?     @db.JsonB
-  playbookId        String?   @db.VarChar(64)
-  testObjectId      String?   @db.Uuid
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
-  @@unique([subjectId, level])
-  @@index([subjectId])
   @@schema("module/penetration-testing")
 }
 

@@ -13,18 +13,30 @@ import type {
  * boundary. The host owns resolution, SSRF checks, containers and egress.
  */
 
+/** Daily window: `startTime`/`endTime` are `HH:mm` in `timezone`; an end ≤ start crosses midnight. */
 export interface PenetrationTestingMaintenanceWindow {
-  start: string;
-  end: string;
+  startTime: string;
+  endTime: string;
   timezone: string;
 }
 
-/** Immutable input captured when a run is created (ADR-078). */
+/** Immutable input captured when a run is created (ADR-082). */
 export interface PenetrationTestingConfigurationSnapshot {
   allowedCidrs: string[];
   findingId?: string;
   attackClass?: string;
   maintenanceWindow?: PenetrationTestingMaintenanceWindow;
+  playbookId?: string;
+  testObjectId?: string;
+}
+
+/**
+ * What one dispatch chooses beyond the target's saved execution scope (ADR-082).
+ * Which of these a level accepts is decided by the level, not by the caller.
+ */
+export interface PenetrationTestingRunInputs {
+  findingId?: string;
+  attackClass?: string;
   playbookId?: string;
   testObjectId?: string;
 }

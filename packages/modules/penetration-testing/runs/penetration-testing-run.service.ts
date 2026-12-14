@@ -20,9 +20,9 @@ import {
   PENETRATION_TESTING_SUBJECT_KIND_WEB_TARGET,
   type PenetrationTestingLevel,
 } from "../penetration-testing.constants";
-import type { PenetrationTestingConfigurationSnapshot } from "../ports/penetration-testing.contracts";
+import type { PenetrationTestingRunInputs } from "../ports/penetration-testing.contracts";
 
-export interface StartPenetrationTestingRunInput {
+export interface StartPenetrationTestingRunInput extends PenetrationTestingRunInputs {
   subjectId: string;
   level: PenetrationTestingLevel;
   requestedBy?: string;
@@ -46,7 +46,7 @@ export class PenetrationTestingRunService {
 
   async startRun(input: StartPenetrationTestingRunInput): Promise<{ runId: string }> {
     const standardKey = PENETRATION_TESTING_KEY_BY_LEVEL[input.level];
-    const configuration = await this.configurations.requireForRun(input.subjectId, input.level);
+    const { configurationId, snapshot } = await this.configurations.requireForRun(input.subjectId, input.level, input);
     const activeStandardKeys = await this.activeStandardKeys(input.subjectId);
     const conflict =
       input.level === "L4"
@@ -58,27 +58,14 @@ export class PenetrationTestingRunService {
       );
     }
 
-    const configurationSnapshot: PenetrationTestingConfigurationSnapshot = {
-      allowedCidrs: configuration.allowedCidrs,
-      ...(input.level === "L3"
-        ? { findingId: configuration.findingId as string, attackClass: configuration.attackClass as string }
-        : {}),
-      ...(input.level === "L4"
-        ? {
-            maintenanceWindow: configuration.maintenanceWindow,
-            playbookId: configuration.playbookId as string,
-            testObjectId: configuration.testObjectId as string,
-          }
-        : {}),
-    };
     const run = await this.runner.open({
       subjectId: input.subjectId,
       requestedBy: input.requestedBy,
       judgmentConfig: {
         standardKey,
         auditId: randomUUID(),
-        configurationId: configuration.id,
-        configurationSnapshot,
+        configurationId,
+        configurationSnapshot: snapshot,
       },
     });
 
