@@ -47,6 +47,8 @@ export interface CreatePenetrationTestingTargetInput {
   origin: string;
   /** Label shown in the UI; defaults to the normalized origin. */
   label?: string;
+  /** Human-reference code prefixed to finding numbers (ADR-081); omitted leaves the stored one alone. */
+  code?: string | null;
   environment: PenetrationTestingEnvironment;
   /** Declared target ports; empty means the scheme default. */
   declaredPorts?: number[];
@@ -67,6 +69,8 @@ export interface PenetrationTestingTargetMaterial {
   subjectId: string;
   origin: string;
   label: string;
+  /** Human-reference code prefixed to this target's finding numbers; null when unassigned. */
+  code: string | null;
   environment: PenetrationTestingEnvironment;
   ports: number[];
   targetPaths: Record<string, string>;
@@ -99,6 +103,7 @@ export interface PenetrationTestingVerificationCheck {
 /** Patchable declared material; omitted fields keep the stored value. */
 export interface UpdatePenetrationTestingTargetInput {
   label?: string;
+  code?: string | null;
   environment?: PenetrationTestingEnvironment;
   declaredPorts?: number[];
   targetPaths?: Record<string, string>;
@@ -167,6 +172,9 @@ export class PenetrationTestingTargetService {
           kind: PENETRATION_TESTING_SUBJECT_KIND_WEB_TARGET,
           subjectKey: origin,
           displayName: label,
+          // Omitted means "leave the stored code alone" (ADR-081 D1), so an
+          // idempotent re-registration never wipes an assigned code.
+          ...(input.code !== undefined ? { code: input.code } : {}),
         },
         transaction,
       );
@@ -275,7 +283,7 @@ export class PenetrationTestingTargetService {
     const subjects = rows.length
       ? await this.prisma.evaluationSubject.findMany({
           where: { id: { in: rows.map((row) => row.subjectId) } },
-          select: { id: true, subjectKey: true, displayName: true },
+          select: { id: true, subjectKey: true, displayName: true, code: true },
         })
       : [];
     const subjectById = new Map(subjects.map((subject) => [subject.id, subject]));
@@ -328,7 +336,7 @@ export class PenetrationTestingTargetService {
     if (rows.length === 0) return [];
     const subjects = await this.prisma.evaluationSubject.findMany({
       where: { id: { in: rows.map((row) => row.subjectId) } },
-      select: { id: true, subjectKey: true, displayName: true },
+      select: { id: true, subjectKey: true, displayName: true, code: true },
     });
     const subjectById = new Map(subjects.map((subject) => [subject.id, subject]));
     const materials: PenetrationTestingTargetMaterial[] = [];
@@ -352,6 +360,7 @@ export class PenetrationTestingTargetService {
     await this.create({
       origin: current.origin,
       label: patch.label ?? current.label,
+      code: patch.code !== undefined ? patch.code : current.code,
       environment: patch.environment ?? current.environment,
       declaredPorts: patch.declaredPorts ?? current.ports,
       targetPaths: patch.targetPaths ?? current.targetPaths,
@@ -392,7 +401,7 @@ export class PenetrationTestingTargetService {
     if (!row) throw new NotFoundException(`Penetration testing target ${subjectId} not found`);
     const subject = await this.prisma.evaluationSubject.findUnique({
       where: { id: subjectId },
-      select: { subjectKey: true, displayName: true },
+      select: { subjectKey: true, displayName: true, code: true },
     });
     if (!subject) throw new NotFoundException(`Evaluation subject ${subjectId} not found`);
     return { row, subject };
@@ -536,12 +545,13 @@ function toTargetMaterial(
     lastVerifiedAt: Date | null;
     isActive: boolean;
   },
-  subject: { subjectKey: string; displayName: string },
+  subject: { subjectKey: string; displayName: string; code: string | null },
 ): PenetrationTestingTargetMaterial {
   return {
     subjectId: row.subjectId,
     origin: subject.subjectKey,
     label: subject.displayName,
+    code: subject.code ?? null,
     environment: row.environment as PenetrationTestingEnvironment,
     ports: row.declaredPorts,
     targetPaths: parseEvaluationTargetPaths(row.targetPaths),

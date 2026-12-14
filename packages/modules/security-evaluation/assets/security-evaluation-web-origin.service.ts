@@ -48,6 +48,8 @@ export interface CreateSecurityEvaluationWebOriginInput {
   origin: string;
   /** Label shown in the UI; defaults to the normalized origin. */
   label?: string;
+  /** Human-reference code prefixed to finding numbers (ADR-081); optional. */
+  code?: string | null;
   /** Path role → relative path; unknown roles are rejected. */
   targetPaths?: Record<string, string>;
 }
@@ -130,6 +132,7 @@ export class SecurityEvaluationWebOriginService {
         kind: SECURITY_EVALUATION_SUBJECT_KIND_WEB_ORIGIN,
         subjectKey: origin,
         displayName: label,
+        code: input.code,
       };
       const subject = idempotent
         ? await this.subjects.getOrCreateSubject(descriptor, transaction)

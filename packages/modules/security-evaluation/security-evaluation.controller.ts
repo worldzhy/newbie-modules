@@ -137,13 +137,17 @@ export class SecurityEvaluationController {
 
   @Patch("subjects/:subjectId")
   @RequirePermission(PermissionAction.Update, Prisma.ModelName.EvaluationSubject)
-  @ApiOperation({ summary: "Update the mutable identity field of one subject (displayName)" })
+  @ApiOperation({
+    summary: "Update the mutable identity fields of one subject (displayName, code)",
+    description:
+      "A code another subject already holds is a 409. Changing the code re-prefixes every finding number of this subject: the number is read as CODE-sequence, so no finding row is rewritten (ADR-081).",
+  })
   @ApiResponse({ status: 200, type: SecurityEvaluationSubjectResponseDto })
   updateSubject(
     @Param() params: GetSecurityEvaluationSubjectRequestDto,
     @Body() body: UpdateSecurityEvaluationSubjectRequestDto,
   ) {
-    return this.assets.updateSubject(params.subjectId, { displayName: body.displayName });
+    return this.assets.updateSubject(params.subjectId, { displayName: body.displayName, code: body.code });
   }
 
   @Delete("subjects/:subjectId")

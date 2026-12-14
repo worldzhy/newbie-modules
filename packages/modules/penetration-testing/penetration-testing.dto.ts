@@ -14,6 +14,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -21,6 +22,7 @@ import {
 } from "class-validator";
 import { EvaluationFindingSeverity, EvaluationFindingStatus, EvaluationRunStatus } from "@generated/prisma/client";
 import { CommonListRequestDto, CommonListResponseDto } from "@devbie/newbie/common.dto";
+import { EVALUATION_SUBJECT_CODE_PATTERN } from "@modules/evaluation/ports/evaluation.contracts";
 
 import {
   PENETRATION_TESTING_ENVIRONMENTS,
@@ -87,6 +89,18 @@ export class CreatePenetrationTestingTargetRequestDto {
   @MaxLength(255)
   label?: string;
 
+  @ApiPropertyOptional({
+    description:
+      'Human-reference code prefixed to this target finding numbers (ADR-081), 2-4 characters of A-Z or 0-9, e.g. "XYZ" for XYZ-2. Globally unique; omit to leave it unassigned.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  @Matches(EVALUATION_SUBJECT_CODE_PATTERN, {
+    message: "code must be 2-4 characters of A-Z or 0-9 (example: XYZ)",
+  })
+  code?: string;
+
   @ApiProperty({ enum: PENETRATION_TESTING_ENVIRONMENTS, description: "L4 is admitted only in NON_PRODUCTION" })
   @Type(() => String)
   @IsIn(PENETRATION_TESTING_ENVIRONMENTS)
@@ -122,6 +136,17 @@ export class UpdatePenetrationTestingTargetRequestDto {
   @IsString()
   @MaxLength(255)
   label?: string;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      "Human-reference code prefixed to finding numbers (ADR-081), 2-4 characters of A-Z or 0-9; null or empty clears it. A code another subject holds is a 409.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  code?: string | null;
 
   @ApiPropertyOptional({ enum: PENETRATION_TESTING_ENVIRONMENTS })
   @IsOptional()
@@ -180,6 +205,12 @@ export class PenetrationTestingTargetMaterialResponseDto {
   @ApiProperty() subjectId!: string;
   @ApiProperty() origin!: string;
   @ApiProperty() label!: string;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: "Human-reference code prefixed to this target's finding numbers; null when unassigned",
+  })
+  code?: string | null;
   @ApiProperty({ enum: PENETRATION_TESTING_ENVIRONMENTS }) environment!: PenetrationTestingEnvironment;
   @ApiProperty({ type: Number, isArray: true }) ports!: number[];
   @ApiProperty({ type: Object }) targetPaths!: Record<string, string>;
@@ -457,6 +488,17 @@ export class ListPenetrationTestingFindingsRequestDto extends CommonListRequestD
 export class PenetrationTestingFindingResponseDto {
   @ApiProperty() id!: string;
   @ApiProperty() subjectId!: string;
+  @ApiProperty({
+    description: "Per-subject running number of this finding (ADR-081); the client renders it as CODE-sequence",
+  })
+  sequence!: number;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      "Code of the subject this finding belongs to; null when it is unassigned, so the UI shows the sequence alone",
+  })
+  subjectCode?: string | null;
   @ApiProperty() standardKey!: string;
   @ApiProperty() fingerprint!: string;
   @ApiProperty() criterionKey!: string;

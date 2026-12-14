@@ -40,6 +40,11 @@ export interface IngestSecurityEvaluationSubjectInput {
   /** Required for kinds without material; for material kinds it may only echo the derived key. */
   subjectKey?: string;
   displayName: string;
+  /**
+   * Human-reference code prefixed to this subject's finding numbers (ADR-081).
+   * Same nature as displayName: optional, mutable, never part of the identity.
+   */
+  code?: string | null;
   metadata?: Record<string, unknown>;
   /**
    * Opaque pointer to the host credentials this subject is evaluated with
@@ -191,6 +196,7 @@ export class SecurityEvaluationAssetService {
       const registration = await this.webOrigins.createStrict({
         origin,
         label: submission.displayName,
+        code: submission.code,
         targetPaths: submission.webOrigin?.targetPaths,
       });
       return { subjectId: registration.subjectId };
@@ -220,19 +226,23 @@ export class SecurityEvaluationAssetService {
   }
 
   /**
-   * `PATCH /subjects/:subjectId` (ADR-072 D3): the display name is the only
-   * mutable identity field. The kind and key are the subject itself.
+   * `PATCH /subjects/:subjectId` (ADR-072 D3, ADR-081 D1): the display name and
+   * the code are the mutable identity fields. The kind and key are the subject
+   * itself. A code already taken by another subject is a 409 raised by the module.
    */
-  async updateSubject(subjectId: string, input: { displayName?: string }) {
+  async updateSubject(subjectId: string, input: { displayName?: string; code?: string | null }) {
     await this.getSubject(subjectId);
-    if (input.displayName === undefined) {
-      throw new BadRequestException("PATCH requires displayName; the subject kind and key are immutable.");
+    if (input.displayName === undefined && input.code === undefined) {
+      throw new BadRequestException("PATCH requires displayName or code; the subject kind and key are immutable.");
     }
-    const displayName = input.displayName.trim();
-    if (!displayName) {
+    const displayName = input.displayName?.trim();
+    if (input.displayName !== undefined && !displayName) {
       throw new BadRequestException("displayName must not be empty.");
     }
-    return this.prisma.evaluationSubject.update({ where: { id: subjectId }, data: { displayName } });
+    return this.subjects.updateSubjectIdentity(subjectId, {
+      ...(displayName !== undefined ? { displayName } : {}),
+      ...(input.code !== undefined ? { code: input.code } : {}),
+    });
   }
 
   /**
@@ -384,6 +394,7 @@ export class SecurityEvaluationAssetService {
     const registration = await this.webOrigins.create({
       origin,
       label: submission.displayName,
+      code: submission.code,
       targetPaths: submission.webOrigin?.targetPaths,
     });
     return registration.subjectId;
@@ -594,6 +605,7 @@ function prepareSubmission(submission: IngestSecurityEvaluationSubjectInput): Pr
     subjectType: SECURITY_EVALUATION_SUBJECT_TYPE,
     kind: submission.kind,
     displayName,
+    code: submission.code,
     metadata: submission.metadata,
     credentialRef: submission.credentialRef,
   };
