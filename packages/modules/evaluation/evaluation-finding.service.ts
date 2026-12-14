@@ -82,10 +82,10 @@ export class EvaluationFindingService {
     // once and handed out in memory, so a run with many findings pays a single
     // aggregate query. A concurrent writer that lands in the same window is
     // caught by the (subjectId, sequence) unique key and re-read.
-    const allocation: SequenceAllocation = { next: await this.nextSequence(run.subjectId) };
+    const sequenceCursor: SequenceCursor = { next: await this.nextSequence(run.subjectId) };
     const recorded: EvaluationFinding[] = [];
     for (const candidate of candidates) {
-      recorded.push(await this.observe(run, standardKey, candidate, observedAt, allocation));
+      recorded.push(await this.observe(run, standardKey, candidate, observedAt, sequenceCursor));
     }
     return recorded;
   }
@@ -251,10 +251,10 @@ export class EvaluationFindingService {
     standardKey: string,
     candidate: EvaluationFindingCandidate,
     observedAt: Date,
-    allocation: SequenceAllocation,
+    sequenceCursor: SequenceCursor,
   ): Promise<EvaluationFinding> {
     const existing = await this.findByFingerprint(run.subjectId, standardKey, candidate.fingerprint);
-    if (!existing) return this.createFinding(run, standardKey, candidate, observedAt, allocation);
+    if (!existing) return this.createFinding(run, standardKey, candidate, observedAt, sequenceCursor);
     return this.updateFinding(run, existing, candidate, observedAt);
   }
 
@@ -263,10 +263,10 @@ export class EvaluationFindingService {
     standardKey: string,
     candidate: EvaluationFindingCandidate,
     observedAt: Date,
-    allocation: SequenceAllocation,
+    sequenceCursor: SequenceCursor,
   ): Promise<EvaluationFinding> {
     for (let attempt = 0; ; attempt += 1) {
-      const sequence = allocation.next;
+      const sequence = sequenceCursor.next;
       let created: EvaluationFinding;
       try {
         created = await this.prisma.evaluationFinding.create({
@@ -294,7 +294,7 @@ export class EvaluationFindingService {
         // path). Telling them apart is mandatory — misreading one as the other
         // would either duplicate a finding or burn the run.
         if (isSequenceConflict(error) && attempt < MAX_SEQUENCE_ALLOCATION_ATTEMPTS) {
-          allocation.next = await this.nextSequence(run.subjectId);
+          sequenceCursor.next = await this.nextSequence(run.subjectId);
           continue;
         }
         if (isUniqueViolation(error)) {
@@ -303,7 +303,7 @@ export class EvaluationFindingService {
         }
         throw error;
       }
-      allocation.next = sequence + 1;
+      sequenceCursor.next = sequence + 1;
       await this.notifyFindingChanged({
         findingId: created.id,
         subjectId: created.subjectId,
@@ -395,8 +395,12 @@ export class EvaluationFindingService {
   }
 }
 
-/** Next number handed out inside one `recordFindings` call (ADR-081 D2). */
-interface SequenceAllocation {
+/**
+ * The next number to hand out, shared by every finding created in one
+ * `recordFindings` call (ADR-081 D2). A cursor rather than a constant because
+ * each successful create advances it; a lost race resets it from the database.
+ */
+interface SequenceCursor {
   next: number;
 }
 
