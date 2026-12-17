@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { Installation, InstallationKind, Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
-import { AuditLogService } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditLogService } from "@modules/audit/audit-log.service";
 import { InstallationCredentialService } from "@modules/security/installation/installation-credential.service";
 import { touchInstallationLiveness } from "@modules/security/installation/installation-liveness";
 import {
@@ -26,8 +26,14 @@ export const ModuleHubAuditEvent = {
   INSTALLATION_TARGET_SPEC: "installation.target-spec",
 } as const;
 
-/** Resource type for installation-scoped audit rows. */
-const AUDIT_RESOURCE_TYPE = "module-hub-installation";
+/** Verb each installation event reports in the audit `action` column. */
+const INSTALLATION_AUDIT_ACTIONS = {
+  "module-hub.installation.created": AuditAction.CREATE,
+  "module-hub.installation.token_rotated": AuditAction.ROTATE,
+  "module-hub.installation.revoked": AuditAction.REVOKE,
+} as const;
+
+type InstallationAuditEventName = keyof typeof INSTALLATION_AUDIT_ACTIONS;
 
 /** Facts stored per installation (module/module-hub). */
 interface ModuleHubFacts {
@@ -370,7 +376,8 @@ export class ModuleHubInstallationService {
       update: { targetSpec },
     });
     await this.auditLogService.record(ModuleHubAuditEvent.INSTALLATION_TARGET_SPEC, {
-      resourceType: AUDIT_RESOURCE_TYPE,
+      action: AuditAction.UPDATE,
+      resourceType: Prisma.ModelName.Installation,
       resourceId: id,
       actorType: "host",
       actorId: actor ?? null,
@@ -511,14 +518,15 @@ export class ModuleHubInstallationService {
   }
 
   private async recordAudit(
-    action: string,
-    resourceId: string,
+    event: InstallationAuditEventName,
+    installationId: string,
     actor?: string,
     detail?: Record<string, unknown>,
   ): Promise<void> {
-    await this.auditLogService.record(action, {
-      resourceType: AUDIT_RESOURCE_TYPE,
-      resourceId,
+    await this.auditLogService.record(event, {
+      action: INSTALLATION_AUDIT_ACTIONS[event],
+      resourceType: Prisma.ModelName.Installation,
+      resourceId: installationId,
       actorId: actor ?? null,
       actorType: actor ? "user" : "system",
       detail,

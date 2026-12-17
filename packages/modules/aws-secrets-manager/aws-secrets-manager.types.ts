@@ -1,3 +1,5 @@
+import { AuditAction, AuditActionValue } from "@modules/audit/audit-log.service";
+
 /**
  * Secret types supported by the management plane. Stored on the AWS secret as
  * the `devbie:secret-type` tag (the AWS Secrets Manager entry is the single
@@ -62,9 +64,6 @@ export const ENV_VAR_VALUE_MAX_LENGTH = 4096;
 /** Upper bound on variables per group (Secrets Manager 64 KB SecretString limit guard). */
 export const ENV_GROUP_MAX_VARS = 200;
 
-/** Audit resourceType carried by every secret audit row. */
-export const SECRET_AUDIT_RESOURCE_TYPE = "secret";
-
 /**
  * Business audit events emitted by this module (open "domain.action" set
  * consumed by AuditLogService). The generic HTTP interceptor row is skipped
@@ -81,3 +80,19 @@ export const SECRET_AUDIT_EVENTS = {
   ENV_GROUP_UPDATED: "env_group.updated",
   ENV_GROUP_DELETED: "env_group.deleted",
 } as const;
+
+/** Verb each secret event reports in the audit `action` column. */
+export const SECRET_AUDIT_ACTIONS: Record<
+  (typeof SECRET_AUDIT_EVENTS)[keyof typeof SECRET_AUDIT_EVENTS],
+  AuditActionValue
+> = {
+  [SECRET_AUDIT_EVENTS.VALUE_READ]: AuditAction.READ,
+  [SECRET_AUDIT_EVENTS.CREATED]: AuditAction.CREATE,
+  [SECRET_AUDIT_EVENTS.UPDATED]: AuditAction.UPDATE,
+  [SECRET_AUDIT_EVENTS.DELETED]: AuditAction.DELETE,
+  [SECRET_AUDIT_EVENTS.ROTATED]: AuditAction.ROTATE,
+  [SECRET_AUDIT_EVENTS.ROTATION_CONFIGURED]: AuditAction.UPDATE,
+  [SECRET_AUDIT_EVENTS.ENV_GROUP_READ]: AuditAction.READ,
+  [SECRET_AUDIT_EVENTS.ENV_GROUP_UPDATED]: AuditAction.UPDATE,
+  [SECRET_AUDIT_EVENTS.ENV_GROUP_DELETED]: AuditAction.DELETE,
+};

@@ -65,10 +65,15 @@ export interface InstallationCredentialStore<TDraft, TRow extends InstallationCr
   create(draft: TDraft & { tokenHash: string }): Promise<TRow>;
 }
 
-/** Who triggered a lifecycle change, and which resource it applies to. */
+/**
+ * Who triggered a lifecycle change, and which resource it applies to.
+ *
+ * audit: resource from caller — this port stays generic, so the resource
+ * identity arrives from the collector instead of being named here.
+ */
 export interface InstallationCredentialAudit {
   readonly recorder: InstallationAuditRecorder;
-  /** Audit resource type, e.g. "heartbeat-installation". */
+  /** Audit resource type: the Prisma model name of the affected row (`Prisma.ModelName.Installation`). */
   readonly resourceType: string;
   /** Acting user id; omitted for provisioning/system-originated changes. */
   readonly actorId?: string | null;
@@ -94,6 +99,7 @@ export async function issueInstallationCredential<TDraft, TRow extends Installat
   const token = generateInstallationToken();
   const record = await store.create({ ...draft, tokenHash: hashInstallationToken(token) });
   await audit.recorder.record(InstallationAuditEvent.ENROLL, {
+    action: "create",
     resourceType: audit.resourceType,
     resourceId: record.id,
     actorType: INSTALLATION_ACTOR_TYPE,
@@ -116,6 +122,7 @@ export async function rotateInstallationCredential(
   const token = generateInstallationToken();
   await store.replaceTokenHash(id, hashInstallationToken(token));
   await audit.recorder.record(InstallationAuditEvent.ROTATE, {
+    action: "rotate",
     resourceType: audit.resourceType,
     resourceId: id,
     actorType: INSTALLATION_ACTOR_TYPE,
@@ -135,6 +142,7 @@ export async function revokeInstallationCredential(
 ): Promise<{ id: string; revoked: true }> {
   await store.setRevokedAt(id, new Date());
   await audit.recorder.record(InstallationAuditEvent.REVOKE, {
+    action: "revoke",
     resourceType: audit.resourceType,
     resourceId: id,
     actorType: INSTALLATION_ACTOR_TYPE,
@@ -155,6 +163,7 @@ export async function restoreInstallationCredential(
 ): Promise<{ id: string; revoked: false }> {
   await store.setRevokedAt(id, null);
   await audit.recorder.record(InstallationAuditEvent.RESTORE, {
+    action: "restore",
     resourceType: audit.resourceType,
     resourceId: id,
     actorType: INSTALLATION_ACTOR_TYPE,

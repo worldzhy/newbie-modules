@@ -2,7 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { ModuleHubRelease, Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
-import { AuditActorType, AuditLogService } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditActorType, AuditLogService } from "@modules/audit/audit-log.service";
 import { GitHubService } from "@modules/github/github.service";
 import { getErrorStatus } from "@modules/github/error-status";
 
@@ -12,8 +12,6 @@ const MODULE_MANIFEST_FILE = "newbie.module.json";
 
 /** Audit event emitted when a registry release is ingested. */
 const RELEASE_INGEST_EVENT = "release.ingest";
-/** Resource type for release-ingest audit rows. */
-const RELEASE_RESOURCE_TYPE = "module-hub-release";
 
 interface ManifestShape {
   key?: string;
@@ -120,7 +118,8 @@ export class ModuleHubReleaseService {
       },
     });
     await this.auditLogService.record(RELEASE_INGEST_EVENT, {
-      resourceType: RELEASE_RESOURCE_TYPE,
+      action: AuditAction.CREATE,
+      resourceType: Prisma.ModelName.ModuleHubRelease,
       resourceId: moduleKey,
       actorType: trigger.actorType,
       actorId: trigger.actorId,
