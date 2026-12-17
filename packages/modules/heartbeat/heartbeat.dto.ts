@@ -28,7 +28,7 @@ export class ListHeartbeatInstallationsQueryDto {
 }
 
 // ---------------------------------------------------------------------------
-// instance ping API DTOs (token-only, X-Heartbeat-Token)
+// instance ping API DTOs (token-only, Authorization: Bearer <installation token>)
 // ---------------------------------------------------------------------------
 
 export class HeartbeatPingDto {
