@@ -27,7 +27,12 @@ const AUTH_DIR = __dirname;
 const ACCOUNT_DIR = join(AUTH_DIR, "..");
 
 /** Files that create accounts on behalf of a self-service identity. */
-const SELF_PROVISIONING_FILES = ["auth.service.ts", "lark/lark-auth.service.ts", "wechat/auth.service.ts"];
+const SELF_PROVISIONING_FILES = [
+  "auth.service.ts",
+  "lark/lark-auth.service.ts",
+  "nightwatch/nightwatch-auth.service.ts",
+  "wechat/auth.service.ts",
+];
 
 const PENDING_ASSIGNMENT_PATTERN = /status:\s*UserStatus\.PENDING_APPROVAL/;
 

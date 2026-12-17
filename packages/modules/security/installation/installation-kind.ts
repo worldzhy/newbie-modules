@@ -14,7 +14,7 @@ export const InstallationKindWire = {
   MODULE_HUB: "module-hub",
   BACKEND_MONITOR: "backend-monitor",
   FRONTEND_MONITOR: "frontend-monitor",
-  WORK_EVALUATION: "work-evaluation",
+  DEVELOPER_EVALUATION: "developer-evaluation",
 } as const;
 
 export type InstallationKindValue = (typeof InstallationKindWire)[keyof typeof InstallationKindWire];
@@ -30,7 +30,7 @@ const PRISMA_ENUM_TO_WIRE: Record<string, InstallationKindValue> = {
   MODULE_HUB: InstallationKindWire.MODULE_HUB,
   BACKEND_MONITOR: InstallationKindWire.BACKEND_MONITOR,
   FRONTEND_MONITOR: InstallationKindWire.FRONTEND_MONITOR,
-  WORK_EVALUATION: InstallationKindWire.WORK_EVALUATION,
+  DEVELOPER_EVALUATION: InstallationKindWire.DEVELOPER_EVALUATION,
 };
 
 /** Wire spelling of a Prisma enum value, e.g. MODULE_HUB -> "module-hub". */

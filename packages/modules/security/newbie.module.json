@@ -13,10 +13,15 @@
         "installation": {
           "trustedProxy": "process.env.SECURITY_INSTALLATION_TRUSTED_PROXY"
         },
+        "oidc": {
+          "issuer": "process.env.SECURITY_OIDC_ISSUER"
+        },
         "token": {
           "defaultSecret": "process.env.SECURITY_DEFAULT_TOKEN_SECRET",
           "userAccess": {
-            "secret": "process.env.SECURITY_USER_ACCESS_TOKEN_SECRET"
+            "kid": "process.env.SECURITY_USER_ACCESS_TOKEN_KID",
+            "privateKey": "process.env.SECURITY_USER_ACCESS_TOKEN_PRIVATE_KEY",
+            "retiredPublicKeys": "process.env.SECURITY_USER_ACCESS_TOKEN_RETIRED_PUBLIC_KEYS"
           },
           "userRefresh": {
             "secret": "process.env.SECURITY_USER_REFRESH_TOKEN_SECRET"
@@ -26,7 +31,10 @@
     },
     "env": {
       "SECURITY_DEFAULT_TOKEN_SECRET": "",
-      "SECURITY_USER_ACCESS_TOKEN_SECRET": "",
+      "SECURITY_OIDC_ISSUER": "",
+      "SECURITY_USER_ACCESS_TOKEN_KID": "",
+      "SECURITY_USER_ACCESS_TOKEN_PRIVATE_KEY": "",
+      "SECURITY_USER_ACCESS_TOKEN_RETIRED_PUBLIC_KEYS": "",
       "SECURITY_USER_REFRESH_TOKEN_SECRET": "",
       "SECURITY_INSTALLATION_TRUSTED_PROXY": "false"
     },

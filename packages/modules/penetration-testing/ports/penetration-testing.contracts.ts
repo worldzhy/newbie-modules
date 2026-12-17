@@ -13,11 +13,39 @@ import type {
  * boundary. The host owns resolution, SSRF checks, containers and egress.
  */
 
+/** Daily window: `startTime`/`endTime` are `HH:mm` in `timezone`; an end ≤ start crosses midnight. */
+export interface PenetrationTestingMaintenanceWindow {
+  startTime: string;
+  endTime: string;
+  timezone: string;
+}
+
+/** Immutable input captured when a run is created (ADR-082). */
+export interface PenetrationTestingConfigurationSnapshot {
+  allowedCidrs: string[];
+  findingId?: string;
+  attackClass?: string;
+  maintenanceWindow?: PenetrationTestingMaintenanceWindow;
+  playbookId?: string;
+  testObjectId?: string;
+}
+
+/**
+ * What one dispatch chooses beyond the target's saved execution scope (ADR-082).
+ * Which of these a level accepts is decided by the level, not by the caller.
+ */
+export interface PenetrationTestingRunInputs {
+  findingId?: string;
+  attackClass?: string;
+  playbookId?: string;
+  testObjectId?: string;
+}
+
 /** The normalized target a run may touch. */
 export interface PenetrationTestingTargetDescriptor {
   /** Canonical origin (`scheme://host[:port]`), same normalization as web-origin. */
   origin: string;
-  /** Ports the authorization declares; empty means the scheme default. */
+  /** Declared ports; empty means the scheme default. */
   ports: number[];
   /** Role → relative path, resolved from the asset material. */
   pathRoles: Record<string, string>;
@@ -72,8 +100,9 @@ export interface PenetrationTestingScanRequest {
   target: PenetrationTestingTargetDescriptor;
   level: PenetrationTestingLevel;
   standardKey: string;
-  /** Approved authorization row id; the host records it in the snapshot. */
-  authorizationRef: string;
+  /** Source configuration id for correlation; values come only from the snapshot. */
+  configurationId: string;
+  configuration: PenetrationTestingConfigurationSnapshot;
   budget: PenetrationTestingBudget;
 }
 
@@ -83,7 +112,7 @@ export interface PenetrationTestingScanResult {
   findings: PenetrationTestingEngineFinding[];
 }
 
-/** The L4 object a playbook may destroy; approved and disposable by contract. */
+/** The disposable, unexpired L4 object a fixed playbook may destroy. */
 export interface PenetrationTestingTestObjectDescriptor {
   kind: PenetrationTestingTestObjectKind;
   locator: Record<string, unknown>;
@@ -95,8 +124,9 @@ export interface PenetrationTestingDestructiveActionRequest {
   playbookId: string;
   playbookVersion: string;
   testObject: PenetrationTestingTestObjectDescriptor;
-  /** Approved authorization row id; re-read by the module before execution. */
-  authorizationRef: string;
+  /** Source configuration id for correlation; values come only from the snapshot. */
+  configurationId: string;
+  configuration: PenetrationTestingConfigurationSnapshot;
   /** Unique marker of this action, used to locate and clean up its effects. */
   marker: string;
   budget: PenetrationTestingBudget;

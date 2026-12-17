@@ -1,8 +1,9 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
-import { Installation, InstallationKind } from "@generated/prisma/client";
+import { Installation, InstallationKind, Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
-import { AuditLogService } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditLogService } from "@modules/audit/audit-log.service";
 import { InstallationCredentialService } from "@modules/security/installation/installation-credential.service";
+import { touchInstallationLiveness } from "@modules/security/installation/installation-liveness";
 import {
   DEFAULT_INSTALLATION_ONLINE_THRESHOLD_SECONDS,
   InstallationPresence,
@@ -15,10 +16,14 @@ export const REPORT_INTERVAL_SECONDS = 60;
 /** Three minutes without a batch marks an installation stale. */
 export const ONLINE_THRESHOLD_SECONDS = DEFAULT_INSTALLATION_ONLINE_THRESHOLD_SECONDS;
 
-const ONLINE_THRESHOLD_MILLISECONDS = ONLINE_THRESHOLD_SECONDS * 1000;
+/** Verb each installation event reports in the audit `action` column. */
+const INSTALLATION_AUDIT_ACTIONS = {
+  "backend-monitor.installation.created": AuditAction.CREATE,
+  "backend-monitor.installation.token_rotated": AuditAction.ROTATE,
+  "backend-monitor.installation.revoked": AuditAction.REVOKE,
+} as const;
 
-/** Audit resource type for installation credential events. */
-const AUDIT_RESOURCE_TYPE = "backend-monitor-installation";
+type InstallationAuditEventName = keyof typeof INSTALLATION_AUDIT_ACTIONS;
 
 /** Facts stored per installation (module/backend-monitor). */
 interface BackendMonitorFacts {
@@ -189,14 +194,7 @@ export class MonitorInstallationService {
       runtime?: string;
     },
   ) {
-    const now = new Date();
-    await this.prisma.$executeRaw`
-      UPDATE "module/security"."Installation"
-      SET "firstSeenAt" = COALESCE("firstSeenAt", ${now}),
-          "lastSeenAt" = ${now},
-          "updatedAt" = ${now}
-      WHERE "id" = ${id}
-    `;
+    await touchInstallationLiveness(this.prisma, id);
     await this.prisma.backendMonitorAgentState.upsert({
       where: { installationId: id },
       create: {
@@ -228,10 +226,7 @@ export class MonitorInstallationService {
   }
 
   private toView(installation: Installation, facts: BackendMonitorFacts | null): MonitorInstallationView {
-    const online =
-      !installation.revokedAt &&
-      installation.lastSeenAt != null &&
-      Date.now() - installation.lastSeenAt.getTime() <= ONLINE_THRESHOLD_MILLISECONDS;
+    const online = !installation.revokedAt && isInstallationOnline(installation.lastSeenAt, ONLINE_THRESHOLD_SECONDS);
     return {
       id: installation.id,
       label: installation.label,
@@ -249,14 +244,15 @@ export class MonitorInstallationService {
   }
 
   private async recordAudit(
-    action: string,
-    resourceId: string,
+    event: InstallationAuditEventName,
+    installationId: string,
     actor?: string,
     detail?: Record<string, unknown>,
   ): Promise<void> {
-    await this.auditLogService.record(action, {
-      resourceType: AUDIT_RESOURCE_TYPE,
-      resourceId,
+    await this.auditLogService.record(event, {
+      action: INSTALLATION_AUDIT_ACTIONS[event],
+      resourceType: Prisma.ModelName.Installation,
+      resourceId: installationId,
       actorId: actor ?? null,
       actorType: actor ? "user" : "system",
       detail,

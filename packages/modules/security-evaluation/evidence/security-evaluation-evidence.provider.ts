@@ -21,6 +21,7 @@ import {
   SECURITY_EVALUATION_KEY_CODE_SCAN,
   SECURITY_EVALUATION_KEY_THREAT_INTEL,
   SECURITY_EVALUATION_LOCKFILE_CANDIDATES,
+  SECURITY_EVALUATION_LOCKFILE_PNPM,
   SECURITY_EVALUATION_LOCKFILE_YARN_V1,
 } from "../security-evaluation.constants";
 import {
@@ -35,6 +36,7 @@ import {
 import {
   parseManifestDependencies,
   parsePackageLock,
+  parsePnpmLock,
   parseYarnLock,
   type LockedPackage,
   type ManifestDependencies,
@@ -419,10 +421,13 @@ export class SecurityEvaluationEvidenceProvider implements EvidenceProvider {
   private readPackages(lockfile: ResolvedLockfile, manifest: ManifestDependencies | null): LockedPackage[] {
     let packages: LockedPackage[];
     try {
-      packages =
-        lockfile.path === SECURITY_EVALUATION_LOCKFILE_YARN_V1
-          ? parseYarnLock(lockfile.content, new Set(manifest?.devOnly ?? []))
-          : parsePackageLock(lockfile.content);
+      if (lockfile.path === SECURITY_EVALUATION_LOCKFILE_YARN_V1) {
+        packages = parseYarnLock(lockfile.content, new Set(manifest?.devOnly ?? []));
+      } else if (lockfile.path === SECURITY_EVALUATION_LOCKFILE_PNPM) {
+        packages = parsePnpmLock(lockfile.content, new Set(manifest?.devOnly ?? []));
+      } else {
+        packages = parsePackageLock(lockfile.content);
+      }
     } catch (error) {
       throw new BadRequestException(`${lockfile.path} could not be parsed: ${getErrorMessage(error)}`);
     }

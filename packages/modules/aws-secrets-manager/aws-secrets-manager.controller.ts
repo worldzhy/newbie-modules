@@ -19,7 +19,7 @@ import {
   UpdateSecretDto,
 } from "./aws-secrets-manager.dto";
 import { AwsSecretsManagerService } from "./aws-secrets-manager.service";
-import { SECRET_AUDIT_EVENTS, SECRET_AUDIT_RESOURCE_TYPE, envGroupSecretName } from "./aws-secrets-manager.types";
+import { SECRET_AUDIT_ACTIONS, SECRET_AUDIT_EVENTS, envGroupSecretName } from "./aws-secrets-manager.types";
 
 @ApiTags("AWS Secrets Manager")
 @ApiBearerAuth()
@@ -219,7 +219,7 @@ export class AwsSecretsManagerController {
    */
   private async runWithAudit<T>(
     request: UserRequest,
-    event: string,
+    event: keyof typeof SECRET_AUDIT_ACTIONS,
     secretName: string,
     baseDetail: Record<string, unknown>,
     operation: () => Promise<T>,
@@ -227,8 +227,6 @@ export class AwsSecretsManagerController {
   ): Promise<T> {
     const commonParams = {
       actorId: request.user.userId,
-      resourceType: SECRET_AUDIT_RESOURCE_TYPE,
-      resourceId: secretName,
       ipAddress: request.ip,
       userAgent: request.headers["user-agent"],
     };
@@ -237,6 +235,11 @@ export class AwsSecretsManagerController {
       const result = await operation();
       await this.auditLogService.record(event, {
         ...commonParams,
+        action: SECRET_AUDIT_ACTIONS[event],
+        // Secrets live in AWS Secrets Manager, not in Prisma, so the column
+        // carries the PascalCase resource identity instead of a model name.
+        resourceType: "AwsSecret",
+        resourceId: secretName,
         result: AuditResult.SUCCESS,
         detail: { ...baseDetail, ...(buildSuccessDetail?.(result) ?? {}) },
       });
@@ -244,6 +247,9 @@ export class AwsSecretsManagerController {
     } catch (error) {
       await this.auditLogService.record(event, {
         ...commonParams,
+        action: SECRET_AUDIT_ACTIONS[event],
+        resourceType: "AwsSecret",
+        resourceId: secretName,
         result: AuditResult.FAILURE,
         detail: { ...baseDetail, ...this.describeError(error) },
       });

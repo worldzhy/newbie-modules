@@ -5,7 +5,7 @@ import type {
 
 /**
  * PenetrationDestructiveActionAccess — the host-provided executor of one L4
- * playbook against one approved test object (ADR-075 §5).
+ * playbook against one disposable test object (ADR-078).
  *
  * One call performs exactly one action: it records the state before, applies
  * the fixed playbook, records the state after, cleans up, and verifies the

@@ -15,7 +15,7 @@ import {
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiExtraModels, ApiOperation, ApiResponse, ApiTags, getSchemaPath } from "@nestjs/swagger";
 import type { Response } from "express";
-import { EvaluationFindingStatus, PermissionAction, Prisma } from "@generated/prisma/client";
+import { PermissionAction, Prisma } from "@generated/prisma/client";
 import { EvaluationCriteriaService } from "@modules/evaluation/evaluation-criteria.service";
 import { EvaluationFindingService } from "@modules/evaluation/evaluation-finding.service";
 import { EvaluationResultService } from "@modules/evaluation/evaluation-result.service";
@@ -33,7 +33,6 @@ import {
   SecurityEvaluationWebOriginMaterialDto,
   type SecurityEvaluationSubjectMaterial,
 } from "./security-evaluation-material.dto";
-import { SECURITY_EVALUATION_FINDING_STALE_AFTER_DAYS } from "./security-evaluation.constants";
 import {
   GetSecurityEvaluationFindingRequestDto,
   GetSecurityEvaluationReportRequestDto,
@@ -55,7 +54,7 @@ import {
   SecurityEvaluationReportResponseDto,
   SecurityEvaluationRunAcceptedResponseDto,
   SecurityEvaluationSubjectResponseDto,
-  StartSecurityEvaluationRunRequestDto,
+  DispatchSecurityEvaluationRunRequestDto,
   UpdateSecurityEvaluationSubjectMaterialRequestDto,
   UpdateSecurityEvaluationSubjectRequestDto,
 } from "./security-evaluation.dto";
@@ -138,13 +137,17 @@ export class SecurityEvaluationController {
 
   @Patch("subjects/:subjectId")
   @RequirePermission(PermissionAction.Update, Prisma.ModelName.EvaluationSubject)
-  @ApiOperation({ summary: "Update the mutable identity field of one subject (displayName)" })
+  @ApiOperation({
+    summary: "Update the mutable identity fields of one subject (displayName, code)",
+    description:
+      "A code another subject already holds is a 409. Changing the code re-prefixes every finding number of this subject: the number is read as CODE-sequence, so no finding row is rewritten (ADR-081).",
+  })
   @ApiResponse({ status: 200, type: SecurityEvaluationSubjectResponseDto })
   updateSubject(
     @Param() params: GetSecurityEvaluationSubjectRequestDto,
     @Body() body: UpdateSecurityEvaluationSubjectRequestDto,
   ) {
-    return this.assets.updateSubject(params.subjectId, { displayName: body.displayName });
+    return this.assets.updateSubject(params.subjectId, { displayName: body.displayName, code: body.code });
   }
 
   @Delete("subjects/:subjectId")
@@ -276,7 +279,7 @@ export class SecurityEvaluationController {
   })
   @ApiResponse({ status: 202, type: SecurityEvaluationRunAcceptedResponseDto })
   async startRun(
-    @Body() body: StartSecurityEvaluationRunRequestDto,
+    @Body() body: DispatchSecurityEvaluationRunRequestDto,
     @Req() request: UserRequest,
   ): Promise<SecurityEvaluationRunAcceptedResponseDto> {
     await this.runs.startRun({
@@ -323,24 +326,17 @@ export class SecurityEvaluationController {
   @RequirePermission(PermissionAction.List, Prisma.ModelName.EvaluationFinding)
   @ApiOperation({
     summary:
-      "List findings (platform view), optionally filtered by subject, run, standardKey, status, severity, urgency, staleness",
+      "List findings (platform view), optionally filtered by subject, run, standardKey, status, severity, urgency",
   })
   @ApiResponse({ status: 200, type: ListSecurityEvaluationFindingsResponseDto })
   async listFindings(@Query() query: ListSecurityEvaluationFindingsRequestDto) {
-    // Stale = OPEN but not re-observed within the window: the run that used to
-    // reproduce the finding stopped covering it without resolving it. An
-    // explicit status filter always wins over the implied OPEN.
-    const staleBefore = query.staleOnly
-      ? new Date(Date.now() - SECURITY_EVALUATION_FINDING_STALE_AFTER_DAYS * 24 * 60 * 60 * 1000)
-      : undefined;
     return this.findings.listFindings({
       subjectId: query.subjectId,
       runId: query.runId,
       standardKey: query.standardKey,
-      status: query.status ?? (staleBefore ? EvaluationFindingStatus.OPEN : undefined),
+      status: query.status,
       severity: query.severity,
       urgency: query.urgency,
-      lastSeenBefore: staleBefore,
       page: query.page,
       pageSize: query.pageSize,
     });

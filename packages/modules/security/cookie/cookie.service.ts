@@ -6,10 +6,18 @@ import { dateOfUnixTimestamp } from "@devbie/newbie/utilities/datetime.util";
 
 export enum CookieName {
   REFRESH_TOKEN = "refreshToken",
+  // Short-lived access token for browser-initiated OAuth flows. The SPA still
+  // reads the access token from the JSON body and attaches it as an
+  // Authorization header; this cookie is only a fallback so that a top-level
+  // browser redirect to `/oauth/authorize` carries identity without JS
+  // involvement (RFC 6749 §3.1.2).
+  ACCESS_TOKEN = "access_token",
   // Short-lived state binding the Google OAuth start and callback requests.
   GOOGLE_OAUTH_STATE = "googleOAuthState",
   // Short-lived state binding the Lark OAuth start and callback requests.
   LARK_OAUTH_STATE = "larkOAuthState",
+  // Short-lived PKCE transaction for the Nightwatch OAuth handshake.
+  NIGHTWATCH_OAUTH_TRANSACTION = "nightwatchOauthTransaction",
   // Nonce echoed in the final redirect's URL hash and verified by the frontend
   // landing page, binding the handed-over session to this browser.
   OAUTH_CALLBACK_PROOF = "oauthCallbackProof",
@@ -35,15 +43,44 @@ export class CookieService {
   }
 
   /**
+   * Build the short-lived access-token cookie. SameSite=Lax (not Strict) so
+   * the browser sends it on top-level navigation to `/oauth/authorize`, which
+   * is the exact flow this cookie exists for. TTL matches the access token
+   * lifetime so the cookie never outlives the token it carries.
+   */
+  generateForAccessToken(accessToken: string) {
+    const accessTokenInfo = this.tokenService.verifyUserAccessToken(accessToken);
+
+    return {
+      name: CookieName.ACCESS_TOKEN,
+      value: accessToken,
+      options: {
+        ...this.defaultCookieOptions(),
+        sameSite: "lax" as const,
+        expires: dateOfUnixTimestamp(accessTokenInfo.exp),
+      },
+    };
+  }
+
+  /**
    * Build the state cookie for an OAuth handshake (Google, Lark, ...). It must
    * be sent on the top-level GET redirect back from the provider, so SameSite
    * is Lax (unlike the refresh token cookie, which stays Strict). The cookie is
    * single-use: consume it only after the callback state has been verified.
    */
   generateForOAuthState(name: CookieName, state: string) {
+    return this.generateOAuthHandshakeCookie(name, state);
+  }
+
+  /** Build the short-lived HttpOnly cookie carrying state, PKCE verifier and nonce. */
+  generateForOAuthTransaction(transaction: string) {
+    return this.generateOAuthHandshakeCookie(CookieName.NIGHTWATCH_OAUTH_TRANSACTION, transaction);
+  }
+
+  private generateOAuthHandshakeCookie(name: CookieName, value: string) {
     return {
       name,
-      value: state,
+      value,
       options: {
         ...this.defaultCookieOptions(),
         sameSite: "lax" as const,

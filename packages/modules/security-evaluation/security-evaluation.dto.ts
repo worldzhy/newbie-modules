@@ -1,8 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { Transform, Type } from "class-transformer";
+import { Type } from "class-transformer";
 import {
   IsArray,
-  IsBoolean,
   IsEnum,
   IsIn,
   IsInt,
@@ -19,6 +18,7 @@ import {
 } from "class-validator";
 import { EvaluationFindingSeverity, EvaluationFindingStatus, EvaluationRunStatus } from "@generated/prisma/client";
 import { CommonListRequestDto, CommonListResponseDto } from "@devbie/newbie/common.dto";
+import { EVALUATION_SUBJECT_CODE_PATTERN } from "@modules/evaluation/ports/evaluation.contracts";
 
 import {
   SECURITY_EVALUATION_REPORT_SEVERITY_TREND_DAYS,
@@ -142,6 +142,18 @@ export class IngestSecurityEvaluationSubjectRequestDto {
   @IsNotEmpty()
   displayName!: string;
 
+  @ApiPropertyOptional({
+    description:
+      'Human-reference code prefixed to this subject finding numbers (ADR-081), 2-4 characters of A-Z or 0-9, e.g. "XYZ" for XYZ-2. Globally unique; omit to leave it unassigned.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  @Matches(EVALUATION_SUBJECT_CODE_PATTERN, {
+    message: "code must be 2-4 characters of A-Z or 0-9 (example: XYZ)",
+  })
+  code?: string;
+
   @ApiPropertyOptional({ type: Object, description: "Opaque subject metadata forwarded to the run ports" })
   @IsOptional()
   @IsObject()
@@ -180,7 +192,7 @@ export class IngestSecurityEvaluationSubjectResponseDto {
   @ApiProperty() subjectId!: string;
 }
 
-/** `PATCH /subjects/:subjectId` — only the mutable identity field (ADR-072 D3). */
+/** `PATCH /subjects/:subjectId` — only the mutable identity fields (ADR-072 D3, ADR-081 D1). */
 export class UpdateSecurityEvaluationSubjectRequestDto {
   @ApiPropertyOptional({ description: "Human-readable name of the subject" })
   @IsOptional()
@@ -188,6 +200,17 @@ export class UpdateSecurityEvaluationSubjectRequestDto {
   @IsNotEmpty()
   @MaxLength(255)
   displayName?: string;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      "Human-reference code prefixed to finding numbers (ADR-081), 2-4 characters of A-Z or 0-9; null or empty clears it. A code another subject holds is a 409.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  code?: string | null;
 }
 
 /**
@@ -248,6 +271,12 @@ export class SecurityEvaluationSubjectResponseDto {
   @ApiProperty({ description: "Stable identity of the subject in the deployment" })
   subjectKey!: string;
   @ApiProperty() displayName!: string;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: "Human-reference code prefixed to this subject's finding numbers; null when unassigned",
+  })
+  code?: string | null;
   @ApiPropertyOptional({ type: Object, description: "Opaque host metadata stored on the subject" })
   metadata?: object | null;
   @ApiPropertyOptional({ type: String, description: "Opaque host credential pointer, if any" })
@@ -256,7 +285,10 @@ export class SecurityEvaluationSubjectResponseDto {
   @ApiProperty() updatedAt!: Date;
 }
 
-export class ListSecurityEvaluationSubjectsResponseDto extends CommonListResponseDto<SecurityEvaluationSubjectResponseDto> {}
+export class ListSecurityEvaluationSubjectsResponseDto extends CommonListResponseDto<SecurityEvaluationSubjectResponseDto> {
+  @ApiProperty({ type: SecurityEvaluationSubjectResponseDto, isArray: true })
+  declare records: SecurityEvaluationSubjectResponseDto[];
+}
 
 // --- Knowledge items -----------------------------------------------------
 
@@ -281,7 +313,10 @@ export class SecurityEvaluationAssetKnowledgeItemResponseDto {
   @ApiProperty({ description: "When this item was last observed" }) observedAt!: Date;
 }
 
-export class ListSecurityEvaluationAssetKnowledgeItemsResponseDto extends CommonListResponseDto<SecurityEvaluationAssetKnowledgeItemResponseDto> {}
+export class ListSecurityEvaluationAssetKnowledgeItemsResponseDto extends CommonListResponseDto<SecurityEvaluationAssetKnowledgeItemResponseDto> {
+  @ApiProperty({ type: SecurityEvaluationAssetKnowledgeItemResponseDto, isArray: true })
+  declare records: SecurityEvaluationAssetKnowledgeItemResponseDto[];
+}
 
 // --- Runs ----------------------------------------------------------------
 
@@ -291,7 +326,7 @@ export class ListSecurityEvaluationAssetKnowledgeItemsResponseDto extends Common
  * acknowledgement and the caller discovers the run through
  * `GET /security-evaluation/runs?subjectId=`.
  */
-export class StartSecurityEvaluationRunRequestDto {
+export class DispatchSecurityEvaluationRunRequestDto {
   @ApiProperty({ description: 'Evaluation subject (kind "repository") to evaluate' })
   @IsUUID()
   subjectId!: string;
@@ -348,7 +383,10 @@ export class SecurityEvaluationRunResponseDto {
   @ApiProperty() updatedAt!: Date;
 }
 
-export class ListSecurityEvaluationRunsResponseDto extends CommonListResponseDto<SecurityEvaluationRunResponseDto> {}
+export class ListSecurityEvaluationRunsResponseDto extends CommonListResponseDto<SecurityEvaluationRunResponseDto> {
+  @ApiProperty({ type: SecurityEvaluationRunResponseDto, isArray: true })
+  declare records: SecurityEvaluationRunResponseDto[];
+}
 
 // --- Results -------------------------------------------------------------
 
@@ -380,7 +418,10 @@ export class SecurityEvaluationResultResponseDto {
   @ApiProperty() createdAt!: Date;
 }
 
-export class ListSecurityEvaluationResultsResponseDto extends CommonListResponseDto<SecurityEvaluationResultResponseDto> {}
+export class ListSecurityEvaluationResultsResponseDto extends CommonListResponseDto<SecurityEvaluationResultResponseDto> {
+  @ApiProperty({ type: SecurityEvaluationResultResponseDto, isArray: true })
+  declare records: SecurityEvaluationResultResponseDto[];
+}
 
 // --- Findings ------------------------------------------------------------
 
@@ -417,24 +458,23 @@ export class ListSecurityEvaluationFindingsRequestDto extends CommonListRequestD
   @IsOptional()
   @IsIn(["P1", "P2", "P3", "P4"])
   urgency?: "P1" | "P2" | "P3" | "P4";
-
-  @ApiPropertyOptional({
-    type: Boolean,
-    description:
-      'When "true", only OPEN findings not re-observed within the staleness window ' +
-      "(the run that used to reproduce them stopped covering them without resolving them). " +
-      "Implies status=OPEN unless status is given explicitly.",
-  })
-  @IsOptional()
-  @Transform(({ value }) => value === "true" || value === true)
-  @IsBoolean()
-  staleOnly?: boolean;
 }
 
 /** Mirrors the skeleton's EvaluationFinding row. */
 export class SecurityEvaluationFindingResponseDto {
   @ApiProperty() id!: string;
   @ApiProperty() subjectId!: string;
+  @ApiProperty({
+    description: "Per-subject running number of this finding (ADR-081); the client renders it as CODE-sequence",
+  })
+  sequence!: number;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      "Code of the subject this finding belongs to; null when it is unassigned, so the UI shows the sequence alone",
+  })
+  subjectCode?: string | null;
   @ApiProperty() standardKey!: string;
   @ApiProperty() fingerprint!: string;
   @ApiProperty() criterionKey!: string;
@@ -454,7 +494,10 @@ export class SecurityEvaluationFindingResponseDto {
   @ApiProperty() updatedAt!: Date;
 }
 
-export class ListSecurityEvaluationFindingsResponseDto extends CommonListResponseDto<SecurityEvaluationFindingResponseDto> {}
+export class ListSecurityEvaluationFindingsResponseDto extends CommonListResponseDto<SecurityEvaluationFindingResponseDto> {
+  @ApiProperty({ type: SecurityEvaluationFindingResponseDto, isArray: true })
+  declare records: SecurityEvaluationFindingResponseDto[];
+}
 
 // --- Finding detail + evidence -------------------------------------------
 
@@ -497,7 +540,7 @@ export class SecurityEvaluationFindingDetailResponseDto {
   @ApiPropertyOptional({ description: "Evaluated key of the last-seen run — echoes finding.standardKey" })
   standardKey?: string | null;
   @ApiProperty({
-    type: [SecurityEvaluationEvidenceItemResponseDto],
+    type: SecurityEvaluationEvidenceItemResponseDto,
     isArray: true,
     description: "Manifest items from the last-seen run's result that match the finding",
   })
@@ -523,9 +566,6 @@ export class GetSecurityEvaluationReportRequestDto {
 
 export class SecurityEvaluationReportAssetsDto {
   @ApiProperty() total!: number;
-  @ApiProperty({ description: "Assets not observed within the staleness window" })
-  stale!: number;
-  @ApiPropertyOptional({ type: Date }) lastObservedAt?: Date | null;
 }
 
 export class SecurityEvaluationReportCoverageDto {
@@ -563,12 +603,12 @@ export class SecurityEvaluationReportFindingsDto {
   @ApiProperty({ type: Object, description: "Open findings counted per urgency band" })
   byUrgency!: Record<string, number>;
   @ApiProperty({
-    type: [SecurityEvaluationReportFindingsByKeyDto],
+    type: SecurityEvaluationReportFindingsByKeyDto,
     isArray: true,
     description: "Open findings counted per standardKey and severity",
   })
   byStandardKey!: SecurityEvaluationReportFindingsByKeyDto[];
-  @ApiProperty({ type: [SecurityEvaluationReportTopFindingDto], isArray: true })
+  @ApiProperty({ type: SecurityEvaluationReportTopFindingDto, isArray: true })
   topOpen!: SecurityEvaluationReportTopFindingDto[];
 }
 
@@ -582,7 +622,7 @@ export class SecurityEvaluationReportSeverityTrendPointDto {
 
 export class SecurityEvaluationReportSeverityTrendDto {
   @ApiProperty() windowDays!: number;
-  @ApiProperty({ type: [SecurityEvaluationReportSeverityTrendPointDto], isArray: true })
+  @ApiProperty({ type: SecurityEvaluationReportSeverityTrendPointDto, isArray: true })
   points!: SecurityEvaluationReportSeverityTrendPointDto[];
 }
 
@@ -594,18 +634,20 @@ export class SecurityEvaluationReportTrendPointDto {
 
 export class SecurityEvaluationReportMttrByKeyDto {
   @ApiProperty({ description: 'Evaluation key, e.g. "npm-osv"' }) standardKey!: string;
-  @ApiPropertyOptional({ description: "Mean days to resolve inside the window" }) averageDays?: number | null;
-  @ApiPropertyOptional({ description: "Median days to resolve inside the window" }) medianDays?: number | null;
+  @ApiPropertyOptional({ type: Number, description: "Mean days to resolve inside the window" })
+  averageDays?: number | null;
+  @ApiPropertyOptional({ type: Number, description: "Median days to resolve inside the window" })
+  medianDays?: number | null;
   @ApiProperty() resolvedCount!: number;
 }
 
 export class SecurityEvaluationReportMttrDto {
-  @ApiPropertyOptional({ description: "Mean days to resolve, null while nothing has been resolved" })
+  @ApiPropertyOptional({ type: Number, description: "Mean days to resolve, null while nothing has been resolved" })
   averageDays?: number | null;
   @ApiProperty() resolvedCount!: number;
   @ApiProperty() windowDays!: number;
   @ApiProperty({
-    type: [SecurityEvaluationReportMttrByKeyDto],
+    type: SecurityEvaluationReportMttrByKeyDto,
     isArray: true,
     description: "The same window split per standardKey",
   })
@@ -618,7 +660,7 @@ export class SecurityEvaluationReportResponseDto {
   @ApiProperty({ type: SecurityEvaluationReportAssetsDto }) assets!: SecurityEvaluationReportAssetsDto;
   @ApiProperty({ type: SecurityEvaluationReportCoverageDto }) coverage!: SecurityEvaluationReportCoverageDto;
   @ApiProperty({ type: SecurityEvaluationReportFindingsDto }) findings!: SecurityEvaluationReportFindingsDto;
-  @ApiProperty({ type: [SecurityEvaluationReportTrendPointDto], isArray: true })
+  @ApiProperty({ type: SecurityEvaluationReportTrendPointDto, isArray: true })
   trend!: SecurityEvaluationReportTrendPointDto[];
   @ApiProperty({ type: SecurityEvaluationReportSeverityTrendDto })
   severityTrend!: SecurityEvaluationReportSeverityTrendDto;

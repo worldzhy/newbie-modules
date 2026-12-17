@@ -13,10 +13,34 @@ import {
   ListBackendMonitorRequestLogsRequestDto,
 } from "./backend-monitor.dto";
 
-/** Allowed sort fields for request logs (whitelist guards the ORDER BY clause). */
-const ALLOWED_REQUEST_SORT_FIELDS = new Set(["path", "method", "status_code", "duration_ms", "request_at"]);
-/** Allowed sort fields for error logs. */
-const ALLOWED_ERROR_SORT_FIELDS = new Set(["type", "message", "path", "status_code", "occurred_at"]);
+interface LogQuerySpec {
+  table: string;
+  selectColumns: string;
+  keywordPredicate: string;
+  allowedSortFields: ReadonlySet<string>;
+  defaultSortField: string;
+}
+
+/** Trusted query fragments; client values remain bound parameters. */
+const REQUEST_LOG_QUERY: LogQuerySpec = {
+  table: "backend_monitor_request_logs",
+  selectColumns: `application_id, request_id, route, path, method, status_code,
+    request_at, response_at, duration_ms, env, instance_id, app_version,
+    ip, user_agent, ingested_at`,
+  keywordPredicate: "path ILIKE {keyword:String}",
+  allowedSortFields: new Set(["path", "method", "status_code", "duration_ms", "request_at"]),
+  defaultSortField: "request_at",
+};
+
+const ERROR_LOG_QUERY: LogQuerySpec = {
+  table: "backend_monitor_error_logs",
+  selectColumns: `application_id, request_id, fingerprint, type, message, stack,
+    route, path, method, status_code, env, instance_id, app_version,
+    ip, user_agent, occurred_at, ingested_at`,
+  keywordPredicate: "message ILIKE {keyword:String} OR path ILIKE {keyword:String}",
+  allowedSortFields: new Set(["type", "message", "path", "status_code", "occurred_at"]),
+  defaultSortField: "occurred_at",
+};
 
 /** ClickHouse ORDER BY direction for a validated query sort order. */
 function orderDirection(sortOrder: "asc" | "desc" | undefined): "ASC" | "DESC" {
@@ -215,55 +239,7 @@ export class BackendMonitorService {
     records: RequestLogRow[];
     pagination: { page: number; pageSize: number; countOfCurrentPage: number; countOfTotal: number };
   }> {
-    const safeField = ALLOWED_REQUEST_SORT_FIELDS.has(query.sortField ?? "") ? query.sortField! : "request_at";
-    const safeOrder = orderDirection(query.sortOrder);
-    const keyword = query.keyword ? `%${query.keyword}%` : "%";
-    const { page = 0, pageSize = 20 } = query;
-
-    const countResult = await this.clickhouse.query({
-      query: `
-        SELECT count() AS total
-        FROM backend_monitor_request_logs
-        WHERE application_id = {applicationId:UUID}
-          AND ({hasKeyword:UInt8} = 0 OR path ILIKE {keyword:String})
-      `,
-      query_params: {
-        applicationId: query.applicationId,
-        hasKeyword: query.keyword ? 1 : 0,
-        keyword,
-      },
-      format: "JSONEachRow",
-    });
-    const countRows = (await countResult.json()) as Array<{ total: string }>;
-    const total = parseInt(countRows[0]?.total ?? "0", 10);
-
-    const dataResult = await this.clickhouse.query({
-      query: `
-        SELECT
-          application_id, request_id, route, path, method, status_code,
-          request_at, response_at, duration_ms, env, instance_id, app_version,
-          ip, user_agent, ingested_at
-        FROM backend_monitor_request_logs
-        WHERE application_id = {applicationId:UUID}
-          AND ({hasKeyword:UInt8} = 0 OR path ILIKE {keyword:String})
-        ORDER BY ${safeField} ${safeOrder}
-        LIMIT {limit:UInt32} OFFSET {offset:UInt32}
-      `,
-      query_params: {
-        applicationId: query.applicationId,
-        hasKeyword: query.keyword ? 1 : 0,
-        keyword,
-        limit: pageSize,
-        offset: page * pageSize,
-      },
-      format: "JSONEachRow",
-    });
-    const records = (await dataResult.json()) as RequestLogRow[];
-
-    return {
-      records,
-      pagination: { page, pageSize, countOfCurrentPage: records.length, countOfTotal: total },
-    };
+    return this.queryLogs<RequestLogRow>(query, REQUEST_LOG_QUERY);
   }
 
   /** Queries paginated error logs. All values are bound as query parameters. */
@@ -271,25 +247,34 @@ export class BackendMonitorService {
     records: ErrorLogRow[];
     pagination: { page: number; pageSize: number; countOfCurrentPage: number; countOfTotal: number };
   }> {
-    const safeField = ALLOWED_ERROR_SORT_FIELDS.has(query.sortField ?? "") ? query.sortField! : "occurred_at";
+    return this.queryLogs<ErrorLogRow>(query, ERROR_LOG_QUERY);
+  }
+
+  private async queryLogs<T>(
+    query: ListBackendMonitorRequestLogsRequestDto | ListBackendMonitorErrorLogsRequestDto,
+    spec: LogQuerySpec,
+  ): Promise<{
+    records: T[];
+    pagination: { page: number; pageSize: number; countOfCurrentPage: number; countOfTotal: number };
+  }> {
+    const safeField = spec.allowedSortFields.has(query.sortField ?? "") ? query.sortField! : spec.defaultSortField;
     const safeOrder = orderDirection(query.sortOrder);
     const keyword = query.keyword ? `%${query.keyword}%` : "%";
     const { page = 0, pageSize = 20 } = query;
+    const queryParams = {
+      applicationId: query.applicationId,
+      hasKeyword: query.keyword ? 1 : 0,
+      keyword,
+    };
 
     const countResult = await this.clickhouse.query({
       query: `
         SELECT count() AS total
-        FROM backend_monitor_error_logs
+        FROM ${spec.table}
         WHERE application_id = {applicationId:UUID}
-          AND ({hasKeyword:UInt8} = 0
-               OR message ILIKE {keyword:String}
-               OR path ILIKE {keyword:String})
+          AND ({hasKeyword:UInt8} = 0 OR ${spec.keywordPredicate})
       `,
-      query_params: {
-        applicationId: query.applicationId,
-        hasKeyword: query.keyword ? 1 : 0,
-        keyword,
-      },
+      query_params: queryParams,
       format: "JSONEachRow",
     });
     const countRows = (await countResult.json()) as Array<{ total: string }>;
@@ -297,28 +282,17 @@ export class BackendMonitorService {
 
     const dataResult = await this.clickhouse.query({
       query: `
-        SELECT
-          application_id, request_id, fingerprint, type, message, stack,
-          route, path, method, status_code, env, instance_id, app_version,
-          ip, user_agent, occurred_at, ingested_at
-        FROM backend_monitor_error_logs
+        SELECT ${spec.selectColumns}
+        FROM ${spec.table}
         WHERE application_id = {applicationId:UUID}
-          AND ({hasKeyword:UInt8} = 0
-               OR message ILIKE {keyword:String}
-               OR path ILIKE {keyword:String})
+          AND ({hasKeyword:UInt8} = 0 OR ${spec.keywordPredicate})
         ORDER BY ${safeField} ${safeOrder}
         LIMIT {limit:UInt32} OFFSET {offset:UInt32}
       `,
-      query_params: {
-        applicationId: query.applicationId,
-        hasKeyword: query.keyword ? 1 : 0,
-        keyword,
-        limit: pageSize,
-        offset: page * pageSize,
-      },
+      query_params: { ...queryParams, limit: pageSize, offset: page * pageSize },
       format: "JSONEachRow",
     });
-    const records = (await dataResult.json()) as ErrorLogRow[];
+    const records = (await dataResult.json()) as T[];
 
     return {
       records,

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { composeCoverageStats, validateCoverageStats } from "@modules/evaluation/evaluation-invariants";
 import type { EvaluationEvidenceItem, EvaluationSubjectRef } from "@modules/evaluation/ports/evaluation.contracts";
 import type { JudgmentInput } from "@modules/evaluation/ports/judgment.port";
 
@@ -200,14 +201,13 @@ test("compliant HTML and TLS observations produce no findings", async () => {
   assert.deepEqual(judgment.evaluatedRefs, ["http:html", "tls:origin"]);
 });
 
-test("a missing api.session observation hides the API criteria and lands in skipped", async () => {
+test("a missing api.session observation hides the API criteria without duplicating the collector skip", async () => {
   const judgment = await new SecurityEvaluationWebPostureJudgment().judge(judgmentInput({ html: httpObservation() }));
   const keys = judgment.findings.map((finding) => finding.criterionKey);
 
   assert.equal(keys.includes(SECURITY_EVALUATION_WEB_POSTURE_CRITERION_XCTO_API), false);
   assert.equal(keys.includes(SECURITY_EVALUATION_WEB_POSTURE_CRITERION_X_POWERED_BY_API), false);
-  assert.equal(judgment.skipped?.total, 1);
-  assert.deepEqual(judgment.skipped?.items, ["http:api.session"]);
+  assert.equal(judgment.skipped, undefined);
 });
 
 test("the api.session observation adds its own header criteria", async () => {
@@ -340,6 +340,21 @@ test("a missing api.session role is reported in the skipped bucket", async () =>
     note: "api.session path role is not configured; API header criteria were skipped.",
     items: ["http:api.session"],
   });
+
+  const judgment = await new SecurityEvaluationWebPostureJudgment().judge({
+    ...judgmentInput({}),
+    evidence: collection.items,
+  });
+  const coverage = composeCoverageStats({
+    items: collection.items,
+    evaluatedRefs: judgment.evaluatedRefs,
+    declaredUnlinked: collection.declaredUnlinked,
+    skippedBuckets: [collection.skipped, judgment.skipped],
+  });
+  assert.deepEqual(coverage.problems, []);
+  assert.deepEqual(validateCoverageStats(coverage.stats, new Set(collection.items.map((item) => item.id))), []);
+  assert.equal(coverage.stats.skipped.total, 1);
+  assert.deepEqual(coverage.stats.skipped.bySource, { "web-origin": 1 });
 });
 
 test("a configured api.session role adds one HTTP observation and no skip", async () => {

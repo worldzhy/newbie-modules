@@ -1,8 +1,9 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
-import { Installation, InstallationKind } from "@generated/prisma/client";
+import { Installation, InstallationKind, Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
-import { AuditLogService } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditLogService } from "@modules/audit/audit-log.service";
 import { InstallationCredentialService } from "@modules/security/installation/installation-credential.service";
+import { touchInstallationLiveness } from "@modules/security/installation/installation-liveness";
 import { InstallationPresence, isInstallationOnline } from "@modules/security/installation/installation-presence";
 
 /** Requested interval between client pings; echoed back in the ping response. */
@@ -13,8 +14,14 @@ export const ONLINE_THRESHOLD_SECONDS = PING_INTERVAL_SECONDS * 3;
 
 const ONLINE_THRESHOLD_MILLISECONDS = ONLINE_THRESHOLD_SECONDS * 1000;
 
-/** Audit resource type for installation credential events. */
-const AUDIT_RESOURCE_TYPE = "heartbeat-installation";
+/** Verb each installation event reports in the audit `action` column. */
+const INSTALLATION_AUDIT_ACTIONS = {
+  "heartbeat.installation.created": AuditAction.CREATE,
+  "heartbeat.installation.token_rotated": AuditAction.ROTATE,
+  "heartbeat.installation.revoked": AuditAction.REVOKE,
+} as const;
+
+type InstallationAuditEventName = keyof typeof INSTALLATION_AUDIT_ACTIONS;
 
 /** Runtime facts stored per installation (module/heartbeat). */
 interface HeartbeatFacts {
@@ -202,14 +209,7 @@ export class HeartbeatInstallationService {
    * exactly once, lastSeenAt always advances, runtime facts refresh when sent.
    */
   async recordPing(installationId: string, facts: HeartbeatFacts): Promise<void> {
-    const now = new Date();
-    await this.prisma.$executeRaw`
-      UPDATE "module/security"."Installation"
-      SET "firstSeenAt" = COALESCE("firstSeenAt", ${now}),
-          "lastSeenAt" = ${now},
-          "updatedAt" = ${now}
-      WHERE "id" = ${installationId}
-    `;
+    await touchInstallationLiveness(this.prisma, installationId);
     await this.prisma.heartbeatAgentState.upsert({
       where: { installationId },
       create: {
@@ -239,10 +239,7 @@ export class HeartbeatInstallationService {
   }
 
   private toView(installation: Installation, facts: HeartbeatFacts | null): HeartbeatInstallationView {
-    const online =
-      !installation.revokedAt &&
-      installation.lastSeenAt != null &&
-      Date.now() - installation.lastSeenAt.getTime() <= ONLINE_THRESHOLD_MILLISECONDS;
+    const online = !installation.revokedAt && isInstallationOnline(installation.lastSeenAt, ONLINE_THRESHOLD_SECONDS);
     return {
       id: installation.id,
       label: installation.label,
@@ -259,14 +256,15 @@ export class HeartbeatInstallationService {
   }
 
   private async recordAudit(
-    action: string,
-    resourceId: string,
+    event: InstallationAuditEventName,
+    installationId: string,
     actor?: string,
     detail?: Record<string, unknown>,
   ): Promise<void> {
-    await this.auditLogService.record(action, {
-      resourceType: AUDIT_RESOURCE_TYPE,
-      resourceId,
+    await this.auditLogService.record(event, {
+      action: INSTALLATION_AUDIT_ACTIONS[event],
+      resourceType: Prisma.ModelName.Installation,
+      resourceId: installationId,
       actorId: actor ?? null,
       actorType: actor ? "user" : "system",
       detail,

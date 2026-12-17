@@ -1,4 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
 import { createHash } from "node:crypto";
 import { RedisService } from "@modules/redis/redis.service";
 
@@ -301,9 +302,7 @@ export class InstallationReceiptsService {
     if (this.degradedWarned) return;
     this.degradedWarned = true;
     this.logger.warn(
-      `Installation receipts are unavailable; counts are dropped until Redis recovers: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+      `Installation receipts are unavailable; counts are dropped until Redis recovers: ${getErrorMessage(error)}`,
     );
   }
 

@@ -4,6 +4,7 @@ import { TwoFactorModule } from "@modules/account/modules/two-factor/two-factor.
 import { LoginByApprovedSubnetController } from "./login-by-approved-subnet.controller";
 import { LoginByGoogleController } from "./login-by-google.controller";
 import { LoginByLarkController } from "./login-by-lark.controller";
+import { LoginByNightwatchController } from "./login-by-nightwatch.controller";
 import { LoginByPasswordController } from "./login-by-password.controller";
 import { LoginByTotpController } from "./login-by-totp.controller";
 import { LoginByVerificationCodeController } from "./login-by-verificationcode.controller";
@@ -16,6 +17,7 @@ import { WechatAuthController } from "./wechat/auth.controller";
 import { AuthService } from "./auth.service";
 import { WechatAuthService } from "./wechat/auth.service";
 import { LarkAuthService } from "./lark/lark-auth.service";
+import { NightwatchAuthService } from "./nightwatch/nightwatch-auth.service";
 
 // Login-flow passport strategies. They live in account (not in the security
 // foundation module) because they orchestrate account data: users, sessions,
@@ -32,6 +34,7 @@ import { GoogleStrategy } from "./strategies/google.strategy";
     LoginByApprovedSubnetController,
     LoginByGoogleController,
     LoginByLarkController,
+    LoginByNightwatchController,
     LoginByPasswordController,
     LoginByTotpController,
     LoginByVerificationCodeController,
@@ -45,11 +48,12 @@ import { GoogleStrategy } from "./strategies/google.strategy";
     AuthService,
     WechatAuthService,
     LarkAuthService,
+    NightwatchAuthService,
     PasswordStrategy,
     VerificationCodeStrategy,
     RefreshTokenStrategy,
     GoogleStrategy,
   ],
-  exports: [AuthService, WechatAuthService, LarkAuthService],
+  exports: [AuthService, WechatAuthService, LarkAuthService, NightwatchAuthService],
 })
 export class AuthModule {}

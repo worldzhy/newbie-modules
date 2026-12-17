@@ -124,7 +124,7 @@ export class PenetrationTestingJudgmentService implements JudgmentPort {
         severity,
         title: `Controlled destructive impact confirmed by ${before.playbookId}`,
         detail:
-          "The approved playbook changed the disposable test object and cleaned up successfully. " +
+          "The configured playbook changed the disposable test object and cleaned up successfully. " +
           "This proves business impact; it does not raise the underlying finding's severity (E3).",
         evidenceRefs: ["action:before", "action:after", "action:cleanup"],
         metadata: {

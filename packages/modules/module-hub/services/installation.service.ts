@@ -1,8 +1,9 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { Installation, InstallationKind, Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
-import { AuditLogService } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditLogService } from "@modules/audit/audit-log.service";
 import { InstallationCredentialService } from "@modules/security/installation/installation-credential.service";
+import { touchInstallationLiveness } from "@modules/security/installation/installation-liveness";
 import {
   DEFAULT_INSTALLATION_ONLINE_THRESHOLD_SECONDS,
   InstallationPresence,
@@ -16,8 +17,6 @@ export const REPORT_INTERVAL_SECONDS = 60;
 /** Three missed 60s intervals marks an installation offline (design §4.2). */
 export const ONLINE_THRESHOLD_SECONDS = DEFAULT_INSTALLATION_ONLINE_THRESHOLD_SECONDS;
 
-const ONLINE_THRESHOLD_MILLISECONDS = ONLINE_THRESHOLD_SECONDS * 1000;
-
 /**
  * Module-hub audit events that are NOT part of the shared credential
  * lifecycle (ADR-019). Credential events (enroll/rotate/revoke) follow the
@@ -27,8 +26,14 @@ export const ModuleHubAuditEvent = {
   INSTALLATION_TARGET_SPEC: "installation.target-spec",
 } as const;
 
-/** Resource type for installation-scoped audit rows. */
-const AUDIT_RESOURCE_TYPE = "module-hub-installation";
+/** Verb each installation event reports in the audit `action` column. */
+const INSTALLATION_AUDIT_ACTIONS = {
+  "module-hub.installation.created": AuditAction.CREATE,
+  "module-hub.installation.token_rotated": AuditAction.ROTATE,
+  "module-hub.installation.revoked": AuditAction.REVOKE,
+} as const;
+
+type InstallationAuditEventName = keyof typeof INSTALLATION_AUDIT_ACTIONS;
 
 /** Facts stored per installation (module/module-hub). */
 interface ModuleHubFacts {
@@ -371,7 +376,8 @@ export class ModuleHubInstallationService {
       update: { targetSpec },
     });
     await this.auditLogService.record(ModuleHubAuditEvent.INSTALLATION_TARGET_SPEC, {
-      resourceType: AUDIT_RESOURCE_TYPE,
+      action: AuditAction.UPDATE,
+      resourceType: Prisma.ModelName.Installation,
       resourceId: id,
       actorType: "host",
       actorId: actor ?? null,
@@ -445,23 +451,12 @@ export class ModuleHubInstallationService {
       registrySourceCommit?: string;
     },
   ) {
-    const now = new Date();
     if (facts.kind === "ping") {
-      await this.prisma.$executeRaw`
-        UPDATE "module/security"."Installation"
-        SET "lastSeenAt" = ${now}, "updatedAt" = ${now}
-        WHERE "id" = ${id}
-      `;
+      await touchInstallationLiveness(this.prisma, id, { initializeFirstSeen: false });
       return;
     }
     // kind === "full": advance liveness, then refresh the fact row.
-    await this.prisma.$executeRaw`
-      UPDATE "module/security"."Installation"
-      SET "firstSeenAt" = COALESCE("firstSeenAt", ${now}),
-          "lastSeenAt" = ${now},
-          "updatedAt" = ${now}
-      WHERE "id" = ${id}
-    `;
+    await touchInstallationLiveness(this.prisma, id);
     const modules = facts.modules ? await this.withPinCommitDates(facts.modules) : undefined;
     await this.prisma.moduleHubAgentState.upsert({
       where: { installationId: id },
@@ -500,10 +495,7 @@ export class ModuleHubInstallationService {
   }
 
   private toView(installation: Installation, facts: ModuleHubFacts | null): ModuleHubInstallationView {
-    const online =
-      !installation.revokedAt &&
-      installation.lastSeenAt != null &&
-      Date.now() - installation.lastSeenAt.getTime() <= ONLINE_THRESHOLD_MILLISECONDS;
+    const online = !installation.revokedAt && isInstallationOnline(installation.lastSeenAt, ONLINE_THRESHOLD_SECONDS);
     return {
       id: installation.id,
       label: installation.label,
@@ -526,14 +518,15 @@ export class ModuleHubInstallationService {
   }
 
   private async recordAudit(
-    action: string,
-    resourceId: string,
+    event: InstallationAuditEventName,
+    installationId: string,
     actor?: string,
     detail?: Record<string, unknown>,
   ): Promise<void> {
-    await this.auditLogService.record(action, {
-      resourceType: AUDIT_RESOURCE_TYPE,
-      resourceId,
+    await this.auditLogService.record(event, {
+      action: INSTALLATION_AUDIT_ACTIONS[event],
+      resourceType: Prisma.ModelName.Installation,
+      resourceId: installationId,
       actorId: actor ?? null,
       actorType: actor ? "user" : "system",
       detail,

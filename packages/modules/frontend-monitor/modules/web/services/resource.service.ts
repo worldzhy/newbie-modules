@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { FrontendMonitorModelsService } from "../../../models/mongo/frontend-monitor-models.service";
 import { func } from "../../../shared/utils";
 import { FRONTEND_MONITOR_CONFIG } from "../../../shared/frontend-monitor-config";
+import { mongoPaginationStages } from "../../../shared/mongo-query.util";
 
 @Injectable()
 export class ResourceService {
@@ -21,12 +22,7 @@ export class ResourceService {
     const count = await this.models.WebResource(appKey).count(match).read("secondaryPreferred").exec();
     const dataList = await this.models
       .WebResource(appKey)
-      .aggregate([
-        { $match: match },
-        { $sort: { createTime: -1 } },
-        { $skip: (Number(pageNo) - 1) * Number(pageSize) },
-        { $limit: Number(pageSize) },
-      ])
+      .aggregate([{ $match: match }, { $sort: { createTime: -1 } }, ...mongoPaginationStages(pageNo, pageSize)])
       .read("secondaryPreferred")
       .exec();
     return { dataList, totalNum: count, pageNo: Number(pageNo) };
@@ -68,8 +64,7 @@ export class ResourceService {
             bodySize: { $avg: "$bodySize" },
           },
         },
-        { $skip: (Number(pageNo) - 1) * Number(pageSize) },
-        { $limit: Number(pageSize) },
+        ...mongoPaginationStages(pageNo, pageSize),
         { $sort: { count: -1 } },
       ])
       .read("secondaryPreferred")
@@ -104,12 +99,7 @@ export class ResourceService {
     const count = await this.models.WebResource(appKey).count(match).read("secondaryPreferred").exec();
     const dataList = await this.models
       .WebResource(appKey)
-      .aggregate([
-        { $match: match },
-        { $sort: { createTime: -1 } },
-        { $skip: (Number(pageNo) - 1) * Number(pageSize) },
-        { $limit: Number(pageSize) },
-      ])
+      .aggregate([{ $match: match }, { $sort: { createTime: -1 } }, ...mongoPaginationStages(pageNo, pageSize)])
       .read("secondaryPreferred")
       .exec();
     return { dataList, totalNum: count, pageNo: Number(pageNo) };

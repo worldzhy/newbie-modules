@@ -7,7 +7,7 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { User, UserStatus } from "@generated/prisma/client";
+import { Prisma, User, UserStatus } from "@generated/prisma/client";
 import { Response } from "express";
 import {
   EMAIL_USER_CONFLICT,
@@ -24,7 +24,7 @@ import { GeolocationService } from "@modules/audit/helpers/geolocation.service";
 import { ApprovedSubnetService } from "@modules/account/modules/approved-subnet/approved-subnet.service";
 import { TwoFactorService } from "@modules/account/modules/two-factor/two-factor.service";
 import { IssuedLoginSession, LoginResult } from "@modules/account/account.interface";
-import { AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
 import { recordLoginFailure } from "./login-audit";
 import { inactiveAccountError } from "./inactive-account";
 import { SessionService } from "@modules/account/modules/session/session.service";
@@ -173,14 +173,24 @@ export class AuthService {
     // do not lock out a user who finally authenticated successfully.
     await this.limitLoginByUserService.delete(params.userId);
 
-    // [step 4] Set the refresh token cookie for browser clients.
+    // [step 4] Set the refresh token cookie for browser clients, plus a
+    // short-lived access-token cookie. The latter lets a top-level browser
+    // redirect (e.g. to `/oauth/authorize` for third-party desktop clients
+    // such as ledger) authenticate without JS reading the body token and
+    // attaching an Authorization header. The body still returns both tokens
+    // unchanged for SPA / API consumers.
     if (params.response) {
       this.cookieService.set(params.response, this.cookieService.generateForRefreshToken(session.refreshToken));
+      this.cookieService.set(params.response, this.cookieService.generateForAccessToken(session.accessToken));
     }
 
     // [step 5] Record the login.
     await this.auditLogService.record(AuditEvent.LOGIN, {
       actorId: params.userId,
+      action: AuditAction.LOGIN,
+      // A successful login acts on the session it just minted.
+      resourceType: Prisma.ModelName.Session,
+      resourceId: String(session.id),
       ipAddress: params.ipAddress,
       userAgent: params.userAgent,
     });
@@ -271,6 +281,9 @@ export class AuthService {
     await this.approvedSubnetService.approveNewSubnet(user.id, params.ipAddress);
     await this.auditLogService.record(AuditEvent.SIGNUP, {
       actorId: user.id,
+      action: AuditAction.CREATE,
+      resourceType: Prisma.ModelName.User,
+      resourceId: user.id,
       ipAddress: params.ipAddress,
     });
     return expose(user);
@@ -282,6 +295,13 @@ export class AuthService {
 
     // [step 2] Set refresh token in cookie.
     this.cookieService.set(params.response, this.cookieService.generateForRefreshToken(session.refreshToken));
+
+    // [step 2b] Keep the short-lived access_token cookie fresh across refreshes.
+    // It is set once at login and never rotated by the SPA's header-based
+    // refreshes, so without this it expires after one access-token lifetime and
+    // a later top-level browser navigation to /oauth/authorize carries no
+    // identity (ADR-084). SameSite=Lax so it rides the top-level redirect.
+    this.cookieService.set(params.response, this.cookieService.generateForAccessToken(session.accessToken));
 
     // [step 3] Return access token.
     const accessTokenInfo = this.tokenService.verifyUserAccessToken(session.accessToken);

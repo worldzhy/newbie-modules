@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   parseManifestDependencies,
   parsePackageLock,
+  parsePnpmLock,
   parseYarnLock,
 } from "./judgment/dependency/security-evaluation-lockfile";
 
@@ -60,6 +61,57 @@ describe("parsePackageLock", () => {
 
   it("rejects malformed JSON rather than returning an empty set", () => {
     assert.throws(() => parsePackageLock("{ not json"));
+  });
+});
+
+describe("parsePnpmLock", () => {
+  it("resolves scoped packages and peer contexts without duplicating package versions", () => {
+    const packages = parsePnpmLock(
+      `lockfileVersion: '9.0'
+packages:
+  lodash@4.17.20: {}
+  '@types/node@22.10.2': {}
+snapshots:
+  lodash@4.17.20: {}
+  '@types/node@22.10.2': {}
+  react-dom@19.2.4(react@19.2.4): {}
+  react@19.2.4: {}
+`,
+      new Set(["@types/node"]),
+    );
+
+    assert.deepEqual(packages, [
+      { name: "lodash", version: "4.17.20", dev: false },
+      { name: "@types/node", version: "22.10.2", dev: true },
+      { name: "react-dom", version: "19.2.4", dev: false },
+      { name: "react", version: "19.2.4", dev: false },
+    ]);
+  });
+
+  it("uses the explicit dev flag from older pnpm lockfiles", () => {
+    const packages = parsePnpmLock(`lockfileVersion: '6.0'
+packages:
+  /typescript@5.9.3:
+    dev: true
+`);
+
+    assert.deepEqual(packages, [{ name: "typescript", version: "5.9.3", dev: true }]);
+  });
+
+  it("skips entries without an exact registry version", () => {
+    const packages = parsePnpmLock(`snapshots:
+  local-package@link:../local-package: {}
+`);
+
+    assert.deepEqual(packages, []);
+  });
+
+  it("rejects a lockfile without packages or snapshots", () => {
+    assert.throws(() => parsePnpmLock("lockfileVersion: '9.0'\nimporters: {}\n"), /packages or snapshots map required/);
+  });
+
+  it("rejects malformed YAML rather than returning an empty set", () => {
+    assert.throws(() => parsePnpmLock("packages: ["));
   });
 });
 

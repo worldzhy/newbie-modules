@@ -3,12 +3,9 @@ import { EvaluationFindingStatus, Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 
 import {
-  SECURITY_EVALUATION_ASSET_STALE_AFTER_DAYS,
   SECURITY_EVALUATION_REPORT_SEVERITY_TREND_DAYS,
   SECURITY_EVALUATION_REPORT_TREND_WEEKS,
   SECURITY_EVALUATION_SUBJECT_KIND_AWS_ACCOUNT,
-  SECURITY_EVALUATION_SUBJECT_KIND_REPOSITORY,
-  SECURITY_EVALUATION_SUBJECT_KIND_WEB_ORIGIN,
   SECURITY_EVALUATION_SUBJECT_KINDS,
 } from "../security-evaluation.constants";
 import { deriveUrgencyRank, type SecurityEvaluationUrgency } from "../judgment/security-evaluation-urgency";
@@ -50,8 +47,6 @@ export interface SecurityEvaluationReport {
   generatedAt: Date;
   assets: {
     total: number;
-    stale: number;
-    lastObservedAt: Date | null;
   };
   coverage: {
     evaluated: number;
@@ -149,24 +144,7 @@ export class SecurityEvaluationReportService {
       (subject) => subject.kind === SECURITY_EVALUATION_SUBJECT_KIND_AWS_ACCOUNT && !subject.credentialRef,
     ).length;
     const now = new Date();
-    const staleBefore = new Date(now.getTime() - SECURITY_EVALUATION_ASSET_STALE_AFTER_DAYS * DAY_MS);
-
-    // "Observed recently" is no longer a column on an asset row (ADR-068 D7):
-    // a subject counts as observed when at least one knowledge item of its kind
-    // was collected after `staleBefore` — repository → npm packages,
-    // aws-account → config items, web-origin → its verification record. The
-    // aggregation runs in the database (R5-P2-06) so cost is bounded by subject
-    // count, not item count.
-    const observedAtBySubject = await this.observedAtBySubject(subjects);
-    let assetTotal = 0;
-    let assetStale = 0;
-    let lastObservedAt: Date | null = null;
-    for (const subject of subjects) {
-      assetTotal += 1;
-      const observedAt = observedAtBySubject.get(subject.id) ?? null;
-      if (!observedAt || observedAt < staleBefore) assetStale += 1;
-      if (observedAt && (!lastObservedAt || observedAt > lastObservedAt)) lastObservedAt = observedAt;
-    }
+    const assetTotal = subjects.length;
 
     const latestResults = await this.latestResultsBySubject(subjectIds);
     const coverage = {
@@ -194,8 +172,6 @@ export class SecurityEvaluationReportService {
       generatedAt: now,
       assets: {
         total: assetTotal,
-        stale: assetStale,
-        lastObservedAt,
       },
       coverage,
       findings,
@@ -230,52 +206,6 @@ export class SecurityEvaluationReportService {
       latest.set(result.subjectId, byAxis);
     }
     return latest;
-  }
-
-  /**
-   * Latest observation time per subject, derived from the subject-scoped
-   * knowledge tables (ADR-068 D7). A subject with no items at all has never
-   * been observed and is absent from the map.
-   */
-  private async observedAtBySubject(subjects: readonly { id: string; kind: string }[]): Promise<Map<string, Date>> {
-    const observedAt = new Map<string, Date>();
-    const record = (subjectId: string, at: Date | null | undefined) => {
-      if (!at) return;
-      const current = observedAt.get(subjectId);
-      if (!current || at > current) observedAt.set(subjectId, at);
-    };
-    const idsOfKind = (kind: string) =>
-      subjects.filter((subject) => subject.kind === kind).map((subject) => subject.id);
-    const repositoryIds = idsOfKind(SECURITY_EVALUATION_SUBJECT_KIND_REPOSITORY);
-    const awsAccountIds = idsOfKind(SECURITY_EVALUATION_SUBJECT_KIND_AWS_ACCOUNT);
-    const webOriginIds = idsOfKind(SECURITY_EVALUATION_SUBJECT_KIND_WEB_ORIGIN);
-
-    const [npm, awsConfig, webOrigins] = await Promise.all([
-      repositoryIds.length
-        ? this.prisma.securityEvaluationNpmPackageKnowledgeItem.groupBy({
-            by: ["subjectId"],
-            where: { subjectId: { in: repositoryIds } },
-            _max: { observedAt: true },
-          })
-        : Promise.resolve([]),
-      awsAccountIds.length
-        ? this.prisma.securityEvaluationAwsConfigKnowledgeItem.groupBy({
-            by: ["subjectId"],
-            where: { subjectId: { in: awsAccountIds } },
-            _max: { observedAt: true },
-          })
-        : Promise.resolve([]),
-      webOriginIds.length
-        ? this.prisma.securityEvaluationWebOrigin.findMany({
-            where: { subjectId: { in: webOriginIds } },
-            select: { subjectId: true, lastVerifiedAt: true, createdAt: true },
-          })
-        : Promise.resolve([]),
-    ]);
-    for (const row of npm) record(row.subjectId, row._max.observedAt);
-    for (const row of awsConfig) record(row.subjectId, row._max.observedAt);
-    for (const row of webOrigins) record(row.subjectId, row.lastVerifiedAt ?? row.createdAt);
-    return observedAt;
   }
 
   private async findingSummary(subjectIds: readonly string[]) {

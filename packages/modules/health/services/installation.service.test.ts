@@ -7,9 +7,9 @@ import { ONLINE_THRESHOLD_SECONDS } from "./installation.service";
 
 /**
  * Health asks its controllers to snapshot every 30s, so three missed intervals
- * is 90s (ADR-019). The window is owned here; the shared presence helper must
- * not be consulted for it (round 27, P2-3 moved this out of the security
- * package). Since ADR-078 presence is read from the shared `Installation` row's
+ * is 90s (ADR-019). The window is owned here and passed explicitly to the
+ * shared presence helper at every call site. Since ADR-078 presence is read
+ * from the shared `Installation` row's
  * `lastSeenAt`, while the derived health state still reads `lastSnapshotAt`.
  */
 const SERVICE_SOURCE = readFileSync(join(__dirname, "installation.service.ts"), "utf8");

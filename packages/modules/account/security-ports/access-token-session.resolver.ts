@@ -21,8 +21,9 @@ export class AccountAccessTokenSessionResolver implements AccessTokenSessionReso
   async resolve(sessionId: number): Promise<ResolvedAccessTokenSession> {
     const session = await this.prisma.session.findUnique({
       where: { id: sessionId },
-      select: {
-        id: true,
+      // Include the host's generated scalar shape rather than naming optional
+      // OAuth columns that do not exist when the oauth module is not installed.
+      include: {
         user: {
           select: {
             id: true,
@@ -47,6 +48,15 @@ export class AccountAccessTokenSessionResolver implements AccessTokenSessionReso
     }
 
     const roles = session.user.roles.map((ur) => ur.role.name);
-    return { userId: session.user.id, sessionId: session.id, roles };
+    const oauthScope = "oauthScope" in session && typeof session.oauthScope === "string" ? session.oauthScope : null;
+    const oauthClientId =
+      "oauthClientId" in session && typeof session.oauthClientId === "string" ? session.oauthClientId : null;
+    return {
+      userId: session.user.id,
+      sessionId: session.id,
+      roles,
+      oauthScope,
+      oauthClientId,
+    };
   }
 }

@@ -8,12 +8,12 @@ import {
   IsEnum,
   IsIn,
   IsInt,
-  IsISO8601,
   IsNotEmpty,
   IsObject,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -21,15 +21,17 @@ import {
 } from "class-validator";
 import { EvaluationFindingSeverity, EvaluationFindingStatus, EvaluationRunStatus } from "@generated/prisma/client";
 import { CommonListRequestDto, CommonListResponseDto } from "@devbie/newbie/common.dto";
+import { EVALUATION_SUBJECT_CODE_PATTERN } from "@modules/evaluation/ports/evaluation.contracts";
 
 import {
-  PENETRATION_TESTING_AUTHORIZATION_STATUSES,
   PENETRATION_TESTING_ENVIRONMENTS,
+  PENETRATION_TESTING_EXECUTION_OUTCOMES,
   PENETRATION_TESTING_LEVELS,
   PENETRATION_TESTING_PATH_ROLES,
   PENETRATION_TESTING_TEST_OBJECT_KINDS,
   PENETRATION_TESTING_VERIFICATION_METHODS,
   type PenetrationTestingEnvironment,
+  type PenetrationTestingExecutionOutcome,
   type PenetrationTestingLevel,
   type PenetrationTestingTestObjectKind,
 } from "./penetration-testing.constants";
@@ -42,12 +44,6 @@ export class PenetrationTestingTargetParamsDto {
   @ApiProperty({ type: String, format: "uuid" })
   @IsUUID()
   subjectId!: string;
-}
-
-export class PenetrationTestingAuthorizationParamsDto {
-  @ApiProperty({ type: String, format: "uuid" })
-  @IsUUID()
-  id!: string;
 }
 
 export class PenetrationTestingTestObjectParamsDto {
@@ -80,6 +76,18 @@ export class CreatePenetrationTestingTargetRequestDto {
   @IsString()
   @MaxLength(255)
   label?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Human-reference code prefixed to this target finding numbers (ADR-081), 2-4 characters of A-Z or 0-9, e.g. "XYZ" for XYZ-2. Globally unique; omit to leave it unassigned.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  @Matches(EVALUATION_SUBJECT_CODE_PATTERN, {
+    message: "code must be 2-4 characters of A-Z or 0-9 (example: XYZ)",
+  })
+  code?: string;
 
   @ApiProperty({ enum: PENETRATION_TESTING_ENVIRONMENTS, description: "L4 is admitted only in NON_PRODUCTION" })
   @Type(() => String)
@@ -117,6 +125,17 @@ export class UpdatePenetrationTestingTargetRequestDto {
   @MaxLength(255)
   label?: string;
 
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      "Human-reference code prefixed to finding numbers (ADR-081), 2-4 characters of A-Z or 0-9; null or empty clears it. A code another subject holds is a 409.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  code?: string | null;
+
   @ApiPropertyOptional({ enum: PENETRATION_TESTING_ENVIRONMENTS })
   @IsOptional()
   @Type(() => String)
@@ -139,6 +158,12 @@ export class UpdatePenetrationTestingTargetRequestDto {
   @IsOptional()
   @IsObject()
   targetPaths?: Record<string, string>;
+}
+
+export class UpdatePenetrationTestingVerificationBypassRequestDto {
+  @ApiProperty({ description: "When true, runs are admitted without VERIFIED ownership proof (ADR-083)" })
+  @IsBoolean()
+  skipVerification!: boolean;
 }
 
 export class ListPenetrationTestingTargetsRequestDto {
@@ -174,6 +199,12 @@ export class PenetrationTestingTargetMaterialResponseDto {
   @ApiProperty() subjectId!: string;
   @ApiProperty() origin!: string;
   @ApiProperty() label!: string;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: "Human-reference code prefixed to this target's finding numbers; null when unassigned",
+  })
+  code?: string | null;
   @ApiProperty({ enum: PENETRATION_TESTING_ENVIRONMENTS }) environment!: PenetrationTestingEnvironment;
   @ApiProperty({ type: Number, isArray: true }) ports!: number[];
   @ApiProperty({ type: Object }) targetPaths!: Record<string, string>;
@@ -184,6 +215,8 @@ export class PenetrationTestingTargetMaterialResponseDto {
   @ApiPropertyOptional({ type: Date, nullable: true }) verifiedAt?: Date | null;
   @ApiPropertyOptional({ type: Date, nullable: true }) lastVerifiedAt?: Date | null;
   @ApiProperty() isActive!: boolean;
+  @ApiProperty({ description: "When true, runs are admitted without VERIFIED ownership proof (ADR-083)" })
+  skipVerification!: boolean;
 }
 
 export class PenetrationTestingTargetListResponseDto {
@@ -210,85 +243,41 @@ export class PenetrationTestingVerificationCheckResponseDto {
   @ApiProperty() consecutiveFailures!: number;
 }
 
-// --- Authorizations ------------------------------------------------------
+// --- Current configurations ----------------------------------------------
 
 /**
- * Absolute window an L4 action may run in. `start`/`end` are ISO-8601 instants
- * (a time of day alone cannot be ordered against the wall clock); `timezone`
- * is a label for operators.
+ * Daily window an L4 action may run in. `startTime`/`endTime` are wall-clock
+ * `HH:mm` values inside `timezone`; an end at or before the start crosses
+ * midnight, so the window repeats every day without being re-saved.
  */
 export class PenetrationTestingMaintenanceWindowDto {
-  @ApiProperty({ example: "2026-11-21T02:00:00+08:00", description: "Window start as an ISO-8601 instant" })
+  @ApiProperty({ example: "02:00", description: "Daily window start as HH:mm in the declared timezone" })
   @IsString()
-  @IsISO8601()
-  start!: string;
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: "startTime must be HH:mm" })
+  startTime!: string;
 
-  @ApiProperty({ example: "2026-11-21T04:00:00+08:00", description: "Window end as an ISO-8601 instant" })
+  @ApiProperty({ example: "04:00", description: "Daily window end as HH:mm; must differ from startTime" })
   @IsString()
-  @IsISO8601()
-  end!: string;
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: "endTime must be HH:mm" })
+  endTime!: string;
 
-  @ApiProperty({ example: "Asia/Shanghai" })
+  @ApiProperty({ example: "Asia/Shanghai", description: "IANA time zone identifier" })
   @IsString()
   @IsNotEmpty()
   @MaxLength(64)
   timezone!: string;
 }
 
-/** Written authorization request; the requester is taken from the session, never the body. */
-export class RequestPenetrationTestingAuthorizationRequestDto {
-  @ApiProperty({ type: String, format: "uuid" })
-  @IsUUID()
-  subjectId!: string;
-
-  @ApiProperty({ enum: PENETRATION_TESTING_LEVELS })
-  @Type(() => String)
-  @IsIn(PENETRATION_TESTING_LEVELS)
-  level!: PenetrationTestingLevel;
-
-  @ApiProperty({ description: "Reference to the signed rules-of-engagement document" })
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(512)
-  roeDocumentRef!: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(2_000)
-  scopeNote?: string;
-
-  @ApiPropertyOptional({ type: Date, description: "Defaults to now" })
-  @IsOptional()
-  @Type(() => Date)
-  @IsDate()
-  validFrom?: Date;
-
-  @ApiProperty({ type: Date })
-  @Type(() => Date)
-  @IsDate()
-  validUntil!: Date;
-
-  @ApiPropertyOptional({
+/** Replace the target's execution scope; every level shares the CIDR list. */
+export class SavePenetrationTestingScopeRequestDto {
+  @ApiProperty({
     type: String,
     isArray: true,
-    description: "Allowed target ranges; empty means public addresses only",
+    description: "Allowed target ranges for all levels; empty means public addresses only",
   })
-  @IsOptional()
   @IsArray()
   @IsString({ each: true })
-  allowedCidrs?: string[];
-
-  @ApiPropertyOptional({ type: String, format: "uuid", description: "L3 only" })
-  @IsOptional()
-  @IsUUID()
-  findingId?: string;
-
-  @ApiPropertyOptional({ description: "L3 only: the one attack class allowed" })
-  @IsOptional()
-  @IsString()
-  @MaxLength(64)
-  attackClass?: string;
+  allowedCidrs!: string[];
 
   @ApiPropertyOptional({ type: PenetrationTestingMaintenanceWindowDto, description: "L4 only" })
   @IsOptional()
@@ -297,54 +286,33 @@ export class RequestPenetrationTestingAuthorizationRequestDto {
   maintenanceWindow?: PenetrationTestingMaintenanceWindowDto;
 }
 
-export class RevokePenetrationTestingAuthorizationRequestDto {
-  @ApiProperty({ description: "Why the authorization is withdrawn; stored on the row" })
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(2_000)
-  reason!: string;
-}
-
-export class ListPenetrationTestingAuthorizationsRequestDto {
-  @ApiPropertyOptional({ type: String, format: "uuid" })
-  @IsOptional()
-  @IsUUID()
-  subjectId?: string;
-
-  @ApiPropertyOptional({ enum: PENETRATION_TESTING_LEVELS })
-  @IsOptional()
-  @Type(() => String)
-  @IsIn(PENETRATION_TESTING_LEVELS)
-  level?: PenetrationTestingLevel;
-
-  @ApiPropertyOptional({ enum: PENETRATION_TESTING_AUTHORIZATION_STATUSES })
-  @IsOptional()
-  @IsIn(PENETRATION_TESTING_AUTHORIZATION_STATUSES)
-  status?: string;
-}
-
-export class PenetrationTestingAuthorizationResponseDto {
+export class PenetrationTestingScopeResponseDto {
   @ApiProperty() id!: string;
   @ApiProperty() subjectId!: string;
-  @ApiProperty({ enum: PENETRATION_TESTING_LEVELS }) level!: PenetrationTestingLevel;
-  @ApiProperty({ enum: PENETRATION_TESTING_AUTHORIZATION_STATUSES }) status!: string;
-  @ApiProperty() roeDocumentRef!: string;
-  @ApiPropertyOptional({ type: String, nullable: true }) scopeNote?: string | null;
-  @ApiProperty() requestedBy!: string;
-  @ApiPropertyOptional({ type: String, nullable: true }) approvedBy?: string | null;
-  @ApiPropertyOptional({ type: Date, nullable: true }) approvedAt?: Date | null;
-  @ApiProperty({ type: Date }) validFrom!: Date;
-  @ApiProperty({ type: Date }) validUntil!: Date;
-  @ApiProperty({ type: String, isArray: true }) allowedCidrs!: string[];
-  @ApiPropertyOptional({ type: String, nullable: true }) findingId?: string | null;
-  @ApiPropertyOptional({ type: String, nullable: true }) attackClass?: string | null;
-  @ApiPropertyOptional({ type: PenetrationTestingMaintenanceWindowDto, nullable: true })
+  @ApiProperty({ type: String, isArray: true, description: "Allowed ranges shared by every level" })
+  allowedCidrs!: string[];
+  @ApiPropertyOptional({ type: PenetrationTestingMaintenanceWindowDto, nullable: true, description: "L4 only" })
   maintenanceWindow?: PenetrationTestingMaintenanceWindowDto | null;
+  @ApiProperty({ type: Date }) updatedAt!: Date;
 }
 
-export class PenetrationTestingAuthorizationListResponseDto {
-  @ApiProperty({ type: PenetrationTestingAuthorizationResponseDto, isArray: true })
-  authorizations!: PenetrationTestingAuthorizationResponseDto[];
+export class PenetrationTestingLevelReadinessResponseDto {
+  @ApiProperty({ enum: PENETRATION_TESTING_LEVELS }) level!: PenetrationTestingLevel;
+  @ApiProperty({ description: "Whether this level could dispatch a run right now" }) isReady!: boolean;
+  @ApiPropertyOptional({ type: String, description: "Gate reason when the level cannot dispatch", nullable: true })
+  issue?: string | null;
+}
+
+export class PenetrationTestingConfigurationResponseDto {
+  @ApiProperty({
+    type: PenetrationTestingScopeResponseDto,
+    nullable: true,
+    description: "Null until the scope is saved",
+  })
+  configuration!: PenetrationTestingScopeResponseDto | null;
+
+  @ApiProperty({ type: PenetrationTestingLevelReadinessResponseDto, isArray: true })
+  levels!: PenetrationTestingLevelReadinessResponseDto[];
 }
 
 // --- L4 test objects -----------------------------------------------------
@@ -368,7 +336,7 @@ export class CreatePenetrationTestingTestObjectRequestDto {
   @IsObject()
   cleanupLocator?: Record<string, unknown>;
 
-  @ApiProperty({ description: "Must be true before a second operator can approve it" })
+  @ApiProperty({ description: "Must be true before the object can be used by L4" })
   @IsBoolean()
   disposable!: boolean;
 
@@ -391,9 +359,7 @@ export class PenetrationTestingTestObjectResponseDto {
   @ApiProperty({ type: Object }) locator!: Record<string, unknown>;
   @ApiPropertyOptional({ type: Object, nullable: true }) cleanupLocator?: Record<string, unknown> | null;
   @ApiProperty() disposable!: boolean;
-  @ApiProperty() createdBy!: string;
-  @ApiPropertyOptional({ type: String, nullable: true }) approvedBy?: string | null;
-  @ApiPropertyOptional({ type: Date, nullable: true }) approvedAt?: Date | null;
+  @ApiProperty({ description: "Audit-only actor id" }) createdBy!: string;
   @ApiProperty({ type: Date }) expiresAt!: Date;
 }
 
@@ -420,20 +386,41 @@ export class PenetrationTestingPlaybookListResponseDto {
 // --- Runs ----------------------------------------------------------------
 
 /**
- * Trigger one run. The gate reloads the target, authorization and L4 test
- * object from the database, so `judgmentConfig` is intent only; it must carry
- * `standardKey` (one of the module's four keys), and for L4 `playbookId` plus
- * `testObjectId`.
+ * Dispatch one run from the target's saved execution scope plus the inputs of
+ * this level: L3 names the finding and attack class to prove, L4 names the
+ * playbook and disposable object to destroy (ADR-082).
  */
 export class StartPenetrationTestingRunRequestDto {
   @ApiProperty({ type: String, format: "uuid" })
   @IsUUID()
   subjectId!: string;
 
-  @ApiPropertyOptional({ type: Object, description: "Opaque per-run feature config (ADR-023)" })
+  @ApiProperty({ enum: PENETRATION_TESTING_LEVELS })
+  @Type(() => String)
+  @IsIn(PENETRATION_TESTING_LEVELS)
+  level!: PenetrationTestingLevel;
+
+  @ApiPropertyOptional({ type: String, format: "uuid", description: "L3 only: the finding to verify on this subject" })
   @IsOptional()
-  @IsObject()
-  judgmentConfig?: Record<string, unknown>;
+  @IsUUID()
+  findingId?: string;
+
+  @ApiPropertyOptional({ description: "L3 only: attack class from the playbook catalogue" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  attackClass?: string;
+
+  @ApiPropertyOptional({ description: "L4 only: fixed playbook id" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  playbookId?: string;
+
+  @ApiPropertyOptional({ type: String, format: "uuid", description: "L4 only: disposable object to destroy" })
+  @IsOptional()
+  @IsUUID()
+  testObjectId?: string;
 }
 
 export class PenetrationTestingRunAcceptedResponseDto {
@@ -462,14 +449,18 @@ export class PenetrationTestingRunResponseDto {
   @ApiProperty({ description: 'Criteria version label of the run, e.g. "v1"' }) ruleSetVersion!: string;
   @ApiProperty({ enum: EvaluationRunStatus }) status!: EvaluationRunStatus;
   @ApiPropertyOptional({ type: String, nullable: true }) requestedBy?: string | null;
-  @ApiPropertyOptional({ type: Object, nullable: true }) judgmentConfig?: object | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) configurationId?: string | null;
+  @ApiPropertyOptional({ type: Object, nullable: true }) configurationSnapshot?: object | null;
   @ApiPropertyOptional({ type: String, nullable: true }) failureReason?: string | null;
   @ApiPropertyOptional({ type: Date, nullable: true }) startedAt?: Date | null;
   @ApiPropertyOptional({ type: Date, nullable: true }) finishedAt?: Date | null;
   @ApiPropertyOptional({ type: Date, nullable: true }) createdAt?: Date | null;
 }
 
-export class ListPenetrationTestingRunsResponseDto extends CommonListResponseDto<PenetrationTestingRunResponseDto> {}
+export class ListPenetrationTestingRunsResponseDto extends CommonListResponseDto<PenetrationTestingRunResponseDto> {
+  @ApiProperty({ type: PenetrationTestingRunResponseDto, isArray: true })
+  declare records: PenetrationTestingRunResponseDto[];
+}
 
 // --- Findings / results (skeleton read models) ---------------------------
 
@@ -505,6 +496,17 @@ export class ListPenetrationTestingFindingsRequestDto extends CommonListRequestD
 export class PenetrationTestingFindingResponseDto {
   @ApiProperty() id!: string;
   @ApiProperty() subjectId!: string;
+  @ApiProperty({
+    description: "Per-subject running number of this finding (ADR-081); the client renders it as CODE-sequence",
+  })
+  sequence!: number;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      "Code of the subject this finding belongs to; null when it is unassigned, so the UI shows the sequence alone",
+  })
+  subjectCode?: string | null;
   @ApiProperty() standardKey!: string;
   @ApiProperty() fingerprint!: string;
   @ApiProperty() criterionKey!: string;
@@ -520,7 +522,10 @@ export class PenetrationTestingFindingResponseDto {
   @ApiPropertyOptional({ type: Date, nullable: true }) resolvedAt?: Date | null;
 }
 
-export class ListPenetrationTestingFindingsResponseDto extends CommonListResponseDto<PenetrationTestingFindingResponseDto> {}
+export class ListPenetrationTestingFindingsResponseDto extends CommonListResponseDto<PenetrationTestingFindingResponseDto> {
+  @ApiProperty({ type: PenetrationTestingFindingResponseDto, isArray: true })
+  declare records: PenetrationTestingFindingResponseDto[];
+}
 
 export class ListPenetrationTestingResultsRequestDto extends CommonListRequestDto {
   @ApiProperty({ type: String, format: "uuid" })
@@ -546,4 +551,72 @@ export class PenetrationTestingResultResponseDto {
   @ApiProperty({ type: Date }) createdAt!: Date;
 }
 
-export class ListPenetrationTestingResultsResponseDto extends CommonListResponseDto<PenetrationTestingResultResponseDto> {}
+export class ListPenetrationTestingResultsResponseDto extends CommonListResponseDto<PenetrationTestingResultResponseDto> {
+  @ApiProperty({ type: PenetrationTestingResultResponseDto, isArray: true })
+  declare records: PenetrationTestingResultResponseDto[];
+}
+
+// --- Executions (audit trail, ADR-075 §3) --------------------------------
+
+export class PenetrationTestingExecutionParamsDto {
+  @ApiProperty({ description: "The execution's auditId (correlation id)", type: String })
+  @IsString()
+  @IsNotEmpty()
+  auditId!: string;
+}
+
+export class ListPenetrationTestingExecutionsRequestDto extends CommonListRequestDto {
+  @ApiPropertyOptional({ type: String, format: "uuid", description: "Anchor on one subject" })
+  @IsOptional()
+  @IsUUID()
+  subjectId?: string;
+
+  @ApiPropertyOptional({ type: String, format: "uuid", description: "Filter to one skeleton run" })
+  @IsOptional()
+  @IsUUID()
+  runId?: string;
+
+  @ApiPropertyOptional({ enum: PENETRATION_TESTING_LEVELS })
+  @IsOptional()
+  @Type(() => String)
+  @IsIn(PENETRATION_TESTING_LEVELS)
+  level?: PenetrationTestingLevel;
+
+  @ApiPropertyOptional({ enum: PENETRATION_TESTING_EXECUTION_OUTCOMES })
+  @IsOptional()
+  @Type(() => String)
+  @IsIn(PENETRATION_TESTING_EXECUTION_OUTCOMES)
+  outcome?: PenetrationTestingExecutionOutcome;
+}
+
+export class PenetrationTestingExecutionResponseDto {
+  @ApiProperty() id!: string;
+  @ApiProperty({ description: "Correlation id matching the run's judgmentConfig.auditId" }) auditId!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) runId?: string | null;
+  @ApiProperty() subjectId!: string;
+  @ApiProperty({ enum: PENETRATION_TESTING_LEVELS }) level!: PenetrationTestingLevel;
+  @ApiProperty() standardKey!: string;
+  @ApiProperty() configurationId!: string;
+  @ApiProperty({ type: Object, description: "Addresses the execution declared it would touch" }) snapshot!: object;
+  @ApiProperty() outcome!: string;
+  @ApiProperty() requestCount!: number;
+  @ApiProperty({ type: Date }) startedAt!: Date;
+  @ApiPropertyOptional({ type: Date, nullable: true }) finishedAt?: Date | null;
+  @ApiPropertyOptional({ type: Date, nullable: true }) killedAt?: Date | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) killReason?: string | null;
+}
+
+export class ListPenetrationTestingExecutionsResponseDto extends CommonListResponseDto<PenetrationTestingExecutionResponseDto> {
+  @ApiProperty({ type: PenetrationTestingExecutionResponseDto, isArray: true })
+  declare records: PenetrationTestingExecutionResponseDto[];
+}
+
+// --- Run stop ------------------------------------------------------------
+
+export class StopPenetrationTestingRunRequestDto {
+  @ApiPropertyOptional({ description: "Why the run is being stopped; stored on the run row's failureReason" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}

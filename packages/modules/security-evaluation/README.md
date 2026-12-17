@@ -23,8 +23,9 @@ lands in a later slice on the same run and finding lifecycle.
 
 ## Subject kinds and scopes
 
-- `repository` — evidence is the repository's `package-lock.json`. Identity is
-  the natural coordinate `provider:namespace/name` (GitHub owner / Bitbucket
+- `repository` — evidence is the repository's `package-lock.json`,
+  `pnpm-lock.yaml` or `yarn.lock`. Identity is the natural coordinate
+  `provider:namespace/name` (GitHub owner / Bitbucket
   workspace both map to `namespace`, all lowercase); a monorepo is one subject
   no matter how many applications point at it.
 - `aws-account` — evidence is the account's configuration knowledge, collected
@@ -156,11 +157,13 @@ Every run records the skeleton's three buckets:
   (`cis-1-13`) or the specific resource (`cis-2-1-1:<bucket>`). Skipped always
   carries a note and the item ids, never just a number.
 
-Dependency evidence reads `package-lock.json` (lockfileVersion 2+) or a yarn
-classic (`yarn.lock`, v1) lockfile, in that order. yarn records no dev flag, so
-its development-only marking comes from `package.json`: a name declared in
-`devDependencies` alone is development-only, while a transitive dev dependency
-stays production — that overstates exposure instead of hiding it.
+Dependency evidence reads `package-lock.json` (lockfileVersion 2+),
+`pnpm-lock.yaml`, or a yarn classic (`yarn.lock`, v1) lockfile, in that order.
+pnpm package and snapshot keys provide exact versions, with peer suffixes
+removed. Older pnpm entries keep their explicit dev flag; when pnpm or yarn
+records no dev flag, development-only marking comes from `package.json`: a name
+declared in `devDependencies` alone is development-only, while a transitive dev
+dependency stays production — that overstates exposure instead of hiding it.
 
 An unreadable lockfile, an unsupported lockfile format, a lockfile resolving
 zero packages, or a cloud account whose knowledge all failed to collect fails the
@@ -172,22 +175,6 @@ The report adds one subject-level bucket beside the per-result buckets:
   reference (`aws-account`) and none is stored, so no run over them can collect
   evidence at all. Surfacing them separately keeps an un-integrated subject
   from reading as coverage.
-
-## Scheduling
-
-The module declares but never registers schedules; the host owns cron and
-trigger conditions:
-
-```ts
-SECURITY_EVALUATION_SCHEDULES = [
-  { standardKey: "npm-osv", subjectKind: "repository", recommendedInterval: "daily" },
-  { standardKey: "aws-cis-1.5", subjectKind: "aws-account", recommendedInterval: "daily" },
-  { standardKey: "aws-custom", subjectKind: "aws-account", recommendedInterval: "daily" },
-  { standardKey: "threat-intel", subjectKind: "repository", recommendedInterval: "hourly" },
-  { standardKey: "code-scan", subjectKind: "repository", recommendedInterval: "daily" },
-  { standardKey: "web-posture", subjectKind: "web-origin", recommendedInterval: "daily" },
-];
-```
 
 ## WEB_POSTURE (ADR-066)
 
@@ -210,7 +197,7 @@ call per file against five risk-category ASSERTION criteria
 (`code-scan.injection`, `code-scan.auth-boundary`, `code-scan.secret-exposure`,
 `code-scan.crypto-misuse`, `code-scan.dangerous-config`). It never auto-fires:
 a repository subject stays on `npm-osv` unless the run carries
-`judgmentConfig.standardKey: "code-scan"` (or the host schedules it explicitly).
+`judgmentConfig.standardKey: "code-scan"` (or the host triggers it explicitly).
 
 Judgment identity and caching:
 
@@ -227,7 +214,7 @@ criterionKey, path, contentHash, modelId, promptVersion, ruleSetVersion)`;
   a policy value, identical in every deployment) so long-unchanged files are
   re-judged against model drift, and the TTL is enforced physically: `SecurityEvaluationRetentionService.pruneExpired()`
   deletes expired rows instead of leaving them as permanent read-side misses
-  (the host schedules that call, next to the daily scan).
+  (the host schedules that call, next to the daily intel collection).
 - The LLM connection binds to the `security-evaluation-code-scan` scope.
   Without a bound model every file lands in the run's skipped bucket and no
   verdict is cached; the run still succeeds.
@@ -251,8 +238,9 @@ criterionKey, path, contentHash, modelId, promptVersion, ruleSetVersion)`;
 
 ## Limitations
 
-- Only `package-lock.json` with lockfileVersion 2+ is parsed; `package.json`
-  ranges cannot be matched against vulnerability ranges.
+- Dependency versions come from `package-lock.json` (lockfileVersion 2+),
+  `pnpm-lock.yaml`, or yarn classic (`yarn.lock`, v1); `package.json` ranges
+  cannot be matched against vulnerability ranges.
 - Severity comes from OSV `database_specific.severity` free text; CVSS vectors
   are not interpreted, and a record without severity is reported as INFO with
   `severitySource: "unknown"`.

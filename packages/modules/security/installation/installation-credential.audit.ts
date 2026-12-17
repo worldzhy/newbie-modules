@@ -17,6 +17,12 @@ export type InstallationAuditEventType = (typeof InstallationAuditEvent)[keyof t
 
 /** Parameters accepted by InstallationAuditRecorder.record. */
 export interface InstallationAuditParams {
+  /**
+   * Verb of the recorded outcome. Spelled literally because security must not
+   * import the audit module (dependency direction); the literal union stays
+   * assignable to AuditActionValue.
+   */
+  readonly action?: "create" | "rotate" | "revoke" | "restore";
   readonly resourceType?: string;
   readonly resourceId?: string;
   readonly actorType?: string;

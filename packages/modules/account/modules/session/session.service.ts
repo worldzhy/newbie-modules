@@ -6,7 +6,8 @@ import { UAParser } from "ua-parser-js";
 import { NewbieException, NewbieExceptionType } from "@devbie/newbie/exceptions/newbie.exception";
 import { secondsUntilUnixTimestamp } from "@devbie/newbie/utilities/datetime.util";
 import { TokenService } from "@modules/security/token/token.service";
-import { AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
+import { WEB_ACCESS_TOKEN_AUDIENCE } from "@modules/security/token/token.constants";
+import { AuditAction, AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
 
 /**
  * A retried refresh of the same token within this window is treated as an
@@ -42,7 +43,13 @@ export class SessionService {
     private readonly auditLogService: AuditLogService,
   ) {}
 
-  async generate(params: { ipAddress: string; userAgent: string; userId: string }): Promise<SessionWithCredentials> {
+  async generate(params: {
+    ipAddress: string;
+    userAgent: string;
+    userId: string;
+    oauthClientId?: string;
+    oauthScope?: string;
+  }): Promise<SessionWithCredentials> {
     // `PrismaService` is a structurally loose client (see ExtendedPrismaClient),
     // so it needs the cast to stand in for the generated transaction client.
     return this.generateWithTransaction(this.prisma as unknown as Prisma.TransactionClient, params);
@@ -50,7 +57,13 @@ export class SessionService {
 
   async generateWithTransaction(
     tx: Prisma.TransactionClient,
-    params: { ipAddress: string; userAgent: string; userId: string },
+    params: {
+      ipAddress: string;
+      userAgent: string;
+      userId: string;
+      oauthClientId?: string;
+      oauthScope?: string;
+    },
   ): Promise<SessionWithCredentials> {
     const ua = new UAParser(params.userAgent);
     const location = await this.geolocationService.getLocation(params.ipAddress);
@@ -67,6 +80,11 @@ export class SessionService {
         timezone: location?.location?.time_zone,
         countryCode: location?.country?.iso_code,
         userAgent: params.userAgent,
+        // OAuth is optional. Only its authorization flow supplies these columns;
+        // hosts without the oauth module do not have them in Prisma's Session model.
+        ...(params.oauthClientId !== undefined || params.oauthScope !== undefined
+          ? { oauthClientId: params.oauthClientId, oauthScope: params.oauthScope }
+          : {}),
         browser: `${ua.getBrowser().name ?? ""} ${ua.getBrowser().version ?? ""}`.trim() || undefined,
         operatingSystem:
           `${ua.getOS().name ?? ""} ${ua.getOS().version ?? ""}`.replace("Mac OS", "macOS").trim() || undefined,
@@ -143,8 +161,10 @@ export class SessionService {
       await this.auditLogService.record(AuditEvent.SESSION_REVOKED, {
         actorType: AuditActorType.USER,
         actorId: rotatedSession.userId,
-        resourceType: "session",
-        detail: { reason: "refresh_token_reuse", sessionId: rotatedSession.id },
+        action: AuditAction.REVOKE,
+        resourceType: Prisma.ModelName.Session,
+        resourceId: String(rotatedSession.id),
+        detail: { reason: "refresh_token_reuse" },
       });
     }
     throw new NewbieException(NewbieExceptionType.Session_RefreshRejected);
@@ -197,14 +217,20 @@ export class SessionService {
       await this.auditLogService.record(AuditEvent.SESSION_REVOKED, {
         actorType: AuditActorType.USER,
         actorId: session.userId,
-        resourceType: "session",
-        detail: { reason: options.auditReason, sessionId: session.id, matched },
+        action: AuditAction.REVOKE,
+        resourceType: Prisma.ModelName.Session,
+        resourceId: String(session.id),
+        detail: { reason: options.auditReason, matched },
       });
     }
     return matched;
   }
 
-  private mintAccessToken(session: { id: number; userId: string }) {
-    return this.tokenService.signUserAccessToken({ userId: session.userId, sessionId: session.id });
+  private mintAccessToken(session: { id: number; userId: string; oauthClientId?: string | null }) {
+    return this.tokenService.signUserAccessToken({
+      userId: session.userId,
+      sessionId: session.id,
+      audience: session.oauthClientId ?? WEB_ACCESS_TOKEN_AUDIENCE,
+    });
   }
 }

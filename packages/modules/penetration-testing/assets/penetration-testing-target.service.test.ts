@@ -24,9 +24,10 @@ interface TargetRow {
   isActive: boolean;
 }
 
-function createHarness(initial: TargetRow | null, extraRows: TargetRow[] = []) {
+function createHarness(initial: TargetRow | null, extraRows: TargetRow[] = [], activeRunCount = 0) {
   const rows: TargetRow[] = [...(initial ? [{ ...initial }] : []), ...extraRows.map((row) => ({ ...row }))];
   const updates: Record<string, unknown>[] = [];
+  const deletes: string[] = [];
   const findRow = (subjectId: string) => rows.find((row) => row.subjectId === subjectId) ?? null;
   const target = {
     findUnique: async ({ where }: { where: { subjectId: string } }) => {
@@ -70,6 +71,10 @@ function createHarness(initial: TargetRow | null, extraRows: TargetRow[] = []) {
       Object.assign(row, data);
       return { ...row };
     },
+    deleteMany: async ({ where }: { where: { subjectId: string } }) => {
+      deletes.push(`target:${where.subjectId}`);
+      return { count: rows.length };
+    },
   };
   const subjectKeys = new Map<string, { subjectKey: string; displayName: string }>([
     ["subject-1", { subjectKey: "https://example.com", displayName: "Example" }],
@@ -78,8 +83,30 @@ function createHarness(initial: TargetRow | null, extraRows: TargetRow[] = []) {
     subjectKeys.set(row.subjectId, { subjectKey: `https://${row.subjectId}.example.com`, displayName: row.subjectId });
   });
   const prisma = {
-    $transaction: async (run: (tx: unknown) => unknown) => run({ penetrationTestingTarget: target }),
+    $transaction: async (run: ((tx: unknown) => unknown) | Array<Promise<unknown>>) =>
+      Array.isArray(run) ? Promise.all(run) : run({ penetrationTestingTarget: target }),
     penetrationTestingTarget: target,
+    penetrationTestingExecution: {
+      deleteMany: async ({ where }: { where: { subjectId: string } }) => {
+        deletes.push(`executions:${where.subjectId}`);
+        return { count: 1 };
+      },
+    },
+    penetrationTestingTestObject: {
+      deleteMany: async ({ where }: { where: { subjectId: string } }) => {
+        deletes.push(`testObjects:${where.subjectId}`);
+        return { count: 1 };
+      },
+    },
+    penetrationTestingConfiguration: {
+      deleteMany: async ({ where }: { where: { subjectId: string } }) => {
+        deletes.push(`configuration:${where.subjectId}`);
+        return { count: 1 };
+      },
+    },
+    evaluationRun: {
+      count: async () => activeRunCount,
+    },
     evaluationSubject: {
       findUnique: async ({ where }: { where: { id: string } }) => subjectKeys.get(where.id) ?? null,
       findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
@@ -87,13 +114,17 @@ function createHarness(initial: TargetRow | null, extraRows: TargetRow[] = []) {
           const subject = subjectKeys.get(id);
           return subject ? [{ id, ...subject }] : [];
         }),
+      delete: async ({ where }: { where: { id: string } }) => {
+        deletes.push(`subject:${where.id}`);
+        return { id: where.id };
+      },
     },
   } as unknown as PrismaService;
   const subjects = {
     getOrCreateSubject: async () => ({ id: "subject-1" }),
   } as unknown as EvaluationSubjectService;
   const service = new PenetrationTestingTargetService(prisma, subjects);
-  return { service, updates, current: () => findRow("subject-1"), rows: () => rows };
+  return { service, updates, deletes, current: () => findRow("subject-1"), rows: () => rows };
 }
 
 function verifiedRow(overrides: Partial<TargetRow> = {}): TargetRow {
@@ -248,5 +279,28 @@ describe("penetration-testing target reads and patches", () => {
     const harness = createHarness(verifiedRow({ verificationStatus: "REVOKED" }));
 
     await assert.rejects(harness.service.verificationChallenge("subject-1"), /revoked and cannot be verified/);
+  });
+});
+
+describe("penetration-testing target deletion", () => {
+  it("rejects deletion while a run is queued or running", async () => {
+    const harness = createHarness(verifiedRow(), [], 1);
+
+    await assert.rejects(harness.service.delete("subject-1"), /wait for the run to finish/);
+    assert.deepEqual(harness.deletes, []);
+  });
+
+  it("deletes module-owned rows before the cascading evaluation subject", async () => {
+    const harness = createHarness(verifiedRow());
+
+    await harness.service.delete("subject-1");
+
+    assert.deepEqual(harness.deletes, [
+      "executions:subject-1",
+      "testObjects:subject-1",
+      "configuration:subject-1",
+      "target:subject-1",
+      "subject:subject-1",
+    ]);
   });
 });

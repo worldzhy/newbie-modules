@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { UnauthorizedException } from "@nestjs/common";
+import { decode, sign, verify } from "jsonwebtoken";
+import { AccessTokenKeyConfig } from "./access-token-keyring";
 import { TokenService } from "./token.service";
 
 /**
@@ -8,15 +11,43 @@ import { TokenService } from "./token.service";
  * but the database must not hold it. sealToken/openSealedToken provide a
  * reversible, domain-separated AES-256-GCM envelope; these tests pin the
  * round trip and the fail-closed paths.
+ *
+ * ADR-039: access tokens are RS256 and verified through the published public
+ * key, so the access-token cases below pin the algorithm, the `kid` header and
+ * the refusal paths (HS256, foreign key, unknown kid).
  */
 
-function buildTokenService(refreshSecret = "b".repeat(40)): TokenService {
+const CURRENT = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  publicKeyEncoding: { type: "spki", format: "pem" },
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+});
+const RETIRED = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  publicKeyEncoding: { type: "spki", format: "pem" },
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+});
+const RETIRED_KEYS = JSON.stringify([{ kid: "test-0", publicKey: RETIRED.publicKey }]);
+
+const DEFAULT_SECRET = "d".repeat(40);
+
+function buildTokenService(
+  refreshSecret = "b".repeat(40),
+  userAccess: Partial<AccessTokenKeyConfig> = {},
+): TokenService {
   const config = {
     getOrThrow: () => ({
-      defaultSecret: "d".repeat(40),
-      userAccess: { secret: "a".repeat(40) },
+      defaultSecret: DEFAULT_SECRET,
+      userAccess: {
+        kid: "test-1",
+        privateKey: CURRENT.privateKey,
+        retiredPublicKeys: "",
+        ...userAccess,
+      },
       userRefresh: { secret: refreshSecret },
     }),
+    // signIdToken 运行时读取 issuer（ADR-039 阶段 2）。
+    get: (path: string) => (path === "modules.security.oidc.issuer" ? "https://api.example.test" : undefined),
   };
   return new TokenService(config as never);
 }
@@ -71,4 +102,132 @@ test("TOTP and refresh-token seals are not interchangeable", () => {
 
   assert.throws(() => tokenService.openSealedToken(sealedSecret), UnauthorizedException);
   assert.throws(() => tokenService.openTotpSecret(sealedToken), UnauthorizedException);
+});
+
+test("refresh tokens stay symmetric and round-trip", () => {
+  const tokenService = buildTokenService();
+  const refreshToken = tokenService.signUserRefreshToken({ userId: "user-1" });
+  assert.equal(tokenService.verifyUserRefreshToken(refreshToken).userId, "user-1");
+});
+
+test("access tokens are signed with RS256 and carry the configured kid", () => {
+  const token = buildTokenService().signUserAccessToken({ userId: "user-1", sessionId: 42, audience: "nw-web" });
+  const header = decode(token, { complete: true })?.header;
+  assert.equal(header?.alg, "RS256");
+  assert.equal(header?.kid, "test-1");
+});
+
+test("an access token round-trips through verification", () => {
+  const tokenService = buildTokenService();
+  const token = tokenService.signUserAccessToken({ userId: "user-1", sessionId: 42, audience: "nw-web" });
+  const payload = tokenService.verifyUserAccessToken(token);
+  assert.equal(payload.userId, "user-1");
+  assert.equal(payload.sid, 42);
+  assert.equal(payload.aud, "nw-web");
+});
+
+test("an OAuth access token carries its client_id as the audience", () => {
+  const tokenService = buildTokenService();
+  const token = tokenService.signUserAccessToken({ userId: "user-1", sessionId: 42, audience: "ledger" });
+  const payload = decode(token) as { aud: string };
+  assert.equal(payload.aud, "ledger");
+});
+
+test("an HS256 access token is rejected even when it claims the current kid", () => {
+  const forged = sign({ userId: "user-1", sid: 42 }, DEFAULT_SECRET, {
+    subject: "USER_ACCESS_TOKEN",
+    keyid: "test-1",
+    expiresIn: "10m",
+  });
+  assert.throws(() => buildTokenService().verifyUserAccessToken(forged), UnauthorizedException);
+});
+
+test("an access token signed by a foreign key is rejected", () => {
+  const forged = sign({ userId: "user-1", sid: 42 }, RETIRED.privateKey, {
+    algorithm: "RS256",
+    subject: "USER_ACCESS_TOKEN",
+    keyid: "test-1",
+    expiresIn: "10m",
+  });
+  assert.throws(() => buildTokenService().verifyUserAccessToken(forged), UnauthorizedException);
+});
+
+test("an access token whose kid is unknown is rejected", () => {
+  const token = sign({ userId: "user-1", sid: 42 }, CURRENT.privateKey, {
+    algorithm: "RS256",
+    subject: "USER_ACCESS_TOKEN",
+    keyid: "unknown",
+    expiresIn: "10m",
+  });
+  assert.throws(() => buildTokenService().verifyUserAccessToken(token), UnauthorizedException);
+});
+
+test("a retired key still verifies its own tokens during the rotation window", () => {
+  const tokenService = buildTokenService(undefined, { retiredPublicKeys: RETIRED_KEYS });
+  const token = sign({ userId: "user-1", sid: 42 }, RETIRED.privateKey, {
+    algorithm: "RS256",
+    subject: "USER_ACCESS_TOKEN",
+    keyid: "test-0",
+    expiresIn: "10m",
+  });
+  assert.equal(tokenService.verifyUserAccessToken(token).userId, "user-1");
+});
+
+test("a missing access-token private key fails at construction", () => {
+  assert.throws(() => buildTokenService(undefined, { privateKey: "" }), /userAccess\.privateKey must be set/);
+});
+
+test("a missing access-token kid fails at construction", () => {
+  assert.throws(() => buildTokenService(undefined, { kid: "" }), /userAccess\.kid must be set/);
+});
+
+// ---------------------------------------------------------------------------
+// OIDC 阶段 2：id_token 签发（ADR-039）
+// ---------------------------------------------------------------------------
+
+test("an OIDC id_token is RS256, carries sub/aud/iss/nonce and verifies with the public key", () => {
+  const tokenService = buildTokenService();
+  const idToken = tokenService.signIdToken({ userId: "user-1", clientId: "ledger", nonce: "nonce-1" });
+
+  const decoded = decode(idToken, { complete: true }) as {
+    header: { alg: string; kid: string };
+    payload: { sub: string; aud: string; iss: string; nonce?: string; exp?: number; iat?: number };
+  };
+  assert.equal(decoded.header.alg, "RS256");
+  assert.equal(decoded.header.kid, "test-1");
+  // sub 必须是终端用户 id（不是 token 类型常量）——OIDC Core 硬性要求。
+  assert.equal(decoded.payload.sub, "user-1");
+  assert.equal(decoded.payload.aud, "ledger");
+  assert.equal(decoded.payload.iss, "https://api.example.test");
+  assert.equal(decoded.payload.nonce, "nonce-1");
+  assert.ok(decoded.payload.exp, "id_token 必须携带 exp");
+  assert.ok(decoded.payload.iat, "id_token 必须携带 iat");
+
+  // 依赖方正是用公钥（JWKS）这样验签的。
+  const publicKey = createPublicKey(CURRENT.publicKey);
+  const verified = verify(idToken, publicKey, { algorithms: ["RS256"] }) as { sub: string };
+  assert.equal(verified.sub, "user-1");
+});
+
+test("an OIDC id_token omits the nonce claim when none is supplied", () => {
+  const tokenService = buildTokenService();
+  const idToken = tokenService.signIdToken({ userId: "user-1", clientId: "ledger" });
+  const payload = decode(idToken) as { nonce?: string };
+  assert.equal("nonce" in payload, false);
+});
+
+test("signIdToken fails closed when the issuer is not configured", () => {
+  const config = {
+    getOrThrow: () => ({
+      defaultSecret: DEFAULT_SECRET,
+      userAccess: { kid: "test-1", privateKey: CURRENT.privateKey, retiredPublicKeys: "" },
+      userRefresh: { secret: "b".repeat(40) },
+    }),
+    get: () => undefined,
+  };
+  const tokenService = new TokenService(config as never);
+  assert.throws(
+    () => tokenService.signIdToken({ userId: "user-1", clientId: "ledger" }),
+    /modules\.security\.oidc\.issuer is required/,
+  );
 });

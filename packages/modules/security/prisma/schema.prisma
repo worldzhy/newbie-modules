@@ -17,7 +17,7 @@ enum InstallationKind {
   MODULE_HUB @map("module-hub")
   BACKEND_MONITOR @map("backend-monitor")
   FRONTEND_MONITOR @map("frontend-monitor")
-  WORK_EVALUATION @map("work-evaluation")
+  DEVELOPER_EVALUATION @map("developer-evaluation")
 
   @@schema("module/security")
 }

@@ -76,7 +76,7 @@ The value endpoint returns `{ name, secretValue, valueType }` where `valueType` 
 
 ## Audit trail
 
-All sensitive operations write business audit rows through the audit module's `AuditLogService` (`resourceType: "secret"`, `resourceId` = secret name, with actor / IP / user agent):
+All sensitive operations write business audit rows through the audit module's `AuditLogService` (`action` = the operation verb, `resourceType: "AwsSecret"`, `resourceId` = secret name, with actor / IP / user agent):
 
 | Event                        | Trigger                             |
 | ---------------------------- | ----------------------------------- |

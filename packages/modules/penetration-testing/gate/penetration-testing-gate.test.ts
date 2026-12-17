@@ -1,34 +1,35 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { evaluatePenetrationTestingGate, insideMaintenanceWindow } from "./penetration-testing-gate";
-import type { PenetrationTestingAuthorizationRecord } from "../authorization/penetration-testing-authorization.service";
-import type { PenetrationTestingTestObjectRecord } from "../authorization/penetration-testing-test-object.service";
+import {
+  evaluatePenetrationTestingGate,
+  insideMaintenanceWindow,
+  parseClockMinutes,
+  type PenetrationTestingGateInput,
+  type PenetrationTestingRunGateRecord,
+} from "./penetration-testing-gate";
+import type { PenetrationTestingTestObjectRecord } from "../assets/penetration-testing-test-object.service";
 
-const now = new Date("2026-11-21T03:00:00.000Z");
+const now = new Date("2026-11-21T10:00:00.000Z"); // 18:00 in Asia/Shanghai
+const target = {
+  environment: "NON_PRODUCTION",
+  verificationStatus: "VERIFIED",
+  isActive: true,
+  skipVerification: false,
+};
+const maintenanceWindow = { startTime: "17:00", endTime: "19:00", timezone: "Asia/Shanghai" };
+const allLevels = ["L1", "L2", "L3", "L4"] as const;
 
-function authorization(
-  overrides: Partial<PenetrationTestingAuthorizationRecord> = {},
-): PenetrationTestingAuthorizationRecord {
+function configuration(overrides: Partial<PenetrationTestingRunGateRecord> = {}): PenetrationTestingRunGateRecord {
   return {
-    id: "auth-1",
+    configurationId: "configuration-1",
     subjectId: "subject-1",
     level: "L4",
-    status: "APPROVED",
-    roeDocumentRef: "doc-1",
-    requestedBy: "alice",
-    approvedBy: "bob",
-    approvedAt: now,
-    validFrom: new Date("2026-11-01T00:00:00.000Z"),
-    validUntil: new Date("2026-12-01T00:00:00.000Z"),
-    allowedCidrs: [],
-    findingId: null,
-    attackClass: null,
-    maintenanceWindow: {
-      start: "2026-11-21T02:00:00.000Z",
-      end: "2026-11-21T04:00:00.000Z",
-      timezone: "UTC",
-    },
+    scopeUpdatedAt: now,
+    allowedCidrs: ["93.184.216.0/24"],
+    maintenanceWindow,
+    playbookId: "sqli-write-proof",
+    testObjectId: "object-1",
     ...overrides,
   };
 }
@@ -42,312 +43,213 @@ function testObject(overrides: Partial<PenetrationTestingTestObjectRecord> = {})
     cleanupLocator: null,
     disposable: true,
     createdBy: "alice",
-    approvedBy: "bob",
-    approvedAt: now,
     expiresAt: new Date("2026-11-22T00:00:00.000Z"),
     ...overrides,
   };
 }
 
-const target = { environment: "NON_PRODUCTION", verificationStatus: "VERIFIED", isActive: true };
+function input(overrides: Partial<PenetrationTestingGateInput> = {}): PenetrationTestingGateInput {
+  return {
+    subjectId: "subject-1",
+    level: "L4",
+    target,
+    configuration: configuration(),
+    runnerLevels: allLevels,
+    findingExists: false,
+    testObject: testObject(),
+    lastL4CleanupFailedAt: null,
+    now,
+    ...overrides,
+  };
+}
 
 describe("penetration-testing gate", () => {
-  it("rejects an unknown standard key instead of defaulting", () => {
-    const decision = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "unknown",
-      runConfig: {},
-      target,
-      authorization: authorization(),
-      testObject: testObject(),
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(decision.ok, false);
-    if (!decision.ok) assert.equal(decision.reason, "UNKNOWN_STANDARD_KEY");
-  });
-
-  it("rejects an inactive or unverified target", () => {
-    const inactive = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "attack-surface",
-      runConfig: {},
-      target: { ...target, isActive: false },
-      authorization: authorization({ level: "L1" }),
-      testObject: null,
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(inactive.ok, false);
-    if (!inactive.ok) assert.equal(inactive.reason, "TARGET_NOT_ACTIVE");
-
-    const unverified = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "attack-surface",
-      runConfig: {},
-      target: { ...target, verificationStatus: "PENDING" },
-      authorization: authorization({ level: "L1" }),
-      testObject: null,
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(unverified.ok, false);
-    if (!unverified.ok) assert.equal(unverified.reason, "TARGET_NOT_VERIFIED");
-  });
-
-  it("rejects a missing or expired authorization", () => {
-    const missing = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "attack-surface",
-      runConfig: {},
-      target,
-      authorization: null,
-      testObject: null,
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(missing.ok, false);
-    if (!missing.ok) assert.equal(missing.reason, "AUTHORIZATION_MISSING");
-
-    const expired = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "attack-surface",
-      runConfig: {},
-      target,
-      authorization: authorization({ level: "L1", validUntil: new Date("2026-11-20T00:00:00.000Z") }),
-      testObject: null,
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(expired.ok, false);
-    if (!expired.ok) assert.equal(expired.reason, "AUTHORIZATION_EXPIRED");
-  });
-
-  it("requires L3 to match the bound finding and attack class", () => {
-    const mismatch = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "exploit-verification",
-      runConfig: { findingId: "finding-2", attackClass: "sql-injection" },
-      target,
-      authorization: authorization({
-        level: "L3",
-        maintenanceWindow: null,
-        findingId: "finding-1",
-        attackClass: "sql-injection",
-      }),
-      testObject: null,
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(mismatch.ok, false);
-    if (!mismatch.ok) assert.equal(mismatch.reason, "AUTHORIZATION_FINDING_MISMATCH");
-
-    const match = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "exploit-verification",
-      runConfig: { findingId: "finding-1", attackClass: "sql-injection" },
-      target,
-      authorization: authorization({
-        level: "L3",
-        maintenanceWindow: null,
-        findingId: "finding-1",
-        attackClass: "sql-injection",
-      }),
-      testObject: null,
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(match.ok, true);
-    if (match.ok) assert.equal(match.level, "L3");
-  });
-
-  it("refuses L4 on production, outside the window, or with another active run", () => {
-    const production = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "destructive-testing",
-      runConfig: { playbookId: "sqli-write-proof", testObjectId: "object-1" },
-      target: { ...target, environment: "PRODUCTION" },
-      authorization: authorization(),
-      testObject: testObject(),
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(production.ok, false);
-    if (!production.ok) assert.equal(production.reason, "L4_OUTSIDE_MAINTENANCE_WINDOW");
-
-    const outside = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "destructive-testing",
-      runConfig: { playbookId: "sqli-write-proof", testObjectId: "object-1" },
-      target,
-      authorization: authorization({
-        maintenanceWindow: {
-          start: "2026-11-21T05:00:00.000Z",
-          end: "2026-11-21T06:00:00.000Z",
-          timezone: "UTC",
-        },
-      }),
-      testObject: testObject(),
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(outside.ok, false);
-    if (!outside.ok) assert.equal(outside.reason, "L4_OUTSIDE_MAINTENANCE_WINDOW");
-
-    const conflict = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "destructive-testing",
-      runConfig: { playbookId: "sqli-write-proof", testObjectId: "object-1" },
-      target,
-      authorization: authorization(),
-      testObject: testObject(),
-      activeStandardKeys: ["vulnerability-scan"],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(conflict.ok, false);
-    if (!conflict.ok) assert.equal(conflict.reason, "ACTIVE_RUN_CONFLICT");
-  });
-
-  it("refuses a non-destructive run while L4 is active", () => {
-    const decision = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "vulnerability-scan",
-      runConfig: {},
-      target,
-      authorization: authorization({ level: "L2" }),
-      testObject: null,
-      activeStandardKeys: ["destructive-testing"],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(decision.ok, false);
-    if (!decision.ok) assert.equal(decision.reason, "ACTIVE_RUN_CONFLICT");
-  });
-
-  it("requires a known playbook and a matching disposable test object", () => {
-    const unknownPlaybook = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "destructive-testing",
-      runConfig: { playbookId: "nope", testObjectId: "object-1" },
-      target,
-      authorization: authorization(),
-      testObject: testObject(),
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(unknownPlaybook.ok, false);
-    if (!unknownPlaybook.ok) assert.equal(unknownPlaybook.reason, "PLAYBOOK_UNKNOWN");
-
-    const wrongKind = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "destructive-testing",
-      runConfig: { playbookId: "upload-proof", testObjectId: "object-1" },
-      target,
-      authorization: authorization(),
-      testObject: testObject({ kind: "RECORD" }),
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(wrongKind.ok, false);
-    if (!wrongKind.ok) assert.equal(wrongKind.reason, "TEST_OBJECT_KIND_MISMATCH");
-  });
-
-  it("admits a valid L4 action", () => {
-    const decision = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "destructive-testing",
-      runConfig: { playbookId: "sqli-write-proof", testObjectId: "object-1" },
-      target,
-      authorization: authorization(),
-      testObject: testObject(),
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(decision.ok, true);
-    if (decision.ok) {
-      assert.equal(decision.level, "L4");
-      assert.equal(decision.playbookId, "sqli-write-proof");
-      assert.equal(decision.testObject?.id, "object-1");
+  it("fails closed for inactive, unverified, revoked or missing target scope", () => {
+    for (const [candidate, reason] of [
+      [input({ target: { ...target, isActive: false } }), "TARGET_NOT_ACTIVE"],
+      [input({ target: { ...target, verificationStatus: "PENDING" } }), "TARGET_NOT_VERIFIED"],
+      [input({ target: { ...target, verificationStatus: "REVOKED" } }), "TARGET_REVOKED"],
+      [input({ configuration: null }), "CONFIGURATION_MISSING"],
+    ] as const) {
+      const decision = evaluatePenetrationTestingGate(candidate);
+      assert.equal(decision.ok, false);
+      if (!decision.ok) assert.equal(decision.reason, reason);
     }
   });
 
-  it("binds the authorization row to the run's subject and level", () => {
-    const otherSubject = evaluatePenetrationTestingGate({
-      subjectId: "subject-2",
-      standardKey: "attack-surface",
-      runConfig: {},
-      target,
-      authorization: authorization({ level: "L1" }),
-      testObject: null,
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(otherSubject.ok, false);
-    if (!otherSubject.ok) assert.equal(otherSubject.reason, "AUTHORIZATION_SUBJECT_MISMATCH");
+  it("bypasses the VERIFIED requirement when skipVerification is set, but never revokes or reactivates", () => {
+    const l1Config = { level: "L1" as const };
+    for (const status of ["PENDING", "FAILED"] as const) {
+      const bypassed = evaluatePenetrationTestingGate(
+        input({
+          target: { ...target, verificationStatus: status, skipVerification: true },
+          level: "L1",
+          configuration: configuration(l1Config),
+          runnerLevels: ["L1"],
+        }),
+      );
+      assert.equal(bypassed.ok, true);
+    }
 
-    const otherLevel = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "vulnerability-scan",
-      runConfig: {},
-      target,
-      authorization: authorization({ level: "L1" }),
-      testObject: null,
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: null,
-      now,
-    });
-    assert.equal(otherLevel.ok, false);
-    if (!otherLevel.ok) assert.equal(otherLevel.reason, "AUTHORIZATION_LEVEL_MISMATCH");
+    const revokedStillBlocked = evaluatePenetrationTestingGate(
+      input({ target: { ...target, verificationStatus: "REVOKED", skipVerification: true } }),
+    );
+    assert.equal(revokedStillBlocked.ok, false);
+    if (!revokedStillBlocked.ok) assert.equal(revokedStillBlocked.reason, "TARGET_REVOKED");
+
+    const inactiveStillBlocked = evaluatePenetrationTestingGate(
+      input({ target: { ...target, isActive: false, skipVerification: true } }),
+    );
+    assert.equal(inactiveStillBlocked.ok, false);
+    if (!inactiveStillBlocked.ok) assert.equal(inactiveStillBlocked.reason, "TARGET_NOT_ACTIVE");
   });
 
-  it("keeps L4 paused after an unverified cleanup until a newer approval", () => {
-    const failedAt = new Date("2026-11-21T02:30:00.000Z");
-    const paused = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "destructive-testing",
-      runConfig: { playbookId: "sqli-write-proof", testObjectId: "object-1" },
-      target,
-      authorization: authorization({ approvedAt: new Date("2026-11-20T00:00:00.000Z") }),
-      testObject: testObject(),
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: failedAt,
-      now,
-    });
+  it("refuses a level the deployment's runner cannot execute", () => {
+    const l1 = input({ level: "L1", configuration: configuration({ level: "L1" }), runnerLevels: ["L1"] });
+    assert.equal(evaluatePenetrationTestingGate(l1).ok, true);
+
+    const l3 = input({ level: "L3", configuration: configuration({ level: "L3" }), runnerLevels: ["L1", "L4"] });
+    const decision = evaluatePenetrationTestingGate(l3);
+    assert.equal(decision.ok, false);
+    if (!decision.ok) {
+      assert.equal(decision.reason, "LEVEL_NOT_SUPPORTED");
+      assert.equal(decision.detail, "L3");
+    }
+
+    const unbound = evaluatePenetrationTestingGate(input({ level: "L1", runnerLevels: [] }));
+    assert.equal(unbound.ok, false);
+    if (!unbound.ok) assert.equal(unbound.reason, "LEVEL_NOT_SUPPORTED");
+  });
+
+  it("requires an L3 finding on the subject and a known attack class", () => {
+    const l3 = configuration({ level: "L3", findingId: "finding-1", attackClass: "sql-injection" });
+    const missingFinding = evaluatePenetrationTestingGate(
+      input({ level: "L3", configuration: l3, testObject: null, findingExists: false }),
+    );
+    assert.equal(missingFinding.ok, false);
+    if (!missingFinding.ok) assert.equal(missingFinding.reason, "L3_FINDING_NOT_FOUND");
+
+    const unknownClass = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: configuration({ ...l3, attackClass: "unknown" }),
+        testObject: null,
+        findingExists: true,
+      }),
+    );
+    assert.equal(unknownClass.ok, false);
+    if (!unknownClass.ok) assert.equal(unknownClass.reason, "L3_ATTACK_CLASS_UNKNOWN");
+
+    const valid = evaluatePenetrationTestingGate(
+      input({ level: "L3", configuration: l3, testObject: null, findingExists: true }),
+    );
+    assert.equal(valid.ok, true);
+  });
+
+  it("skips dispatch inputs in the readiness projection", () => {
+    const l3 = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: configuration({ level: "L3" }),
+        testObject: null,
+        scopeOnly: true,
+      }),
+    );
+    assert.equal(l3.ok, true);
+
+    const l4WithoutObject = evaluatePenetrationTestingGate(
+      input({
+        level: "L4",
+        configuration: configuration({ playbookId: undefined }),
+        testObject: null,
+        scopeOnly: true,
+      }),
+    );
+    assert.equal(l4WithoutObject.ok, true);
+
+    const l4OutsideWindow = evaluatePenetrationTestingGate(
+      input({
+        level: "L4",
+        configuration: configuration({
+          maintenanceWindow: { ...maintenanceWindow, startTime: "01:00", endTime: "02:00" },
+        }),
+        testObject: null,
+        scopeOnly: true,
+      }),
+    );
+    assert.equal(l4OutsideWindow.ok, false);
+    if (!l4OutsideWindow.ok) assert.equal(l4OutsideWindow.reason, "L4_OUTSIDE_MAINTENANCE_WINDOW");
+  });
+
+  it("refuses L4 outside a non-production target", () => {
+    const decision = evaluatePenetrationTestingGate(input({ target: { ...target, environment: "PRODUCTION" } }));
+    assert.equal(decision.ok, false);
+    if (!decision.ok) assert.equal(decision.reason, "L4_ENVIRONMENT_NOT_ALLOWED");
+  });
+
+  it("requires a saved window, a registered playbook and a usable test object", () => {
+    const missingWindow = evaluatePenetrationTestingGate(
+      input({ configuration: configuration({ maintenanceWindow: undefined }) }),
+    );
+    assert.equal(missingWindow.ok, false);
+    if (!missingWindow.ok) assert.equal(missingWindow.reason, "L4_MAINTENANCE_WINDOW_MISSING");
+
+    const unknownPlaybook = evaluatePenetrationTestingGate(
+      input({ configuration: configuration({ playbookId: "unknown" }) }),
+    );
+    assert.equal(unknownPlaybook.ok, false);
+    if (!unknownPlaybook.ok) assert.equal(unknownPlaybook.reason, "PLAYBOOK_UNKNOWN");
+
+    const missingObject = evaluatePenetrationTestingGate(input({ testObject: null }));
+    assert.equal(missingObject.ok, false);
+    if (!missingObject.ok) assert.equal(missingObject.reason, "TEST_OBJECT_MISSING");
+
+    const valid = evaluatePenetrationTestingGate(input());
+    assert.equal(valid.ok, true);
+    if (valid.ok) {
+      assert.equal(valid.playbookId, "sqli-write-proof");
+      assert.equal(valid.testObject?.id, "object-1");
+    }
+  });
+
+  it("keeps L4 paused after failed cleanup until the scope is saved again", () => {
+    const failedAt = new Date("2026-11-21T09:30:00.000Z");
+    const paused = evaluatePenetrationTestingGate(
+      input({
+        configuration: configuration({ scopeUpdatedAt: new Date("2026-11-21T09:00:00.000Z") }),
+        lastL4CleanupFailedAt: failedAt,
+      }),
+    );
     assert.equal(paused.ok, false);
     if (!paused.ok) assert.equal(paused.reason, "L4_CLEANUP_PENDING_RECOVERY");
 
-    const recovered = evaluatePenetrationTestingGate({
-      subjectId: "subject-1",
-      standardKey: "destructive-testing",
-      runConfig: { playbookId: "sqli-write-proof", testObjectId: "object-1" },
-      target,
-      authorization: authorization({ approvedAt: new Date("2026-11-21T02:45:00.000Z") }),
-      testObject: testObject(),
-      activeStandardKeys: [],
-      lastL4CleanupFailedAt: failedAt,
-      now,
-    });
+    const recovered = evaluatePenetrationTestingGate(
+      input({
+        configuration: configuration({ scopeUpdatedAt: new Date("2026-11-21T09:45:00.000Z") }),
+        lastL4CleanupFailedAt: failedAt,
+      }),
+    );
     assert.equal(recovered.ok, true);
   });
 
-  it("evaluates absolute maintenance windows", () => {
-    const window = { start: "2026-11-21T02:00:00.000Z", end: "2026-11-21T04:00:00.000Z" };
-    assert.equal(insideMaintenanceWindow(window, now), true);
-    assert.equal(insideMaintenanceWindow(window, new Date("2026-11-21T04:00:01.000Z")), false);
-    assert.equal(insideMaintenanceWindow({ start: "bad", end: "worse" }, now), false);
+  it("evaluates daily windows in their own time zone, including windows crossing midnight", () => {
+    assert.equal(insideMaintenanceWindow(maintenanceWindow, now), true);
+    assert.equal(insideMaintenanceWindow(maintenanceWindow, new Date("2026-11-21T11:00:00.000Z")), false);
+
+    const overnight = { startTime: "22:00", endTime: "02:00", timezone: "Asia/Shanghai" };
+    assert.equal(insideMaintenanceWindow(overnight, new Date("2026-11-21T15:00:00.000Z")), true); // 23:00 local
+    assert.equal(insideMaintenanceWindow(overnight, new Date("2026-11-21T17:00:00.000Z")), true); // 01:00 local
+    assert.equal(insideMaintenanceWindow(overnight, new Date("2026-11-21T10:00:00.000Z")), false); // 18:00 local
+
+    assert.equal(insideMaintenanceWindow({ ...maintenanceWindow, startTime: "bad" }, now), false);
+    assert.equal(insideMaintenanceWindow({ ...maintenanceWindow, timezone: "Not/AZone" }, now), false);
+    assert.equal(insideMaintenanceWindow({ startTime: "02:00", endTime: "02:00", timezone: "UTC" }, now), false);
+  });
+
+  it("parses only wall-clock times", () => {
+    assert.equal(parseClockMinutes("02:30"), 150);
+    assert.equal(parseClockMinutes("24:00"), null);
+    assert.equal(parseClockMinutes("2:30"), null);
+    assert.equal(parseClockMinutes(150), null);
   });
 });

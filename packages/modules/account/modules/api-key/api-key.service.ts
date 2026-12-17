@@ -4,7 +4,7 @@ import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { generateRandomString } from "@devbie/newbie/utilities/random.util";
 import { generateHash } from "@devbie/newbie/utilities/common.util";
 import { Expose, expose } from "../../helpers/expose";
-import { AuditLogService, AuditEvent } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditLogService, AuditEvent } from "@modules/audit/audit-log.service";
 import { FORBIDDEN_FOREIGN_RESOURCE } from "@modules/security/authorization/authorization.constants";
 
 type ApiKeyListQuery = {
@@ -47,7 +47,8 @@ export class ApiKeyService {
     });
     await this.auditLogService.record(AuditEvent.API_KEY_CREATED, {
       actorId: params.userId,
-      resourceType: "api-key",
+      action: AuditAction.CREATE,
+      resourceType: Prisma.ModelName.ApiKey,
       resourceId: String(apiKey.id),
       ipAddress: params.ipAddress,
       userAgent: params.userAgent,
@@ -115,7 +116,8 @@ export class ApiKeyService {
     });
     await this.auditLogService.record(AuditEvent.API_KEY_UPDATED, {
       actorId: attribution?.actorId,
-      resourceType: "api-key",
+      action: AuditAction.UPDATE,
+      resourceType: Prisma.ModelName.ApiKey,
       resourceId: String(id),
       // The validation pipe materializes every declared DTO property (as
       // undefined when absent); only fields actually provided were updated.
@@ -135,7 +137,8 @@ export class ApiKeyService {
     });
     await this.auditLogService.record(AuditEvent.API_KEY_DELETED, {
       actorId: attribution?.actorId,
-      resourceType: "api-key",
+      action: AuditAction.DELETE,
+      resourceType: Prisma.ModelName.ApiKey,
       resourceId: String(id),
       ipAddress: attribution?.ipAddress,
       userAgent: attribution?.userAgent,

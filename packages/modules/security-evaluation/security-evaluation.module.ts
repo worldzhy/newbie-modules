@@ -49,7 +49,7 @@ import {
 
 /**
  * SecurityEvaluationModule (ADR-022) — the security feature on the evaluation
- * skeleton (ADR-020), shipped as the second feature after work-evaluation.
+ * skeleton (ADR-020), shipped as the second feature after developer-evaluation.
  *
  * Slice 1 owns the asset inventory, the dependency criteria and the DEPENDENCY
  * judgment; slice 2 (ADR-027) adds the AWS_CONFIG mechanism: the CIS AWS

@@ -1,4 +1,5 @@
 import type { Stack } from "@aws-sdk/client-cloudformation";
+import { delay } from "@devbie/newbie/utilities/delay.util";
 
 /** What the module reports about a stack: AWS facts only. */
 export interface StackSnapshot {
@@ -72,7 +73,7 @@ export interface PollUntilOptions<T> {
  */
 export async function pollUntil<T>(read: () => Promise<T>, options: PollUntilOptions<T>): Promise<T> {
   const now = options.now ?? Date.now;
-  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = options.sleep ?? delay;
   const deadline = now() + options.timeoutMs;
 
   for (;;) {

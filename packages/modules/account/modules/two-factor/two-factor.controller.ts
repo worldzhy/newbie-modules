@@ -1,8 +1,9 @@
 import { Body, Controller, Post, Req } from "@nestjs/common";
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { Prisma } from "@generated/prisma/client";
 import { UserRequest } from "@modules/security/security.interface";
 import { RequireOwner } from "@modules/security/authorization/require-owner.decorator";
-import { AuditLogService, AuditEvent } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditLogService, AuditEvent } from "@modules/audit/audit-log.service";
 import { DisableTwoFactorDto, EnableTwoFactorDto, SetupTwoFactorDto } from "./two-factor.dto";
 import { TwoFactorService } from "./two-factor.service";
 
@@ -35,6 +36,10 @@ export class TwoFactorController {
     const result = await this.twoFactorService.enable(request.user.userId, body.code);
     await this.auditLogService.record(wasRebind ? AuditEvent.MFA_REBOUND : AuditEvent.MFA_ENABLED, {
       actorId: request.user.userId,
+      // TOTP is a property of the account, so the audited resource is the user.
+      action: AuditAction.ENABLE,
+      resourceType: Prisma.ModelName.User,
+      resourceId: request.user.userId,
       ipAddress: request.ip,
       userAgent: request.headers["user-agent"],
     });
@@ -49,6 +54,9 @@ export class TwoFactorController {
     await this.twoFactorService.disable(request.user.userId, body);
     await this.auditLogService.record(AuditEvent.MFA_DISABLED, {
       actorId: request.user.userId,
+      action: AuditAction.DISABLE,
+      resourceType: Prisma.ModelName.User,
+      resourceId: request.user.userId,
       ipAddress: request.ip,
       userAgent: request.headers["user-agent"],
     });

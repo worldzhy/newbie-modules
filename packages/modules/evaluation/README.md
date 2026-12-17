@@ -1,7 +1,7 @@
 # newbie.evaluation
 
 The evaluation capability skeleton (newbie-modules ADR-020): seven tables, four
-ports, and the invariants every evaluation feature shares. `work-evaluation`
+ports, and the invariants every evaluation feature shares. `developer-evaluation`
 (ADR-021) and `security-evaluation` (ADR-022) are the features built on top of
 it; this module knows neither of them.
 

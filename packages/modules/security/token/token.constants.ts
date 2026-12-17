@@ -1,3 +1,6 @@
+/** 第一方 Web 会话的 access token audience（ADR-039 阶段 4）。 */
+export const WEB_ACCESS_TOKEN_AUDIENCE = "nw-web";
+
 export enum TokenSubject {
   APIKEY_ACCESS_TOKEN = "APIKEY_ACCESS_TOKEN",
   USER_ACCESS_TOKEN = "USER_ACCESS_TOKEN",

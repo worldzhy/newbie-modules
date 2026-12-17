@@ -30,7 +30,7 @@ const COLLECTOR_MODULES = [
   "module-hub",
   "backend-monitor",
   "frontend-monitor",
-  "work-evaluation",
+  "developer-evaluation",
 ];
 
 const PRIMITIVES_IMPORT_PATTERN = /@modules\/security\/installation\//;
@@ -58,7 +58,7 @@ function listTypeScriptFiles(directory: string): string[] {
 /** Guards one collector source file against re-implementing the mechanism. */
 function assertCollectorSource(source: string, file: string): void {
   // Only scan files that actually touch installation credential mechanics.
-  // A collector's business code (e.g. work-evaluation's blind subject IDs)
+  // A collector's business code (e.g. developer-evaluation's blind subject IDs)
   // may legitimately use randomUUID/createHash for non-token purposes.
   const TOUCHES_INSTALLATION_PATTERN =
     /tokenHash|issueInstallationCredential|hashInstallationToken|isInstallationToken|installationCredential|credentialSecret/;

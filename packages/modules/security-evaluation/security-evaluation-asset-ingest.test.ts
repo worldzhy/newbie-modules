@@ -23,6 +23,7 @@ interface FakeSubjectRow {
   kind: string;
   subjectKey: string;
   displayName: string;
+  code?: string | null;
   metadata: Record<string, unknown> | undefined;
   credentialRef: string | null;
 }
@@ -116,10 +117,11 @@ function fakePrisma() {
         subjects.push(created);
         return created;
       },
-      update: async (args: { where: { id: string }; data: { displayName: string } }) => {
+      update: async (args: { where: { id: string }; data: { displayName?: string; code?: string | null } }) => {
         const existing = subjects.find((row) => row.id === args.where.id);
         if (!existing) throw new Error(`Unknown subject ${args.where.id}`);
-        existing.displayName = args.data.displayName;
+        if (args.data.displayName !== undefined) existing.displayName = args.data.displayName;
+        if (args.data.code !== undefined) existing.code = args.data.code;
         return existing;
       },
     },
@@ -253,6 +255,7 @@ function fakeSubjectService(prisma: PrismaService) {
         upsert: (args: unknown) => Promise<FakeSubjectRow>;
         findUnique: (args: unknown) => Promise<{ id: string } | null>;
         create: (args: unknown) => Promise<FakeSubjectRow>;
+        update: (args: unknown) => Promise<FakeSubjectRow>;
       };
     };
   return {
@@ -261,6 +264,7 @@ function fakeSubjectService(prisma: PrismaService) {
       kind: string;
       subjectKey: string;
       displayName: string;
+      code?: string | null;
       metadata?: Record<string, unknown>;
       credentialRef?: string | null;
     }) => {
@@ -277,9 +281,19 @@ function fakeSubjectService(prisma: PrismaService) {
         update: {
           displayName: descriptor.displayName,
           metadata: descriptor.metadata,
+          // ADR-081 D1: an omitted code never clears the stored one.
+          ...(descriptor.code !== undefined ? { code: descriptor.code } : {}),
           ...(descriptor.credentialRef !== undefined ? { credentialRef: descriptor.credentialRef } : {}),
         },
       });
+    },
+    /** Mirrors EvaluationSubjectService.updateSubjectIdentity (ADR-072 D3, ADR-081 D1). */
+    updateSubjectIdentity: async (
+      subjectId: string,
+      input: { displayName?: string; code?: string | null },
+    ): Promise<FakeSubjectRow> => {
+      const { evaluationSubject } = store();
+      return evaluationSubject.update({ where: { id: subjectId }, data: input });
     },
     /** Mirrors EvaluationSubjectService.createSubject (ADR-072 D1). */
     createSubject: async (descriptor: {
@@ -287,6 +301,7 @@ function fakeSubjectService(prisma: PrismaService) {
       kind: string;
       subjectKey: string;
       displayName: string;
+      code?: string | null;
       metadata?: Record<string, unknown>;
       credentialRef?: string | null;
     }) => {
@@ -620,18 +635,25 @@ test("re-ingesting a web origin without target paths keeps the stored map (ADR-0
   assert.deepEqual(fake.webOrigins[0].targetPaths, { "auth.login": "/signin" });
 });
 
-test("PATCH /subjects updates only the display name", async () => {
+test("PATCH /subjects updates the mutable identity fields: displayName and code", async () => {
   const fake = fakePrisma();
   const service = serviceWith(fake);
   const [repository] = await service.ingest([
     { kind: "repository", displayName: "o/r", repository: { provider: "github", namespace: "o", name: "r" } },
   ]);
 
-  const updated = await service.updateSubject(repository.subjectId, { displayName: "  Owner/Repo  " });
+  const renamed = await service.updateSubject(repository.subjectId, { displayName: "  Owner/Repo  " });
 
-  assert.equal(updated.displayName, "Owner/Repo");
+  assert.equal(renamed.displayName, "Owner/Repo");
   assert.equal(fake.subjects[0].subjectKey, "github:o/r");
-  await assert.rejects(service.updateSubject(repository.subjectId, {}), /requires displayName/);
+
+  // The code is a second display name: it can be assigned later, and changing it
+  // leaves the subject identity alone (ADR-081 D1).
+  const coded = await service.updateSubject(repository.subjectId, { code: "ZZZ" });
+  assert.equal(coded.code, "ZZZ");
+  assert.equal(fake.subjects[0].subjectKey, "github:o/r");
+
+  await assert.rejects(service.updateSubject(repository.subjectId, {}), /requires displayName or code/);
 });
 
 test("PUT replaces the target path map, PATCH merges by role", async () => {

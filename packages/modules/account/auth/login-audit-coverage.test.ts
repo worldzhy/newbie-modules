@@ -49,6 +49,7 @@ const LOGIN_ENTRY_FILES = [
   "strategies/verification-code.strategy.ts",
   "strategies/google.strategy.ts",
   "lark/lark-auth.service.ts",
+  "nightwatch/nightwatch-auth.service.ts",
   "wechat/auth.service.ts",
   "login-by-approved-subnet.controller.ts",
   "login-by-totp.controller.ts",
@@ -81,7 +82,11 @@ const MINT_PROXIMITY_LINES = 60;
  * eligibility gates (OAuth profile / mini-program phone ownership). They must
  * issue sessions exclusively through AuthService.issueLoginSession().
  */
-const SHARED_ISSUANCE_CHANNEL_FILES = ["lark/lark-auth.service.ts", "wechat/auth.service.ts"];
+const SHARED_ISSUANCE_CHANNEL_FILES = [
+  "lark/lark-auth.service.ts",
+  "nightwatch/nightwatch-auth.service.ts",
+  "wechat/auth.service.ts",
+];
 const SHARED_ISSUANCE_PATTERN = /authService\.issueLoginSession\(/;
 
 function readLines(relativePath: string): string[] {

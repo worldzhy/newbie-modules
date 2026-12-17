@@ -20,6 +20,39 @@ export const AuditResult = {
 } as const;
 
 /**
+ * The finite verb set for the `action` column: what the actor did to the
+ * affected resource. An open-ended string here would make the column
+ * unaggregatable, so a new emitter must reuse a member instead of inventing a
+ * phrase.
+ *
+ * Deliberately NOT PermissionAction: that enum answers "may this caller mutate
+ * X" and only covers API-gated CRUD, while an audit row reports an outcome that
+ * already happened — including events no permission guards at all (login,
+ * consent, token issuance).
+ */
+export const AuditAction = {
+  LOGIN: "login",
+  CREATE: "create",
+  READ: "read",
+  UPDATE: "update",
+  DELETE: "delete",
+  APPROVE: "approve",
+  CONFIRM: "confirm",
+  REVOKE: "revoke",
+  RESTORE: "restore",
+  ROTATE: "rotate",
+  ISSUE: "issue",
+  INVOKE: "invoke",
+  RETRY: "retry",
+  ENABLE: "enable",
+  DISABLE: "disable",
+  RESET: "reset",
+} as const;
+
+/** Union of every legal `action` value, for emitters that narrow their own params. */
+export type AuditActionValue = (typeof AuditAction)[keyof typeof AuditAction];
+
+/**
  * Well-known audit events. This is an open set: domain modules may define and
  * emit their own event strings using the same "domain.action" convention.
  */
@@ -41,13 +74,27 @@ export const AuditEvent = {
   MFA_ENABLED: "mfa.enabled",
   MFA_REBOUND: "mfa.rebound",
   MFA_DISABLED: "mfa.disabled",
+  // OAuth Authorization Server (ADR-081)
+  OAUTH_CLIENT_CREATED: "oauth-client.created",
+  OAUTH_CLIENT_REVOKED: "oauth-client.revoked",
+  OAUTH_AUTHORIZE_CONSENT: "oauth.authorize_consent",
+  OAUTH_TOKEN_ISSUED: "oauth.token_issued",
+  OAUTH_TOKEN_REVOKED: "oauth.token_revoked",
 } as const;
 
 export type AuditLogRecordParams = {
   actorType?: string;
   actorId?: string | null;
-  action?: string;
+  /** The verb that describes the recorded outcome; a member of AuditAction. */
+  action?: AuditActionValue;
+  /**
+   * Prisma model name of the affected aggregate (`Prisma.ModelName.X`), so the
+   * column speaks the same resource vocabulary as the permission layer. Events
+   * spanning several rows (a bulk reorder) leave it and `resourceId` empty and
+   * list the ids in `detail`.
+   */
   resourceType?: string;
+  /** Identity of the single affected row, stringified. */
   resourceId?: string;
   result?: string;
   detail?: Record<string, unknown>;

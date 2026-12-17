@@ -1,213 +1,162 @@
 import {
-  isPenetrationTestingKey,
   findPlaybook,
-  PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING,
-  PENETRATION_TESTING_LEVEL_BY_KEY,
+  PENETRATION_TESTING_PLAYBOOKS,
   type PenetrationTestingLevel,
 } from "../penetration-testing.constants";
-import type { PenetrationTestingAuthorizationRecord } from "../authorization/penetration-testing-authorization.service";
-import type { PenetrationTestingTestObjectRecord } from "../authorization/penetration-testing-test-object.service";
+import type { PenetrationTestingTestObjectRecord } from "../assets/penetration-testing-test-object.service";
+import type {
+  PenetrationTestingConfigurationSnapshot,
+  PenetrationTestingMaintenanceWindow,
+} from "../ports/penetration-testing.contracts";
+
+/** The target's saved execution scope plus the level inputs of this dispatch (ADR-082). */
+export interface PenetrationTestingRunGateRecord extends PenetrationTestingConfigurationSnapshot {
+  configurationId: string;
+  subjectId: string;
+  level: PenetrationTestingLevel;
+  /** Scope row last save; an L4 run is refused until it is newer than a failed cleanup. */
+  scopeUpdatedAt: Date;
+}
 
 export type PenetrationTestingGateReason =
-  | "UNKNOWN_STANDARD_KEY"
   | "TARGET_NOT_ACTIVE"
   | "TARGET_NOT_VERIFIED"
-  | "AUTHORIZATION_MISSING"
-  | "AUTHORIZATION_SUBJECT_MISMATCH"
-  | "AUTHORIZATION_LEVEL_MISMATCH"
-  | "AUTHORIZATION_NOT_YET_VALID"
-  | "AUTHORIZATION_EXPIRED"
-  | "AUTHORIZATION_FINDING_MISMATCH"
-  | "AUTHORIZATION_ATTACK_CLASS_MISMATCH"
+  | "TARGET_REVOKED"
+  | "CONFIGURATION_MISSING"
+  | "LEVEL_NOT_SUPPORTED"
+  | "L3_FINDING_REQUIRED"
+  | "L3_FINDING_NOT_FOUND"
+  | "L3_ATTACK_CLASS_REQUIRED"
+  | "L3_ATTACK_CLASS_UNKNOWN"
+  | "L4_ENVIRONMENT_NOT_ALLOWED"
   | "L4_MAINTENANCE_WINDOW_MISSING"
   | "L4_OUTSIDE_MAINTENANCE_WINDOW"
   | "L4_CLEANUP_PENDING_RECOVERY"
   | "PLAYBOOK_UNKNOWN"
-  | "TEST_OBJECT_MISSING"
-  | "TEST_OBJECT_KIND_MISMATCH"
-  | "ACTIVE_RUN_CONFLICT";
+  | "TEST_OBJECT_MISSING";
 
 export interface PenetrationTestingGateInput {
-  /** The run's subject; the authorization row must be bound to it. */
   subjectId: string;
-  standardKey: string;
-  /** Client-supplied intent only; never an authorization decision. */
-  runConfig: Record<string, unknown>;
-  target: { environment: string; verificationStatus: string; isActive: boolean };
-  authorization: PenetrationTestingAuthorizationRecord | null;
+  level: PenetrationTestingLevel;
+  target: { environment: string; verificationStatus: string; isActive: boolean; skipVerification: boolean };
+  /** Null when the target has no saved execution scope. */
+  configuration: PenetrationTestingRunGateRecord | null;
+  /** Levels the deployment's runner can execute; an empty list blocks every level. */
+  runnerLevels: readonly PenetrationTestingLevel[];
+  findingExists: boolean;
   testObject: PenetrationTestingTestObjectRecord | null;
-  /** Standard keys of the subject's QUEUED/RUNNING runs. */
-  activeStandardKeys: string[];
-  /**
-   * `startedAt` of the subject's most recent L4 execution when it ended
-   * CLEANUP_FAILED, otherwise null (ADR-050 §6). A later approval clears it.
-   */
   lastL4CleanupFailedAt: Date | null;
   now: Date;
+  /**
+   * Readiness projection: checks that depend on the dispatch's own inputs (the
+   * L3 finding and attack class, the L4 playbook and test object) are skipped,
+   * because they are chosen per dispatch and not part of the saved scope.
+   */
+  scopeOnly?: boolean;
 }
 
 export type PenetrationTestingGateDecision =
   | {
       ok: true;
-      level: PenetrationTestingLevel;
-      authorization: PenetrationTestingAuthorizationRecord;
+      configuration: PenetrationTestingRunGateRecord;
       testObject: PenetrationTestingTestObjectRecord | null;
       playbookId: string | null;
     }
   | { ok: false; reason: PenetrationTestingGateReason; detail?: string };
 
 /**
- * The fail-closed gate (ADR-075 §4). Pure function: every input has already been
- * reloaded from the database by the run service, so a run config can never
- * assert its own authorization.
- *
- * Layer 1 (ownership) is represented by `target`: only an active, VERIFIED row
- * reaches this function. Layers 2 and 3 (written authorization and execution
- * snapshot) are checked here and in the host adapter respectively; the adapter
- * re-resolves the target and requires the snapshot to stay inside
- * `authorization.allowedCidrs`.
- *
- * L4 additionally requires: NON_PRODUCTION, an absolute maintenance window that
- * contains `now`, a known playbook, a matching approved disposable test object,
- * and no other active run on the same subject. L3 requires the authorization to
- * bind exactly the finding and attack class carried by the run config. Every
- * level requires the authorization row itself to be bound to the run's subject
- * and level, so a row fetched by id cannot authorize a different subject.
+ * Pure fail-closed validation shared by settings readiness, run admission and
+ * execution revalidation. Every call answers "could this level dispatch right
+ * now", so readiness and admission can never disagree.
  */
 export function evaluatePenetrationTestingGate(input: PenetrationTestingGateInput): PenetrationTestingGateDecision {
-  if (!isPenetrationTestingKey(input.standardKey)) {
-    return { ok: false, reason: "UNKNOWN_STANDARD_KEY", detail: input.standardKey };
+  if (!input.target.isActive) return { ok: false, reason: "TARGET_NOT_ACTIVE" };
+  if (input.target.verificationStatus === "REVOKED") {
+    return { ok: false, reason: "TARGET_REVOKED" };
   }
-  const standardKey = input.standardKey;
-  const level = PENETRATION_TESTING_LEVEL_BY_KEY[standardKey];
-
-  if (!input.target.isActive) {
-    return { ok: false, reason: "TARGET_NOT_ACTIVE" };
-  }
-  if (input.target.verificationStatus !== "VERIFIED") {
+  if (!input.target.skipVerification && input.target.verificationStatus !== "VERIFIED") {
     return { ok: false, reason: "TARGET_NOT_VERIFIED", detail: input.target.verificationStatus };
   }
 
-  const authorization = input.authorization;
-  if (!authorization) {
-    return { ok: false, reason: "AUTHORIZATION_MISSING" };
-  }
-  if (authorization.status !== "APPROVED") {
-    return { ok: false, reason: "AUTHORIZATION_MISSING", detail: authorization.status };
-  }
-  if (authorization.subjectId !== input.subjectId) {
-    return { ok: false, reason: "AUTHORIZATION_SUBJECT_MISMATCH" };
-  }
-  if (authorization.level !== level) {
-    return {
-      ok: false,
-      reason: "AUTHORIZATION_LEVEL_MISMATCH",
-      detail: `authorization is ${authorization.level}, run is ${level}`,
-    };
-  }
-  if (input.now.getTime() < authorization.validFrom.getTime()) {
-    return {
-      ok: false,
-      reason: "AUTHORIZATION_NOT_YET_VALID",
-      detail: authorization.validFrom.toISOString(),
-    };
-  }
-  if (input.now.getTime() > authorization.validUntil.getTime()) {
-    return { ok: false, reason: "AUTHORIZATION_EXPIRED", detail: authorization.validUntil.toISOString() };
+  const configuration = input.configuration;
+  if (!configuration) return { ok: false, reason: "CONFIGURATION_MISSING" };
+  if (!input.runnerLevels.includes(input.level)) {
+    return { ok: false, reason: "LEVEL_NOT_SUPPORTED", detail: input.level };
   }
 
-  if (level !== "L4" && input.activeStandardKeys.includes(PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING)) {
-    return {
-      ok: false,
-      reason: "ACTIVE_RUN_CONFLICT",
-      detail: "a destructive-testing run is active on this subject",
-    };
-  }
-
-  if (level === "L3") {
-    const findingId = readString(input.runConfig, "findingId");
-    const attackClass = readString(input.runConfig, "attackClass");
-    if (!findingId || findingId !== authorization.findingId) {
-      return { ok: false, reason: "AUTHORIZATION_FINDING_MISMATCH" };
-    }
-    if (!attackClass || attackClass !== authorization.attackClass) {
-      return { ok: false, reason: "AUTHORIZATION_ATTACK_CLASS_MISMATCH" };
+  if (input.level === "L3" && !input.scopeOnly) {
+    if (!configuration.findingId) return { ok: false, reason: "L3_FINDING_REQUIRED" };
+    if (!input.findingExists) return { ok: false, reason: "L3_FINDING_NOT_FOUND" };
+    if (!configuration.attackClass) return { ok: false, reason: "L3_ATTACK_CLASS_REQUIRED" };
+    if (!PENETRATION_TESTING_PLAYBOOKS.some((playbook) => playbook.attackClass === configuration.attackClass)) {
+      return { ok: false, reason: "L3_ATTACK_CLASS_UNKNOWN", detail: configuration.attackClass };
     }
   }
 
-  if (level !== "L4") {
-    return { ok: true, level, authorization, testObject: null, playbookId: null };
+  if (input.level !== "L4") {
+    return { ok: true, configuration, testObject: null, playbookId: null };
   }
 
   if (input.target.environment !== "NON_PRODUCTION") {
-    return {
-      ok: false,
-      reason: "L4_OUTSIDE_MAINTENANCE_WINDOW",
-      detail: `environment ${input.target.environment} is not NON_PRODUCTION`,
-    };
+    return { ok: false, reason: "L4_ENVIRONMENT_NOT_ALLOWED", detail: input.target.environment };
   }
-  const window = authorization.maintenanceWindow;
-  if (!window) {
-    return { ok: false, reason: "L4_MAINTENANCE_WINDOW_MISSING" };
-  }
+  const window = configuration.maintenanceWindow;
+  if (!window) return { ok: false, reason: "L4_MAINTENANCE_WINDOW_MISSING" };
   if (!insideMaintenanceWindow(window, input.now)) {
     return { ok: false, reason: "L4_OUTSIDE_MAINTENANCE_WINDOW" };
   }
-  // A target whose last action could not be proven clean stays off-limits. The
-  // approval that follows is the operator's explicit recovery, so only an
-  // approval newer than the failed wall makes L4 available again.
-  if (
-    input.lastL4CleanupFailedAt &&
-    (!authorization.approvedAt || input.lastL4CleanupFailedAt.getTime() >= authorization.approvedAt.getTime())
-  ) {
+  if (input.lastL4CleanupFailedAt && input.lastL4CleanupFailedAt.getTime() >= configuration.scopeUpdatedAt.getTime()) {
     return {
       ok: false,
       reason: "L4_CLEANUP_PENDING_RECOVERY",
       detail: input.lastL4CleanupFailedAt.toISOString(),
     };
   }
-  if (input.activeStandardKeys.length > 0) {
-    return {
-      ok: false,
-      reason: "ACTIVE_RUN_CONFLICT",
-      detail: `active runs: ${input.activeStandardKeys.join(", ")}`,
-    };
+
+  if (input.scopeOnly) {
+    return { ok: true, configuration, testObject: null, playbookId: null };
   }
 
-  const playbookId = readString(input.runConfig, "playbookId");
-  const playbook = findPlaybook(playbookId);
-  if (!playbook) {
-    return { ok: false, reason: "PLAYBOOK_UNKNOWN", detail: playbookId ?? undefined };
-  }
-  const testObjectId = readString(input.runConfig, "testObjectId");
-  if (!testObjectId || !input.testObject) {
-    return { ok: false, reason: "TEST_OBJECT_MISSING" };
-  }
-  if (input.testObject.kind !== playbook.testObjectKind) {
-    return {
-      ok: false,
-      reason: "TEST_OBJECT_KIND_MISMATCH",
-      detail: `playbook ${playbook.id} needs ${playbook.testObjectKind}, test object is ${input.testObject.kind}`,
-    };
-  }
+  const playbook = findPlaybook(configuration.playbookId);
+  if (!playbook) return { ok: false, reason: "PLAYBOOK_UNKNOWN", detail: configuration.playbookId };
+  if (!configuration.testObjectId || !input.testObject) return { ok: false, reason: "TEST_OBJECT_MISSING" };
 
-  return { ok: true, level, authorization, testObject: input.testObject, playbookId: playbook.id };
+  return { ok: true, configuration, testObject: input.testObject, playbookId: playbook.id };
 }
 
-/**
- * `start` and `end` are absolute ISO-8601 instants (with offset or `Z`); the
- * timezone label is informational. An action window is approved per action, so
- * it is stored as a concrete interval rather than a recurring rule.
- */
-export function insideMaintenanceWindow(window: { start: string; end: string }, now: Date): boolean {
-  const start = Date.parse(window.start);
-  const end = Date.parse(window.end);
-  if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return false;
-  const at = now.getTime();
-  return at >= start && at <= end;
+/** `HH:mm` window start and `HH:mm` window end, exclusive of the end instant. */
+export function insideMaintenanceWindow(window: PenetrationTestingMaintenanceWindow, now: Date): boolean {
+  const start = parseClockMinutes(window.startTime);
+  const end = parseClockMinutes(window.endTime);
+  if (start === null || end === null || start === end) return false;
+  const current = minutesInTimeZone(now, window.timezone);
+  if (current === null) return false;
+  if (start < end) return current >= start && current < end;
+  return current >= start || current < end;
 }
 
-function readString(config: Record<string, unknown>, key: string): string | null {
-  const value = config[key];
-  return typeof value === "string" && value.trim() ? value.trim() : null;
+/** Minutes since midnight for `HH:mm`, or null when the value is not a wall-clock time. */
+export function parseClockMinutes(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value.trim());
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+/** Wall-clock minutes of `instant` inside `timeZone`, or null for an unknown zone. */
+export function minutesInTimeZone(instant: Date, timeZone: string): number | null {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(instant);
+    const hour = Number(parts.find((part) => part.type === "hour")?.value);
+    const minute = Number(parts.find((part) => part.type === "minute")?.value);
+    if (!Number.isInteger(hour) || !Number.isInteger(minute)) return null;
+    return hour * 60 + minute;
+  } catch {
+    return null;
+  }
 }

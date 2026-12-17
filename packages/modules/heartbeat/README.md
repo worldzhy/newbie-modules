@@ -4,10 +4,14 @@ Newbie heartbeat module. One heartbeat token = one running deployment endpoint.
 
 ## API Groups
 
-| Group            | Auth                | Base path                  |
-| ---------------- | ------------------- | -------------------------- |
-| Host integration | Host JWT/Guard      | `/heartbeat/installations` |
-| Instance ping    | `X-Heartbeat-Token` | `POST /heartbeat/ping`     |
+| Group            | Auth                                         | Base path                  |
+| ---------------- | -------------------------------------------- | -------------------------- |
+| Host integration | Host JWT/Guard                               | `/heartbeat/installations` |
+| Instance ping    | `Authorization: Bearer <installation token>` | `/heartbeat/ping`          |
+
+Ping authentication is the installation token resolved by `@InstallationAuth("heartbeat")`
+against `HeartbeatInstallation.tokenHash`. `X-Heartbeat-Token` still works as a deprecated
+alias for the SDK migration window, but new clients send the bearer header.
 
 A ping is a pure liveness touch (`lastSeenAt`), optionally carrying
 self-reported facts (`appVersion` / `env` / `instanceId`). The response carries

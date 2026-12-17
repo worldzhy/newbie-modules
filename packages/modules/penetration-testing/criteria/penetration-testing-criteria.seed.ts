@@ -180,7 +180,7 @@ export class PenetrationTestingCriteriaSeed implements OnModuleInit {
           {
             criterionKey: PENETRATION_TESTING_CRITERION_BROKEN_ACCESS_CONTROL,
             name: "Broken access control signal",
-            description: "A scan rule reports a likely authorization or authentication bypass.",
+            description: "A scan rule reports a likely access-control or authentication bypass.",
             metadata: {
               severity: SEVERITY[PENETRATION_TESTING_CRITERION_BROKEN_ACCESS_CONTROL],
               mechanism: "engine",
@@ -215,14 +215,14 @@ export class PenetrationTestingCriteriaSeed implements OnModuleInit {
         standardKey: PENETRATION_TESTING_KEY_EXPLOIT_VERIFICATION,
         version: PENETRATION_TESTING_RULE_SET_VERSION,
         description:
-          "Exploit verification (L3): one approved finding and attack class are verified with a read-only technique; proving exploitability stops at read access.",
+          "Exploit verification (L3): one selected finding and attack class are verified with a read-only technique; proving exploitability stops at read access.",
         metadata: { level: "L3", mechanism: "exploit-verification", criteriaKind: "ASSERTION" },
         criteria: [
           {
             criterionKey: PENETRATION_TESTING_CRITERION_CONFIRMED_EXPLOIT,
             name: "Confirmed exploit",
             description:
-              "The approved attack class was successfully exercised against the approved finding with a read-only technique.",
+              "The selected attack class was successfully exercised against the selected finding with a read-only technique.",
             metadata: {
               severity: SEVERITY[PENETRATION_TESTING_CRITERION_CONFIRMED_EXPLOIT],
               severityPolicy: "E2: confirmed exploitation may raise a suspected E1 finding by one level",
@@ -236,14 +236,14 @@ export class PenetrationTestingCriteriaSeed implements OnModuleInit {
         standardKey: PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING,
         version: PENETRATION_TESTING_RULE_SET_VERSION,
         description:
-          "Destructive testing (L4): a fixed playbook performs one controlled write against an approved disposable object, verifies it, cleans up and verifies the cleanup.",
+          "Destructive testing (L4): a fixed playbook performs one controlled write against an selected disposable object, verifies it, cleans up and verifies the cleanup.",
         metadata: { level: "L4", mechanism: "destructive-testing", criteriaKind: "ASSERTION" },
         criteria: [
           {
             criterionKey: PENETRATION_TESTING_CRITERION_DESTRUCTIVE_IMPACT,
             name: "Confirmed destructive impact",
             description:
-              "The playbook demonstrably changed the approved test object and cleaned up successfully; business impact is proven without raising the underlying finding's severity.",
+              "The playbook demonstrably changed the selected test object and cleaned up successfully; business impact is proven without raising the underlying finding's severity.",
             metadata: {
               severity: SEVERITY[PENETRATION_TESTING_CRITERION_DESTRUCTIVE_IMPACT],
               severityPolicy: "E3: business impact only, never a severity uplift",

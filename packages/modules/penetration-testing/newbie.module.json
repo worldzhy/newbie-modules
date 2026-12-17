@@ -7,6 +7,6 @@
     "prismaSchema": "prisma/schema.prisma"
   },
   "requires": {
-    "modules": ["evaluation", "security"]
+    "modules": ["alert-center", "evaluation", "security"]
   }
 }

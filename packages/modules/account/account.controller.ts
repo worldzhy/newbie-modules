@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Headers, Ip, Patch, Post, Req } from "@nestjs/common";
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
-import { VerificationCodeUse } from "@generated/prisma/client";
+import { Prisma, VerificationCodeUse } from "@generated/prisma/client";
 import { NewbieException, NewbieExceptionType } from "@devbie/newbie/exceptions/newbie.exception";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { compareHash } from "@devbie/newbie/utilities/common.util";
@@ -8,7 +8,7 @@ import { UserRequest } from "@modules/security/security.interface";
 import { AccountService } from "@modules/account/account.service";
 import { verifyEmail, verifyPhone } from "@modules/account/helpers/validator";
 import { VerificationCodeService } from "@modules/account/modules/verification-code/verification-code.service";
-import { AuditLogService, AuditEvent } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
 import { LimitLoginByIp } from "@modules/security/rate-limiter/rate-limiter.decorator";
 import { NoGuard } from "@modules/security/authentication/public/public.decorator";
 import { RequireOwner } from "@modules/security/authorization/require-owner.decorator";
@@ -102,6 +102,9 @@ export class AccountController {
 
     await this.auditLogService.record(AuditEvent.PASSWORD_CHANGED, {
       actorId: userId,
+      action: AuditAction.UPDATE,
+      resourceType: Prisma.ModelName.User,
+      resourceId: userId,
       ipAddress,
       userAgent,
     });
@@ -163,6 +166,9 @@ export class AccountController {
         await this.prisma.session.deleteMany({ where: { userId: updated.id } });
         await this.auditLogService.record(AuditEvent.PASSWORD_RESET, {
           actorId: updated.id,
+          action: AuditAction.RESET,
+          resourceType: Prisma.ModelName.User,
+          resourceId: updated.id,
           ipAddress,
           userAgent,
         });
@@ -189,6 +195,9 @@ export class AccountController {
         await this.prisma.session.deleteMany({ where: { userId: updated.id } });
         await this.auditLogService.record(AuditEvent.PASSWORD_RESET, {
           actorId: updated.id,
+          action: AuditAction.RESET,
+          resourceType: Prisma.ModelName.User,
+          resourceId: updated.id,
           ipAddress,
           userAgent,
         });

@@ -53,6 +53,17 @@ typescript@^5.0.0:
   resolved "https://registry.yarnpkg.com/typescript/-/typescript-5.9.3.tgz"
 `;
 
+const PNPM_LOCKFILE = `lockfileVersion: '9.0'
+
+packages:
+  lodash@4.17.20: {}
+  typescript@5.9.3: {}
+
+snapshots:
+  lodash@4.17.20: {}
+  typescript@5.9.3: {}
+`;
+
 function fakeAssets() {
   const writes = { items: 0, touched: 0 };
   const assets = {
@@ -174,6 +185,32 @@ test("a yarn classic lockfile resolves packages and takes the dev split from the
     stubExcerpts(),
     fakeRepositoryAccess({
       "yarn.lock": YARN_LOCKFILE,
+      "package.json": JSON.stringify({
+        dependencies: { lodash: "^4.17.0" },
+        devDependencies: { typescript: "^5.0.0" },
+      }),
+    }),
+  );
+
+  const collection = await provider.collect(subject, ruleSetVersion);
+
+  assert.deepEqual(
+    collection.items.map((item) => item.id),
+    ["pkg:npm:lodash@4.17.20", "pkg:npm:typescript@5.9.3"],
+  );
+  assert.equal(collection.items[1].payload?.isDev, true);
+  assert.equal(collection.declaredUnlinked.total, 0);
+});
+
+test("a pnpm lockfile resolves packages and takes missing dev flags from the manifest", async () => {
+  const { assets } = fakeAssets();
+  const provider = new SecurityEvaluationEvidenceProvider(
+    stubPrisma(),
+    assets,
+    stubNegativeCache(),
+    stubExcerpts(),
+    fakeRepositoryAccess({
+      "pnpm-lock.yaml": PNPM_LOCKFILE,
       "package.json": JSON.stringify({
         dependencies: { lodash: "^4.17.0" },
         devDependencies: { typescript: "^5.0.0" },
