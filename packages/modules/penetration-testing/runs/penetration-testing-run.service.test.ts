@@ -54,7 +54,6 @@ function harness(activeStandardKeys: string[] = []) {
   const service = new PenetrationTestingRunService(
     runner as never,
     prisma as never,
-    { resolve: async () => undefined, raise: async () => undefined } as never,
     configurations as never,
     runs as never,
     criteria as never,
