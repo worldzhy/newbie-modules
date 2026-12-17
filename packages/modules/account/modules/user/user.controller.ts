@@ -17,7 +17,7 @@ import { RequirePermission } from "@modules/security/authorization/require-permi
 import { compareHash } from "@devbie/newbie/utilities/common.util";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { TokenService } from "@modules/security/token/token.service";
-import { AuditLogService, AuditEvent } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditLogService, AuditEvent } from "@modules/audit/audit-log.service";
 import { UserRequest } from "@modules/security/security.interface";
 import { UserService } from "./user.service";
 import {
@@ -239,7 +239,8 @@ export class UserController {
     if (roles !== undefined) {
       await this.auditLogService.record(AuditEvent.ROLES_CHANGED, {
         actorId: request.user.userId,
-        resourceType: "user",
+        action: AuditAction.UPDATE,
+        resourceType: Prisma.ModelName.User,
         resourceId: userId,
         ipAddress: request.ip,
         userAgent: request.headers["user-agent"],
@@ -278,7 +279,8 @@ export class UserController {
     // Record the removed identity because the user row no longer carries it.
     await this.auditLogService.record(AuditEvent.USER_DELETED, {
       actorId: req.user.userId,
-      resourceType: "user",
+      action: AuditAction.DELETE,
+      resourceType: Prisma.ModelName.User,
       resourceId: userId,
       ipAddress: req.ip,
       userAgent: req.headers["user-agent"],

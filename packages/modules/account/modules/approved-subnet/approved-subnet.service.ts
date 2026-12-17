@@ -1,11 +1,11 @@
 import { BadRequestException, ForbiddenException, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import type { Prisma } from "@generated/prisma/client";
+import { Prisma } from "@generated/prisma/client";
 import { ApprovedSubnet } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import anonymize from "ip-anonymize";
 import { Expose, expose } from "../../helpers/expose";
-import { AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
 import { GeolocationService } from "@modules/audit/helpers/geolocation.service";
 import { computeSubnetHmac } from "../../helpers/subnet-hmac";
 import { compareHash, generateHash } from "@devbie/newbie/utilities/common.util";
@@ -69,7 +69,8 @@ export class ApprovedSubnetService {
     });
     await this.auditLogService.record(AuditEvent.APPROVED_SUBNET_DELETED, {
       actorId: userId,
-      resourceType: "approved-subnet",
+      action: AuditAction.DELETE,
+      resourceType: Prisma.ModelName.ApprovedSubnet,
       resourceId: String(deletedSubnet.id),
       detail: { subnetHmac: deletedSubnet.subnetHmac },
     });
@@ -110,7 +111,8 @@ export class ApprovedSubnetService {
     });
     await this.auditLogService.record(AuditEvent.APPROVED_SUBNET_APPROVED, {
       actorId: userId,
-      resourceType: "approved-subnet",
+      action: AuditAction.APPROVE,
+      resourceType: Prisma.ModelName.ApprovedSubnet,
       resourceId: String(approvedSubnet.id),
       ipAddress,
       detail: { subnetHmac, countryCode: approvedSubnet.countryCode },

@@ -14,7 +14,7 @@ import { ApiBearerAuth, ApiBody, ApiOperation, ApiResponse, ApiTags } from "@nes
 import { PermissionAction, Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
-import { AuditLogService, AuditEvent } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditLogService, AuditEvent } from "@modules/audit/audit-log.service";
 import { PermissionResponseDto } from "../permission/permission.dto";
 import {
   CreateRoleDto,
@@ -61,7 +61,10 @@ export class RoleController {
     });
 
     await this.auditLogService.record(AuditEvent.ROLES_CHANGED, {
-      detail: { action: "role_created", roleId: role.id, roleName: role.name },
+      action: AuditAction.CREATE,
+      resourceType: Prisma.ModelName.Role,
+      resourceId: String(role.id),
+      detail: { action: "role_created", roleName: role.name },
     });
 
     return this.toResponseDto(role, 0);
@@ -146,7 +149,10 @@ export class RoleController {
     const updated = await this.prisma.role.update({ where: { id: roleId }, data: body });
 
     await this.auditLogService.record(AuditEvent.ROLES_CHANGED, {
-      detail: { action: "role_updated", roleId, roleName: updated.name },
+      action: AuditAction.UPDATE,
+      resourceType: Prisma.ModelName.Role,
+      resourceId: String(roleId),
+      detail: { action: "role_updated", roleName: updated.name },
     });
 
     const userCount = await this.prisma.userRole.count({ where: { roleId } });
@@ -175,7 +181,10 @@ export class RoleController {
     const deleted = await this.prisma.role.delete({ where: { id: roleId } });
 
     await this.auditLogService.record(AuditEvent.ROLES_CHANGED, {
-      detail: { action: "role_deleted", roleId, roleName: deleted.name },
+      action: AuditAction.DELETE,
+      resourceType: Prisma.ModelName.Role,
+      resourceId: String(roleId),
+      detail: { action: "role_deleted", roleName: deleted.name },
     });
 
     return this.toResponseDto(deleted, 0);
@@ -231,9 +240,11 @@ export class RoleController {
     });
 
     await this.auditLogService.record(AuditEvent.ROLES_CHANGED, {
+      action: AuditAction.UPDATE,
+      resourceType: Prisma.ModelName.Role,
+      resourceId: String(roleId),
       detail: {
         action: "role_permission_groups_replaced",
-        roleId,
         roleName: role.name,
         permissionGroupIds: body.permissionGroupIds,
       },

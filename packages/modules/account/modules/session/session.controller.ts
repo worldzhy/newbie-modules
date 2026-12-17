@@ -6,7 +6,7 @@ import { ListSessionsRequestDto, ListSessionsResponseDto, SessionResponseDto } f
 import { SESSION_NOT_FOUND } from "@devbie/newbie/exceptions/errors.constants";
 import { UserRequest } from "@modules/security/security.interface";
 import { RequireOwner } from "@modules/security/authorization/require-owner.decorator";
-import { AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
 
 /**
  * Columns a session API may return. A Session row also holds the current and
@@ -115,7 +115,8 @@ export class SessionController {
     await this.auditLogService.record(AuditEvent.SESSION_REVOKED, {
       actorType: AuditActorType.USER,
       actorId: req.user.userId,
-      resourceType: "session",
+      action: AuditAction.REVOKE,
+      resourceType: Prisma.ModelName.Session,
       resourceId: String(id),
       detail: { sessionOwnerId: userId, isCurrentSession: req.user.sessionId === id },
       ipAddress: req.ip,

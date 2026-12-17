@@ -17,7 +17,7 @@ import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagg
 import { NavPlacement, PermissionAction, Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
-import { AuditLogService, AuditEvent } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditLogService, AuditEvent } from "@modules/audit/audit-log.service";
 import {
   AddPermissionGroupPermissionDto,
   CreatePermissionGroupDto,
@@ -53,7 +53,10 @@ export class PermissionGroupController {
     const group = await this.prisma.permissionGroup.create({ data: await this.withCreateNavOrder(body) });
 
     await this.auditLogService.record(AuditEvent.ROLES_CHANGED, {
-      detail: { action: "permission_group_created", permissionGroupId: group.id, name: group.name },
+      action: AuditAction.CREATE,
+      resourceType: Prisma.ModelName.PermissionGroup,
+      resourceId: String(group.id),
+      detail: { action: "permission_group_created", name: group.name },
     });
 
     return this.toResponseDto(group);
@@ -124,7 +127,11 @@ export class PermissionGroupController {
       body.ids.map((id, index) => this.prisma.permissionGroup.update({ where: { id }, data: { navOrder: index + 1 } })),
     );
 
+    // audit: multi-target — a reorder rewrites several groups at once, so the ids
+    // live in detail and the row carries no single resource id.
     await this.auditLogService.record(AuditEvent.ROLES_CHANGED, {
+      action: AuditAction.UPDATE,
+      resourceType: Prisma.ModelName.PermissionGroup,
       detail: { action: "permission_group_nav_order_changed", ids: body.ids },
     });
 
@@ -157,7 +164,10 @@ export class PermissionGroupController {
     const updated = await this.prisma.permissionGroup.update({ where: { id }, data: this.withUpdateNavOrder(body) });
 
     await this.auditLogService.record(AuditEvent.ROLES_CHANGED, {
-      detail: { action: "permission_group_updated", permissionGroupId: id, name: updated.name },
+      action: AuditAction.UPDATE,
+      resourceType: Prisma.ModelName.PermissionGroup,
+      resourceId: String(id),
+      detail: { action: "permission_group_updated", name: updated.name },
     });
 
     return this.toResponseDto(updated);
@@ -177,7 +187,10 @@ export class PermissionGroupController {
     const deleted = await this.prisma.permissionGroup.delete({ where: { id } });
 
     await this.auditLogService.record(AuditEvent.ROLES_CHANGED, {
-      detail: { action: "permission_group_deleted", permissionGroupId: id, name: deleted.name },
+      action: AuditAction.DELETE,
+      resourceType: Prisma.ModelName.PermissionGroup,
+      resourceId: String(id),
+      detail: { action: "permission_group_deleted", name: deleted.name },
     });
 
     return this.toResponseDto(deleted);
@@ -199,9 +212,11 @@ export class PermissionGroupController {
       });
 
       await this.auditLogService.record(AuditEvent.ROLES_CHANGED, {
+        action: AuditAction.UPDATE,
+        resourceType: Prisma.ModelName.PermissionGroup,
+        resourceId: String(id),
         detail: {
           action: "permission_group_permission_added",
-          permissionGroupId: id,
           permissionAction: body.action,
           resource: body.resource,
         },
@@ -234,9 +249,11 @@ export class PermissionGroupController {
     await this.prisma.permissionGroupPermission.delete({ where: { id: permissionId } });
 
     await this.auditLogService.record(AuditEvent.ROLES_CHANGED, {
+      action: AuditAction.UPDATE,
+      resourceType: Prisma.ModelName.PermissionGroup,
+      resourceId: String(id),
       detail: {
         action: "permission_group_permission_removed",
-        permissionGroupId: id,
         permissionId,
       },
     });
@@ -267,9 +284,11 @@ export class PermissionGroupController {
     });
 
     await this.auditLogService.record(AuditEvent.ROLES_CHANGED, {
+      action: AuditAction.UPDATE,
+      resourceType: Prisma.ModelName.PermissionGroup,
+      resourceId: String(id),
       detail: {
         action: "permission_group_permissions_replaced",
-        permissionGroupId: id,
         count: body.permissions.length,
       },
     });

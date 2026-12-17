@@ -5,7 +5,7 @@ import { OAuthClient, Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { generateHash } from "@devbie/newbie/utilities/common.util";
 import { TokenService } from "@modules/security/token/token.service";
-import { AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
 import { SessionService } from "@modules/account/modules/session/session.service";
 
 /**
@@ -127,7 +127,8 @@ export class OAuthService {
     await this.auditLogService.record(AuditEvent.OAUTH_CLIENT_CREATED, {
       actorType: AuditActorType.USER,
       actorId: params.actorId,
-      resourceType: "oauth-client",
+      action: AuditAction.CREATE,
+      resourceType: Prisma.ModelName.OAuthClient,
       resourceId: client.clientId,
       ipAddress: params.ipAddress,
       userAgent: params.userAgent,
@@ -151,7 +152,8 @@ export class OAuthService {
     await this.auditLogService.record(AuditEvent.OAUTH_CLIENT_REVOKED, {
       actorType: AuditActorType.USER,
       actorId: params.actorId,
-      resourceType: "oauth-client",
+      action: AuditAction.REVOKE,
+      resourceType: Prisma.ModelName.OAuthClient,
       resourceId: client.clientId,
       ipAddress: params.ipAddress,
       userAgent: params.userAgent,
@@ -244,7 +246,8 @@ export class OAuthService {
     await this.auditLogService.record(AuditEvent.OAUTH_AUTHORIZE_CONSENT, {
       actorType: AuditActorType.USER,
       actorId: params.userId,
-      resourceType: "oauth-client",
+      action: AuditAction.APPROVE,
+      resourceType: Prisma.ModelName.OAuthClient,
       resourceId: client.clientId,
       detail: { scope: grantedScope },
     });
@@ -391,7 +394,8 @@ export class OAuthService {
     await this.auditLogService.record(AuditEvent.OAUTH_TOKEN_ISSUED, {
       actorType: AuditActorType.USER,
       actorId: codeRow.userId,
-      resourceType: "oauth-client",
+      action: AuditAction.ISSUE,
+      resourceType: Prisma.ModelName.OAuthClient,
       resourceId: codeRow.clientId,
       ipAddress: params.ipAddress,
       userAgent: params.userAgent,
@@ -482,7 +486,8 @@ export class OAuthService {
     await this.auditLogService.record(AuditEvent.OAUTH_TOKEN_ISSUED, {
       actorType: AuditActorType.USER,
       actorId: session.userId,
-      resourceType: "oauth-client",
+      action: AuditAction.ISSUE,
+      resourceType: Prisma.ModelName.OAuthClient,
       resourceId: session.oauthClientId,
       ipAddress: params.ipAddress,
       userAgent: params.userAgent,
@@ -516,16 +521,20 @@ export class OAuthService {
     await this.auditLogService.record(AuditEvent.SESSION_REVOKED, {
       actorType: AuditActorType.USER,
       actorId: session.userId,
-      resourceType: "session",
-      detail: { reason: "oauth_revoke", sessionId: session.id, matched },
+      action: AuditAction.REVOKE,
+      resourceType: Prisma.ModelName.Session,
+      resourceId: String(session.id),
+      detail: { reason: "oauth_revoke", matched },
       ipAddress: params.ipAddress,
       userAgent: params.userAgent,
     });
     await this.auditLogService.record(AuditEvent.OAUTH_TOKEN_REVOKED, {
       actorType: AuditActorType.USER,
       actorId: session.userId,
-      resourceType: "session",
-      detail: { matched, sessionId: session.id, clientId: params.clientId },
+      action: AuditAction.REVOKE,
+      resourceType: Prisma.ModelName.Session,
+      resourceId: String(session.id),
+      detail: { matched, clientId: params.clientId },
       ipAddress: params.ipAddress,
       userAgent: params.userAgent,
     });

@@ -1,5 +1,11 @@
 import type { Request } from "express";
-import { AuditActorType, AuditEvent, AuditLogService, AuditResult } from "@modules/audit/audit-log.service";
+import {
+  AuditAction,
+  AuditActorType,
+  AuditEvent,
+  AuditLogService,
+  AuditResult,
+} from "@modules/audit/audit-log.service";
 
 /**
  * Parameters for a failed-login audit row. 'actorId' is null when the
@@ -22,6 +28,10 @@ export type RecordLoginFailureParams = {
  * Record a failed login attempt. Every authentication strategy must call
  * this on rejection: auth guards run before the global audit interceptor,
  * so a rejected request would otherwise leave no trail.
+ *
+ * A rejected login has no resource: no session was minted, and `actorId` is
+ * null whenever the rejection happened before an identity was established.
+ * That is why this row carries `action` but never a resource type or id.
  */
 export async function recordLoginFailure(
   auditLogService: AuditLogService,
@@ -30,6 +40,7 @@ export async function recordLoginFailure(
   await auditLogService.record(AuditEvent.LOGIN_FAILED, {
     actorType: params.actorId ? AuditActorType.USER : undefined,
     actorId: params.actorId,
+    action: AuditAction.LOGIN,
     result: AuditResult.FAILURE,
     ipAddress: params.request?.ip ?? params.ipAddress,
     userAgent: params.request?.headers["user-agent"] ?? params.userAgent,

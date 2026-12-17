@@ -7,7 +7,7 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { User, UserStatus } from "@generated/prisma/client";
+import { Prisma, User, UserStatus } from "@generated/prisma/client";
 import { Response } from "express";
 import {
   EMAIL_USER_CONFLICT,
@@ -24,7 +24,7 @@ import { GeolocationService } from "@modules/audit/helpers/geolocation.service";
 import { ApprovedSubnetService } from "@modules/account/modules/approved-subnet/approved-subnet.service";
 import { TwoFactorService } from "@modules/account/modules/two-factor/two-factor.service";
 import { IssuedLoginSession, LoginResult } from "@modules/account/account.interface";
-import { AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
 import { recordLoginFailure } from "./login-audit";
 import { inactiveAccountError } from "./inactive-account";
 import { SessionService } from "@modules/account/modules/session/session.service";
@@ -187,6 +187,10 @@ export class AuthService {
     // [step 5] Record the login.
     await this.auditLogService.record(AuditEvent.LOGIN, {
       actorId: params.userId,
+      action: AuditAction.LOGIN,
+      // A successful login acts on the session it just minted.
+      resourceType: Prisma.ModelName.Session,
+      resourceId: String(session.id),
       ipAddress: params.ipAddress,
       userAgent: params.userAgent,
     });
@@ -277,6 +281,9 @@ export class AuthService {
     await this.approvedSubnetService.approveNewSubnet(user.id, params.ipAddress);
     await this.auditLogService.record(AuditEvent.SIGNUP, {
       actorId: user.id,
+      action: AuditAction.CREATE,
+      resourceType: Prisma.ModelName.User,
+      resourceId: user.id,
       ipAddress: params.ipAddress,
     });
     return expose(user);

@@ -7,7 +7,7 @@ import { NewbieException, NewbieExceptionType } from "@devbie/newbie/exceptions/
 import { secondsUntilUnixTimestamp } from "@devbie/newbie/utilities/datetime.util";
 import { TokenService } from "@modules/security/token/token.service";
 import { WEB_ACCESS_TOKEN_AUDIENCE } from "@modules/security/token/token.constants";
-import { AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
+import { AuditAction, AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
 
 /**
  * A retried refresh of the same token within this window is treated as an
@@ -161,8 +161,10 @@ export class SessionService {
       await this.auditLogService.record(AuditEvent.SESSION_REVOKED, {
         actorType: AuditActorType.USER,
         actorId: rotatedSession.userId,
-        resourceType: "session",
-        detail: { reason: "refresh_token_reuse", sessionId: rotatedSession.id },
+        action: AuditAction.REVOKE,
+        resourceType: Prisma.ModelName.Session,
+        resourceId: String(rotatedSession.id),
+        detail: { reason: "refresh_token_reuse" },
       });
     }
     throw new NewbieException(NewbieExceptionType.Session_RefreshRejected);
@@ -215,8 +217,10 @@ export class SessionService {
       await this.auditLogService.record(AuditEvent.SESSION_REVOKED, {
         actorType: AuditActorType.USER,
         actorId: session.userId,
-        resourceType: "session",
-        detail: { reason: options.auditReason, sessionId: session.id, matched },
+        action: AuditAction.REVOKE,
+        resourceType: Prisma.ModelName.Session,
+        resourceId: String(session.id),
+        detail: { reason: options.auditReason, matched },
       });
     }
     return matched;
