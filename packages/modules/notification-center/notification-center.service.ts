@@ -444,7 +444,7 @@ export class NotificationCenterService {
     try {
       results = await this.pushPort.pushSystemText(text);
     } catch (error) {
-      // Adapter-level failure (DB down while enumerating bindings, Lark client
+      // Adapter-level failure (DB down while enumerating bindings, chat client
       // crash, etc.). The NotificationRecord is already persisted at this
       // point; record a generic failure row so the orphan is visible instead
       // of silently disappearing.
@@ -497,7 +497,7 @@ export class NotificationCenterService {
     try {
       results = await this.pushPort.pushSystemText("Notification center test: push delivery is working.");
     } catch (error) {
-      // Adapter-level failure (DB down enumerating bindings, Lark client crash, etc.).
+      // Adapter-level failure (DB down enumerating bindings, chat client crash, etc.).
       // Surface it as a single synthetic failure so the diagnostic toast shows
       // something actionable instead of a generic 500. Do NOT persist this row —
       // testPush is a diagnostic tool and its results must not mix with real delivery records.

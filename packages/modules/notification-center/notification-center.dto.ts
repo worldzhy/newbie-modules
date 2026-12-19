@@ -460,7 +460,9 @@ export class NotificationDeliveryAttemptDto {
 }
 
 export class PushDeliveryResultDto {
-  @ApiProperty({ description: "Opaque recipient key, e.g. lark:group:oc_xxx" })
+  @ApiProperty({
+    description: 'Opaque recipient key the host defines, e.g. "<platform>:<recipientType>:<recipientId>"',
+  })
   @IsString()
   recipientKey!: string;
 
@@ -490,7 +492,10 @@ export class TestPushResultDto {
       type: "object",
       required: ["recipientKey", "success"],
       properties: {
-        recipientKey: { type: "string", description: "Opaque recipient key, e.g. lark:group:oc_xxx" },
+        recipientKey: {
+          type: "string",
+          description: 'Opaque recipient key the host defines, e.g. "<platform>:<recipientType>:<recipientId>"',
+        },
         success: { type: "boolean", description: "True when the push succeeded" },
         error: { type: "string", nullable: true, description: "Provider error message when the push failed" },
       },
@@ -516,7 +521,9 @@ export class NotificationPushFailureDto {
   @ApiProperty({ type: String, nullable: true, description: "Title of the linked notification record" })
   notificationTitle!: string | null;
 
-  @ApiProperty({ description: "Opaque recipient key defined by the host (e.g. lark:group:oc_xxx)" })
+  @ApiProperty({
+    description: 'Opaque recipient key defined by the host, e.g. "<platform>:<recipientType>:<recipientId>"',
+  })
   recipientKey!: string;
 
   @ApiProperty({ description: "Error message from the push adapter" })
