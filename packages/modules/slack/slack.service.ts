@@ -89,6 +89,8 @@ export class SlackService {
         limit: 200,
         ...(cursor ? { cursor } : {}),
       })) as WebAPICallResult & {
+        /** Present on `ok: false` responses; the SDK type omits it. */
+        error?: string;
         channels?: Array<{ id?: string; name?: string; is_archived?: boolean }>;
         response_metadata?: { next_cursor?: string };
       };
@@ -115,6 +117,8 @@ export class SlackService {
         limit: 200,
         ...(cursor ? { cursor } : {}),
       })) as WebAPICallResult & {
+        /** Present on `ok: false` responses; the SDK type omits it. */
+        error?: string;
         members?: Array<{
           id?: string;
           name?: string;
