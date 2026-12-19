@@ -28,14 +28,11 @@ encryption and rotation.
 
 ## Configuration
 
-`newbie.module.json` declares one optional deployment-wide key:
-
-| Key                 | Environment variable                         |
-| ------------------- | -------------------------------------------- |
-| `slack.slackApiUrl` | `SLACK_API_URL` (optional base URL override) |
-
-There is no token key: an unconfigured deployment simply has no clients, because
-a client only exists once a caller supplies a token.
+The module declares no deployment-wide settings and no token key: an
+unconfigured deployment simply has no clients, because a client only exists once
+a caller supplies a token. The API base URL is Slack's own endpoint; a gateway
+override would be a code-level injection point (`SlackClientConfig.slackApiUrl`)
+rather than an env key every host has to declare (ADR-053).
 
 Required bot scopes depend on the surface a host uses: `chat:write` to send,
 `channels:read` for public channel listing, `groups:read` for private channels,

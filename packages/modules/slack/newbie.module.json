@@ -6,14 +6,6 @@
     "className": "SlackModule"
   },
   "requires": {
-    "config": {
-      "slack": {
-        "slackApiUrl": "process.env.SLACK_API_URL"
-      }
-    },
-    "env": {
-      "SLACK_API_URL": ""
-    },
     "dependencies": {
       "@slack/web-api": "latest"
     }
