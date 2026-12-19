@@ -15,6 +15,10 @@ encryption and rotation.
   outcome is the host's problem to solve, not the adapter's.
 - `authTest()` — workspace identity (`teamId`, `teamName`, `botUserId`) behind
   the token; also serves as token validation.
+- `checkScopes()` — which of the directory scopes the token lacks
+  (`channels:read`, `groups:read`, `users:read`), each probed through the call
+  it guards, because `auth.test` answers for a token that cannot read anything.
+  `chat:write` has no read-only probe and is left to the first push.
 - `listChannels()` — public and private channels the bot can see, paginated,
   archived ones excluded.
 - `listUsers()` — workspace members the bot can message, paginated, bots and

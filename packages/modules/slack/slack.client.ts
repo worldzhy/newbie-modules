@@ -67,6 +67,32 @@ export class SlackClient {
     };
   }
 
+  /**
+   * Which of the directory scopes this token lacks. `auth.test` answers for a
+   * token that cannot read anything, so each scope is probed through the call it
+   * guards instead of guessed from the token. `chat:write` has no read-only
+   * probe and stays unchecked here. Any failure other than `missing_scope` is
+   * thrown rather than reported: a revoked token or a transport error must not
+   * read as a scope gap.
+   */
+  async checkScopes(): Promise<string[]> {
+    const probes: Array<{ scope: string; call: () => Promise<WebAPICallResult> }> = [
+      { scope: "channels:read", call: () => this.client.conversations.list({ types: "public_channel", limit: 1 }) },
+      { scope: "groups:read", call: () => this.client.conversations.list({ types: "private_channel", limit: 1 }) },
+      { scope: "users:read", call: () => this.client.users.list({ limit: 1 }) },
+    ];
+    const missing: string[] = [];
+    for (const probe of probes) {
+      const result = (await probe.call()) as WebAPICallResult & { error?: string };
+      if (result.ok) continue;
+      if (result.error !== "missing_scope") {
+        throw new Error(`Failed to check the ${probe.scope} scope: ${result.error ?? "unknown error"}`);
+      }
+      missing.push(probe.scope);
+    }
+    return missing;
+  }
+
   /** Channels the bot can see (archived channels excluded). */
   async listChannels(): Promise<Array<{ id: string; name: string }>> {
     const channels: Array<{ id: string; name: string }> = [];
