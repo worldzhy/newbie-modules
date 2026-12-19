@@ -65,6 +65,12 @@ place that knows what an "account" is.
 - `GET /lark/history?appId=…`, `POST /lark/send-text` — admin-facing calls that
   name the app explicitly, because several bots may be reachable at once.
 
+  Both are authorized at platform scope (`LarkMessage:List` /
+  `LarkMessage:Create`), and the app id must name an app registered in this
+  deployment. There is no per-app grant: chat accounts are platform-level, so the
+  host's operator role holds this surface as a whole (ADR-043), and the only
+  enforced limits are "registered app" and "chat the bot belongs to".
+
 ## Operational notes
 
 - Every app must point its event subscription at the same webhook URL. Routing
