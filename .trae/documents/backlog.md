@@ -4,6 +4,10 @@ Unfinished engineering tasks. Completed items are deleted (git history is the ar
 
 来源标记：`[安全评审 round2 2026-10-30]` 指 devbie 仓 `.trae/documents/reviews/expert-review-2026-10-30-round2.md`（已入库）。
 
+## 待办补充（2026-12-20，penetration-testing L3 输入与来源校验）
+
+- [ ] **L3 的可验证落点与 finding 来源校验**：现行门控只校验 `findingId` 在本 subject 存在、`attackClass` 属于 playbook 类别，不校验 finding 的 `standardKey`/`criterionKey`（L1 的 `technology-disclosure` 可配 `sql-injection` 通过），`configuration` 快照也没有 URL/参数，runner 无法验证具体对象。ADR-085（已采纳 2026-12-20）定义：引擎 finding 新增 `verificationTarget`、判定映射写入 `EvaluationFinding.metadata`、快照新增 `findingLocation`、新增 L2 criterion `unrestricted-upload`（规则集 v1 → v2）、`criterionKey → attackClass` 固定映射表，并新增 `L3_FINDING_NOT_VERIFIABLE` / `L3_ATTACK_CLASS_MISMATCH` 两个 issue。落地范围 `penetration-testing.constants.ts`、`criteria` 种子、`judgment`（RULE_TABLE 与 metadata 映射）、`configurations`（解析与冻结）、`gate` 与对应单测；宿主侧实现见 nightwatch-backend ADR-092。
+
 ## P0（未修复）
 
 （暂无）
