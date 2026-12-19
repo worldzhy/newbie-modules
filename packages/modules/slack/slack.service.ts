@@ -66,6 +66,83 @@ export class SlackService {
       .catch(() => {});
   }
 
+  /**
+   * Send one message and wait for the outcome. Unlike `send`, the caller gets
+   * the API result and a rejected promise on failure, so a delivery pipeline
+   * can record per-recipient success without parsing logs.
+   */
+  async postMessage(options: ChatPostMessageArguments): Promise<WebAPICallResult> {
+    const result = await this.client.chat.postMessage(options);
+    if (!result.ok) {
+      throw new Error(`Failed to send message to ${options.channel}: ${result.error ?? "unknown error"}`);
+    }
+    return result;
+  }
+
+  /** Channels the bot can see, for recipient pickers (never hand-typed ids). */
+  async listChannels(): Promise<Array<{ id: string; name: string }>> {
+    const channels: Array<{ id: string; name: string }> = [];
+    let cursor: string | undefined;
+    do {
+      const result = (await this.client.conversations.list({
+        types: "public_channel,private_channel",
+        limit: 200,
+        ...(cursor ? { cursor } : {}),
+      })) as WebAPICallResult & {
+        channels?: Array<{ id?: string; name?: string; is_archived?: boolean }>;
+        response_metadata?: { next_cursor?: string };
+      };
+      if (!result.ok) {
+        throw new Error(`Failed to list Slack channels: ${result.error ?? "unknown error"}`);
+      }
+      for (const channel of result.channels ?? []) {
+        if (channel.id && !channel.is_archived) {
+          channels.push({ id: channel.id, name: channel.name ?? channel.id });
+        }
+      }
+      const next = result.response_metadata?.next_cursor;
+      cursor = next ? next : undefined;
+    } while (cursor);
+    return channels;
+  }
+
+  /** Workspace members, for direct-message recipient pickers. */
+  async listUsers(): Promise<Array<{ id: string; name: string; email: string | null }>> {
+    const users: Array<{ id: string; name: string; email: string | null }> = [];
+    let cursor: string | undefined;
+    do {
+      const result = (await this.client.users.list({
+        limit: 200,
+        ...(cursor ? { cursor } : {}),
+      })) as WebAPICallResult & {
+        members?: Array<{
+          id?: string;
+          name?: string;
+          real_name?: string;
+          deleted?: boolean;
+          is_bot?: boolean;
+          profile?: { email?: string; display_name?: string; real_name?: string };
+        }>;
+        response_metadata?: { next_cursor?: string };
+      };
+      if (!result.ok) {
+        throw new Error(`Failed to list Slack users: ${result.error ?? "unknown error"}`);
+      }
+      for (const member of result.members ?? []) {
+        if (!member.id || member.deleted || member.is_bot) continue;
+        users.push({
+          id: member.id,
+          name:
+            member.profile?.real_name ?? member.real_name ?? member.profile?.display_name ?? member.name ?? member.id,
+          email: member.profile?.email ?? null,
+        });
+      }
+      const next = result.response_metadata?.next_cursor;
+      cursor = next ? next : undefined;
+    } while (cursor);
+    return users;
+  }
+
   private async sendMessageToChannel(channelName: string, text: string) {
     const conversations = (await this.client.conversations.list()) as WebAPICallResult & {
       channels: { name: string; id: string }[];
