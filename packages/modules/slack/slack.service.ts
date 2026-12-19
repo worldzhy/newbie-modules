@@ -23,11 +23,13 @@ export class SlackService {
   constructor(private configService: ConfigService) {
     this.config = this.configService.getOrThrow("modules.slack");
 
-    if (this.config.token)
-      this.client = new WebClient(this.config.token, {
-        slackApiUrl: this.config.slackApiUrl,
-        rejectRateLimitedCalls: REJECT_RATE_LIMITED_CALLS,
-      });
+    // The client is always constructed so an unconfigured deployment still
+    // boots; an empty token surfaces as a Slack API error on first send
+    // instead of a missing client.
+    this.client = new WebClient(this.config.token, {
+      slackApiUrl: this.config.slackApiUrl,
+      rejectRateLimitedCalls: REJECT_RATE_LIMITED_CALLS,
+    });
   }
 
   send(options: ChatPostMessageArguments) {
@@ -38,7 +40,7 @@ export class SlackService {
           onFailedAttempt: (error) => {
             this.logger.error(
               `Message to ${options.channel} failed, retrying (${error.retriesLeft} attempts left)`,
-              error.error.name,
+              error.stack,
             );
           },
         }),
@@ -55,7 +57,7 @@ export class SlackService {
           onFailedAttempt: (error) => {
             this.logger.error(
               `Message to ${channelName} failed, retrying (${error.retriesLeft} attempts left)`,
-              error.error.name,
+              error.stack,
             );
           },
         }),
