@@ -153,3 +153,11 @@ $ npm run verify:permissions                                           → 349 �
 修订：§3 原写「15 条 P2」，按 §6 台账复算为 17 条 P2 + 2 条 P3（合计 20 条，见 `R113-01`…`R113-20`）；结论与定级不变。
 
 修订（2026-12-19，用户裁决）：`R113-01` 撤回，P1 清零，§3/§5/§7/§10 与维度评分同步更新；新增 `R113-21`（ADR-091 缺授权前提说明）。
+
+修订（2026-12-19，P2 修复）：17 条 P2（`R113-02` … `R113-18`）全部 fixed，台账已更新。
+
+- registry（newbie-modules）：`071ed09` 代码 + `3c7df44` 文档 —— socket 生命周期、去重下沉到 `dispatchMessage`、密文回调视为已认证、token 歧义丢弃、v2 卡片回调分派、非 p2p 一律过 @ 门禁并补缺失告警、两个 README 与实现对齐、outbound 路由的平台级授权口径写明。
+- 宿主（nightwatch-backend）：`a9813999` —— 绑定 `dedupeKey` 唯一列（迁移回填并折叠历史重复行）、`reload()` 串行化 + 启动失败退避重试、解密错误脱敏、`recipientKey` 加账号、目录读取审计、actor 键取 open_id 段、确认卡 `accountId` + 保留期 + 落库失败兜底，另补 22 个单测。
+- 取证：`npx tsc --noEmit`、`npm run lint`、`npm test`（1585 pass）、`npm run build`、`npm run format:check`、`npm run verify:permissions`（349 路由）、`prisma migrate diff --from-config-datasource --to-schema prisma --exit-code`（无漂移）全绿；`diff -rq` 两模块装配与 registry 一致。
+- 口径说明：`R113-17` 未新增「按 app 授权」，因为平台没有这个维度（chat 账号是平台级、ADR-043 下运营角色持全量平台面）；改为把真实契约写清（appId 必须属于已注册 app、历史读取限 bot 已入群），并以文档收敛代替虚假边界。
+- `R113-19` / `R113-20` / `R113-21`（P3）本轮未处理。
