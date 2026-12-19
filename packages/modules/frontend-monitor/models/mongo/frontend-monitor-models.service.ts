@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { MongoModelRegistry } from "@modules/mongo/mongo-model.registry";
+import { MongoModelRegistry } from "@devbie/newbie-mongo";
 
 import { SystemSchema, SystemDocument } from "./system.schema";
 import { DayReportNumSchema, DayReportNumDocument } from "./day-report-num.schema";

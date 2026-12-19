@@ -7,7 +7,7 @@ import { InstallationAuth } from "@modules/security/authentication/installation/
 import { func } from "../../shared/utils";
 import { FRONTEND_MONITOR_CONFIG } from "../../shared/frontend-monitor-config";
 import { DayReportNumService } from "@modules/frontend-monitor/modules/day-report/day-report-num.service";
-import { RedisService } from "@modules/redis/redis.service";
+import { RedisService } from "@devbie/newbie-redis";
 import { RedisKeys } from "../../models/enum";
 import { Installation } from "@generated/prisma/client";
 import { FrontendMonitorInstallationService } from "../../services/frontend-monitor-installation.service";

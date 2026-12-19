@@ -1,7 +1,7 @@
 import { Injectable, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { ClickHouseModel } from "@modules/clickhouse/clickhouse.model";
-import { ClickHouseService } from "@modules/clickhouse/clickhouse.service";
+import { ClickHouseModel } from "@devbie/newbie-clickhouse";
+import { ClickHouseService } from "@devbie/newbie-clickhouse";
 
 import WebAjaxFactory from "./web/ajax";
 import WebErrorFactory from "./web/error";

@@ -1,7 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
 import { createHash } from "node:crypto";
-import { RedisService } from "@modules/redis/redis.service";
+import { RedisService } from "@devbie/newbie-redis";
 
 /**
  * Synchronous report outcomes (ADR-080). `ACCEPTED` is counted too: it is the

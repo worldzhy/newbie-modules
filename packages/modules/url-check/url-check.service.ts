@@ -1,6 +1,6 @@
 import { Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import { ClickHouseService } from "@modules/clickhouse/clickhouse.service";
+import { ClickHouseService } from "@devbie/newbie-clickhouse";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 
 import { assertPublicHttpUrl } from "./public-url";

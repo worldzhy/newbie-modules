@@ -1,7 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import { ClickHouseService } from "@modules/clickhouse/clickhouse.service";
-import { toClickHouseDateTime } from "@modules/clickhouse/clickhouse-datetime.util";
+import { ClickHouseService } from "@devbie/newbie-clickhouse";
+import { toClickHouseDateTime } from "@devbie/newbie-clickhouse";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 
 import { assertPublicHttpUrl, assertPubliclyResolvable } from "./public-url";

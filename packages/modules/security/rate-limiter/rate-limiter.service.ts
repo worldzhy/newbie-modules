@@ -1,7 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { RateLimiterMemory, RateLimiterRedis } from "rate-limiter-flexible";
 import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
-import { RedisService } from "@modules/redis/redis.service";
+import { RedisService } from "@devbie/newbie-redis";
 import { SECURITY_RATE_LIMITER } from "../security-config.constants";
 
 export interface RateLimiterOptions {

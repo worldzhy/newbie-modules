@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { RedisService } from "@modules/redis/redis.service";
+import { RedisService } from "@devbie/newbie-redis";
 import { SECURITY_RATE_LIMITER } from "../security-config.constants";
 import { LimitLoginByIpService, RateLimiter, RateLimiterStore } from "./rate-limiter.service";
 

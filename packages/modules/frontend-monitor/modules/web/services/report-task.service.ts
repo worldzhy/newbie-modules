@@ -1,5 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
-import { RedisService } from "@modules/redis/redis.service";
+import { RedisService } from "@devbie/newbie-redis";
 import { SiteService } from "@modules/frontend-monitor/modules/site/site.service";
 import { FrontendMonitorClickHouseService } from "../../../models/clickhouse/frontend-monitor-clickhouse.service";
 import { FrontendMonitorModelsService } from "../../../models/mongo/frontend-monitor-models.service";

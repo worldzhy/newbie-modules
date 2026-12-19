@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { ClickHouseService } from "@modules/clickhouse/clickhouse.service";
+import { ClickHouseService } from "@devbie/newbie-clickhouse";
 
 /** ClickHouse table holding session transcript chunks (ADR-024). */
 export const SESSION_MESSAGE_TABLE = "developer_evaluation_session_messages";

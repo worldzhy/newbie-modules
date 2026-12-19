@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { RedisService } from "@modules/redis/redis.service";
+import { RedisService } from "@devbie/newbie-redis";
 import { InstallationBudgetWindow } from "./installation-kind";
 import { RateLimiter } from "../rate-limiter/rate-limiter.service";
 
