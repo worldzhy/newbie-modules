@@ -138,8 +138,18 @@ export class LarkService {
 
     const token = body.header?.token ?? body.token;
     if (token) {
-      for (const client of this.clients.values()) {
-        if (client.matchesVerificationToken(token)) return client;
+      const matches = this.listClients().filter((client) => client.matchesVerificationToken(token));
+      if (matches.length === 1) return matches[0];
+      if (matches.length > 1) {
+        // Every app shares one callback URL, so a token two apps accept makes
+        // the owner undecidable. Picking the first match would attribute the
+        // callback to an arbitrary app; drop it and name the offenders.
+        this.logger.error(
+          `Ambiguous Lark callback: ${matches.length} apps accept the same verification token ` +
+            `(${matches.map((client) => client.appId).join(", ")}); event dropped. ` +
+            "Give every app a distinct verification token, or keep header.app_id in the callback.",
+        );
+        return undefined;
       }
     }
 

@@ -8,9 +8,10 @@ export interface SlackClientConfig {
 }
 
 /**
- * Fixed delivery behaviour (ADR-033: a tuning knob nobody tuned stays code, not
- * environment surface). Rate-limit rejections are returned to the caller
- * instead of being thrown, so a failed post surfaces as `ok: false`.
+ * Keep the SDK's default rate-limit behaviour (ADR-033: a tuning knob nobody
+ * tuned stays code, not environment surface): a throttled call waits out
+ * Slack's `Retry-After` and is retried by the SDK instead of throwing. Every
+ * other failure reaches the caller as a thrown error with Slack's own text.
  */
 const REJECT_RATE_LIMITED_CALLS = false;
 

@@ -10,9 +10,11 @@ import type { LarkMention, LarkMessage, LarkSender, ParsedMessage } from "./lark
 /**
  * Determines whether a mention object is the bot itself.
  *
- * When a LARK_BOT_OPEN_ID is configured, the match is exact. Otherwise we fall
- * back to the historical heuristic (no user_id on the mention id means the app
- * was mentioned) and log a warning so the misconfiguration is discoverable.
+ * With `botOpenId` the match is exact. Without it the only available signal is
+ * the payload shape (a bot mention carries just an `open_id`, a person mention
+ * also carries a `user_id`); that heuristic is a fallback, not an exact gate —
+ * `LarkClient` logs a warning once when it is used. A mention with no id block
+ * at all cannot be attributed to the bot.
  */
 export function isBotMention(mention: LarkMention, botOpenId?: string): boolean {
   if (botOpenId) {
@@ -23,7 +25,8 @@ export function isBotMention(mention: LarkMention, botOpenId?: string): boolean 
   if (mention.id?.open_id === "all" || mention.key === "@_all") {
     return true;
   }
-  return !mention.id?.user_id;
+  if (!mention.id) return false;
+  return !mention.id.user_id;
 }
 
 /**

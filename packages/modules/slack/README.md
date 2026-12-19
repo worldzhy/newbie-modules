@@ -38,6 +38,8 @@ Required bot scopes depend on the surface a host uses: `chat:write` to send,
 `users:read` for the member directory. The bot must also be invited to every
 channel it should post in — Slack refuses per-channel writes otherwise.
 
-Rate-limit rejections are returned to the caller instead of being thrown, so a
-rate-limited post surfaces as `ok: false` like any other failure. Retry policy
-belongs to the caller that knows whether the message matters.
+Rate limiting is handled by the SDK, not by the host: with
+`rejectRateLimitedCalls: false` a `429` makes the call wait out Slack's
+`Retry-After` and retry instead of failing, so a throttled post still either
+succeeds or throws. Every other Slack error (`ok: false`, transport failure)
+reaches the caller as a thrown error with Slack's own message.

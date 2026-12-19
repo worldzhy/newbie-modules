@@ -32,15 +32,27 @@ tenant access token, the webhook event-id dedupe window, the contact-directory
 cache and the bot-chat membership cache.
 
 `LarkWebSocketService` keeps one long connection per configured app and
-reconciles it against the registry, so a host that only uses webhooks never
-opens a connection.
+reconciles it against the registry: an account added at runtime connects, a
+rotated app secret replaces the socket, and a removed account closes its socket.
+The connection is opened for **every** configured app — there is no switch that
+limits it to hosts that "only use long connections", because Lark asks you to
+pick one subscription mode per app and the long connection is the mode that needs
+no public URL.
 
 ## Credentials
 
 `LarkCredentials` = `{ appId, appSecret, botOpenId?, encryptKey?,
 verificationToken? }`. All three optional fields control one capability:
-bot-open-id drives group @-mention detection, encrypt key opens encrypted
-callbacks, verification token validates plain callbacks (absent fails closed).
+
+- `botOpenId` — exact bot recognition in group chats. Without it the mention gate
+  falls back to the payload-shape heuristic (a bot mention carries no `user_id`)
+  and the client warns once, because that fallback can also match an @-mention of
+  someone else;
+- `encryptKey` — opens encrypted callbacks. A callback that decrypts with this
+  app's key is already authenticated, so no verification token is required for
+  encrypted events even when the app has no token configured;
+- `verificationToken` — validates plain (unencrypted) callbacks; absent fails
+  closed.
 
 The module reads **no** Lark configuration from the environment. Credential
 storage, encryption and rotation belong to the host, which is also the only
@@ -55,9 +67,16 @@ place that knows what an "account" is.
 
 ## Operational notes
 
-- Every app must point its event subscription at the same webhook URL; routing
-  works as long as the app's verification token (or encrypt key) is distinct.
+- Every app must point its event subscription at the same webhook URL. Routing
+  uses `header.app_id` when Lark supplies it, decryptability for encrypted
+  bodies, and otherwise a verification-token match — so tokens must be distinct:
+  a token two apps accept makes the owner undecidable and the callback is
+  dropped with an error naming both apps rather than delivered to the wrong one.
 - Adding or removing an app is a registry `configure()` call — no restart is
   needed for HTTP paths; long connections are reconciled automatically.
+- A redelivered message is deduplicated by message id inside `dispatchMessage`,
+  so both the webhook and the long-connection path are covered. When the message
+  handler fails, the dedupe entry is released and the webhook answers non-2xx, so
+  Lark's retry actually reprocesses the message.
 - The bot must be added to a chat before that chat appears in `listBotChats`
   and before history reads are allowed for it.

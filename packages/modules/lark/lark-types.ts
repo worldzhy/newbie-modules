@@ -62,6 +62,18 @@ export interface LarkCardAction {
 }
 
 /**
+ * `card.action.trigger` event body (v2 schema). The clicker and the card
+ * message live in the envelope (`operator` / `context`), never in the button
+ * value.
+ */
+export interface LarkCardActionEvent {
+  operator?: { open_id?: string };
+  action?: LarkCardAction;
+  context?: { open_message_id?: string; open_chat_id?: string };
+  token?: string;
+}
+
+/**
  * Callback metadata for a card action. Button `value` is card-author-controlled
  * and must never carry identity; these fields come from the webhook envelope.
  */
@@ -105,13 +117,20 @@ export interface LarkWebhookHeader {
 export interface LarkWebhookBody {
   schema?: string;
   header?: LarkWebhookHeader;
-  event?: LarkMessageEvent;
+  /**
+   * Message event body, or a `card.action.trigger` body for v2 card
+   * callbacks; the header's `event_type` says which.
+   */
+  event?: LarkMessageEvent | LarkCardActionEvent;
   challenge?: string;
   type?: string;
   /** Root verification token on legacy (v1) url_verification requests. */
   token?: string;
   encrypt?: string;
-  /** Present on card-action callbacks (no header.event_type). */
+  /**
+   * Card action on the legacy callback shape (action at the root, no
+   * `header.event_type`). Newer apps deliver {@link LarkCardActionEvent}.
+   */
   action?: LarkCardAction;
   open_id?: string;
   user_id?: string;
@@ -124,9 +143,15 @@ export interface LarkWebhookBody {
  * per organisation), so credentials are supplied by the host per app instead
  * of being read from Nest config. Every field except the id/secret pair is
  * optional and controls one capability:
- * - `botOpenId` — mention detection inside group chats;
- * - `encryptKey` — encrypted callbacks;
+ * - `botOpenId` — exact bot recognition in group chats (without it the group
+ *   @-mention gate falls back to a heuristic and logs a warning);
+ * - `encryptKey` — encrypted callbacks (a decrypted callback is already
+ *   authenticated by the key, so no token is required for it);
  * - `verificationToken` — plain callbacks (fails closed when absent).
+ *
+ * Encrypt key and verification token are independent: an app that only
+ * configures the encrypt key keeps working, and an app that only configures the
+ * token keeps working.
  */
 export interface LarkCredentials {
   appId: string;

@@ -4,6 +4,13 @@ import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
 import type { LarkClient } from "./lark.client";
 import { LarkService } from "./lark.service";
 
+/** One app's long connection and the credential set it was opened with. */
+interface SocketEntry {
+  socket: Lark.WSClient;
+  /** appId + appSecret fingerprint; a rotated secret must replace the socket. */
+  signature: string;
+}
+
 /**
  * Lark WebSocket long connections, one per configured app.
  *
@@ -15,13 +22,18 @@ import { LarkService } from "./lark.service";
  *
  * The socket set follows the app registry: `LarkService.configure()` is the
  * single source of truth, and this service reconciles on every change (an
- * account added, re-credentialed or deleted). A deployment that only uses
- * webhooks never opens a connection here.
+ * account added, re-credentialed or deleted).
+ *
+ * Lifecycle note: the SDK's `start()` resolves as soon as its own reconnect loop
+ * is scheduled (it does not await `reConnect`), so a resolved `start()` says
+ * nothing about the connection state. An entry therefore lives in the map until
+ * this service closes it — on account removal, on credential rotation, or on
+ * module destroy. The SDK owns reconnection from there.
  */
 @Injectable()
 export class LarkWebSocketService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(LarkWebSocketService.name);
-  private readonly sockets = new Map<string, Lark.WSClient>();
+  private readonly sockets = new Map<string, SocketEntry>();
 
   constructor(private readonly larkService: LarkService) {}
 
@@ -32,30 +44,23 @@ export class LarkWebSocketService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
-    for (const [appId, socket] of this.sockets) {
-      try {
-        socket.close({ force: true });
-      } catch (error) {
-        this.logger.warn(`Failed to close the Lark socket for app ${appId}: ${getErrorMessage(error)}`);
-      }
+    for (const appId of [...this.sockets.keys()]) {
+      this.close(appId, "module destroyed");
     }
-    this.sockets.clear();
     this.logger.log("Lark WebSocket clients stopped.");
   }
 
-  /** Open sockets for apps that have none, drop sockets for apps that are gone. */
+  /**
+   * Align sockets with the registry: open the missing ones, replace sockets
+   * whose credentials rotated, and drop sockets for apps that are gone.
+   */
   private reconcile(clients: LarkClient[]): void {
     const wanted = new Map(clients.map((client) => [client.appId, client]));
 
-    for (const [appId, socket] of this.sockets) {
-      if (wanted.has(appId)) continue;
-      try {
-        socket.close({ force: true });
-      } catch (error) {
-        this.logger.warn(`Failed to close the Lark socket for app ${appId}: ${getErrorMessage(error)}`);
-      }
-      this.sockets.delete(appId);
-      this.logger.log(`Closed the Lark WebSocket client for app ${appId} (no longer configured).`);
+    for (const [appId, entry] of this.sockets) {
+      const client = wanted.get(appId);
+      if (client && signatureOf(client) === entry.signature) continue;
+      this.close(appId, client ? "credentials rotated" : "no longer configured");
     }
 
     for (const client of wanted.values()) {
@@ -72,11 +77,8 @@ export class LarkWebSocketService implements OnModuleInit, OnModuleDestroy {
 
     this.logger.log(`Initializing Lark WebSocket client for app ${appId}...`);
     const socket = new Lark.WSClient({ appId, appSecret, loggerLevel: Lark.LoggerLevel.info });
-    this.sockets.set(appId, socket);
+    this.sockets.set(appId, { socket, signature: signatureOf(client) });
 
-    // `start` stays pending for the lifetime of the connection, so it must not
-    // be awaited by the registry: one app failing to connect cannot block the
-    // others from starting.
     void socket
       .start({
         eventDispatcher: new Lark.EventDispatcher({}).register({
@@ -136,12 +138,34 @@ export class LarkWebSocketService implements OnModuleInit, OnModuleDestroy {
         }),
       })
       .then(() => {
-        this.logger.log(`Lark WebSocket client for app ${appId} stopped.`);
-        if (this.sockets.get(appId) === socket) this.sockets.delete(appId);
+        // Not a stop signal: the SDK resolves `start()` as soon as it has
+        // scheduled its reconnect loop, so the socket stays registered.
+        this.logger.log(`Lark WebSocket client for app ${appId} started.`);
       })
       .catch((error: unknown) => {
+        // A rejected start means nothing was opened (bad credentials, invalid
+        // app id): drop the entry so the next reconcile retries.
         this.logger.error(`Failed to start the Lark WebSocket client for app ${appId}: ${getErrorMessage(error)}`);
-        if (this.sockets.get(appId) === socket) this.sockets.delete(appId);
+        if (this.sockets.get(appId)?.socket === socket) this.sockets.delete(appId);
       });
   }
+
+  /** Close one app's socket. The SDK marks the client closed and stops its loops. */
+  private close(appId: string, reason: string): void {
+    const entry = this.sockets.get(appId);
+    if (!entry) return;
+    this.sockets.delete(appId);
+    try {
+      entry.socket.close({ force: true });
+    } catch (error) {
+      this.logger.warn(`Failed to close the Lark socket for app ${appId}: ${getErrorMessage(error)}`);
+    }
+    this.logger.log(`Closed the Lark WebSocket client for app ${appId} (${reason}).`);
+  }
+}
+
+/** Credential fingerprint for socket reuse; never logged. */
+function signatureOf(client: LarkClient): string {
+  const { appId, appSecret } = client.credentials;
+  return `${appId}\u0000${appSecret}`;
 }

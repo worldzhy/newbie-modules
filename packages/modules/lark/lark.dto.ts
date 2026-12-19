@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { IsNotEmpty, IsObject, IsOptional, IsString, IsNumber } from "class-validator";
-import type { LarkCardAction, LarkMessageEvent, LarkWebhookHeader } from "./lark-types";
+import type { LarkCardAction, LarkCardActionEvent, LarkMessageEvent, LarkWebhookHeader } from "./lark-types";
 
 export class GetChatHistoryRequestDto {
   @ApiProperty({ description: "The ID of the chat group" })
@@ -104,10 +104,11 @@ export class LarkWebhookDto {
   @IsObject()
   header?: LarkWebhookHeader;
 
+  /** Message event body, or a `card.action.trigger` body for v2 card callbacks. */
   @ApiPropertyOptional()
   @IsOptional()
   @IsObject()
-  event?: LarkMessageEvent;
+  event?: LarkMessageEvent | LarkCardActionEvent;
 
   @ApiPropertyOptional()
   @IsOptional()
