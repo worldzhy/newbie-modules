@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Inject, Param, Post, Put, Query, Req } f
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { CommonGetByStringIdRequestDto } from "@devbie/newbie/common.dto";
 import { PermissionAction, Prisma } from "@generated/prisma/client";
+import { NoAuditNeeded } from "@modules/audit/no-audit-needed.decorator";
 import { RequireOwner } from "@modules/security/authorization/require-owner.decorator";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
 import { NotificationCenterService, NotifyResult } from "./notification-center.service";
@@ -170,6 +171,7 @@ export class NotificationCenterController {
 
   @Post("notification-center-setting/test-push")
   @RequirePermission(PermissionAction.Create, Prisma.ModelName.NotificationCenterSetting)
+  @NoAuditNeeded("diagnostic message to already-bound chats; no persisted state")
   @ApiOperation({ summary: "Send a test message to the host-configured system chats" })
   @ApiResponse({ status: 200, type: TestPushResultDto })
   testPush(): Promise<TestPushResultDto> {
