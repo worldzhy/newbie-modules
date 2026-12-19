@@ -522,3 +522,32 @@ carry-over 复验：R50-01（definitions 与 producer alertKey 无绑定）仍 o
 | R112-24 | nightwatch-backend + newbie-modules | ADR-079 未把 ADR-088 D2 标为 superseded；宿主注释仍写 daily scan / scheduler 派发 | P3 | docs | 读者 | open |
 
 carry-over 复验：R31-03 **fixed**（前端筛选与运行菜单已含 code-scan）；R34-11 **fixed**（excerpt 读侧 cutoff）；R46-01 **fixed**（导出 `SECURITY_EVALUATION_WEB_ORIGIN_PATH_ROLES` 且 ingest 校验）；R46-02 **resolved**（占位值改为占位账号名/口令，OTP 规则停止）；R51-02 **仍 open**（前端绕过子句失效，剩直连 API 未知 kind）；R51-03 **仍 open，降 P3**（scan job 删除后无自动重放路径）；R51-04 **仍 open，范围扩大**（http 与非 443 https 均恒失败）；R51-05/R51-06 未复验（需连库）；R111-01 **仍 open（P1）**，本轮 lint 在 CLI 1.23.0 与 CI pin 1.20.0 上均报错。
+
+## round113 — chat 通道多组织化（2026-12-19）
+
+报告：`.trae/documents/reviews/expert-review-2026-12-19-round113-chat-channel-accounts.md`（scope=`modules: [lark, slack]` + 宿主 chat 通道）。锚点：newbie-modules `5a8dc50`、nightwatch-backend `4b5e54a3`。
+
+| ID | 仓 | 标题 | 严重度 | 暴露面 | 可达性 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| R113-01 | nightwatch-backend | MEMBER 可注册自控 chat 组织并把任意项目通知改道（合并 main 即升 P0） | P1 | source（合并 main 后 live） | MEMBER（除 All/IAM 外全组） | open |
+| R113-02 | newbie-modules | LarkWebSocketService socket 台账自毁：每次 configure 新开连接、旧连接永不关闭、onModuleDestroy 空转；卡片回调重复处理 | P2 | source | 管理员每次账号写 | open |
+| R113-03 | newbie-modules | 加密回调解密后仍强制 verificationToken，encryptKey-only 配置全部回调 503 | P2 | source | 管理员只填 Encrypt Key | open |
+| R113-04 | newbie-modules | 多 app 共用 verification token 时静默取首个匹配，明文卡片回调可归属错 app | P2 | source | token 相同的多 app 部署 | open |
+| R113-05 | nightwatch-backend | chat_type 非 "group" 时绕过 @ 门禁并按群查绑定（群内成员不 @ 也触发模型运行） | P2 | source | 群内任意成员 | open |
+| R113-06 | nightwatch-backend | 通知绑定 upsert 无唯一约束，P2002 分支为死代码；并发双击产生永久重复行 | P2 | source | 持 NotificationChatBinding:Create | open |
+| R113-07 | nightwatch-backend | reload() 快照整体替换导致并发写丢更新；启动期 reload 失败后镜像永久为空 | P2 | source | 并发管理写 / DB 未就绪 | open |
+| R113-08 | nightwatch-backend | 解密失败把 crypto/JSON 原始错误拼进 503；缺密钥异常被包装成「解密失败」 | P2 | source | 持 List 原子的调用方 | open |
+| R113-09 | nightwatch-backend | recipientKey 缺 accountId，跨组织同 id 的推送失败记录互相自愈 | P2 | source | 同名 recipient id 的两组织 | open |
+| R113-10 | nightwatch-backend | chat-recipients/users 可枚举所有已连接组织的员工姓名与邮箱（ChatDirectory:List） | P2 | source | MEMBER | open |
+| R113-11 | nightwatch-backend | identity.datasource 仍按两段切 lark: 键，多 app 下身份映射恒 unmapped（该 datasource 当前未注入技能） | P2 | source | 接上该 datasource 后 | open |
+| R113-12 | nightwatch-backend | 确认卡落库失败后二次点击把已执行渲染成「操作未执行」；卡片 store 无 accountId、无 TTL | P2 | source | 卡片 store 写失败 | open |
+| R113-13 | newbie-modules | v2 卡片回调（header.event_type=card.action.trigger）在 webhook 路径被静默丢弃 | P2 | source | 使用 v2 卡片回调的 app | open |
+| R113-14 | newbie-modules | 处理失败被吞 + dedupe 前置导致消息永久丢失；WS 路径无去重 | P2 | source | handler 抛错 | open |
+| R113-15 | newbie-modules | README 漂移：Slack 限流语义、Lark 长连接 reconcile 与「只用 webhook 的宿主不开连接」 | P2 | docs | 读者 | open |
+| R113-16 | newbie-modules | 缺 botOpenId 时任意 @ 都算 bot @，群聊门禁失效；docstring 承诺的告警不存在 | P2 | source | 未配 botOpenId 的 app | open |
+| R113-17 | newbie-modules | /lark/send-text 与 /lark/history 只校验平台级 LarkMessage 原子，appId 来自请求体 | P2 | source | 持 LarkMessage 权限者 | open |
+| R113-18 | nightwatch-backend | chat 通道域零单测（27 文件 0 个 test/spec） | P2 | source | 维护期 | open |
+| R113-19 | nightwatch-backend | Copilot lark-bindings 读模型合并各组织且无 accountId 过滤 | P3 | source | 技能读取者 | open |
+| R113-20 | nightwatch-backend | 处理中卡片无重启恢复；run 冲突静默无反馈 | P3 | source | 并发/重启 | open |
+
+反驳轮裁决：R113-02 由 P1 降 P2（重复投递被 transport requestId 吸收，泄漏只随管理端写入线性增长）；R113-01 由 P0 降 P1（`origin/main` 不含 `chat-platform-account.*` 与迁移 20261219090000，合并 main 后升回 P0）。撤销项见报告 §7。
