@@ -92,6 +92,8 @@ export class PenetrationTestingJudgmentService implements JudgmentPort {
           cvssScore: finding.cvssScore,
           location: finding.location,
           tags: finding.tags,
+          // The coordinate an L3 dispatch can verify this finding at (ADR-085 D2).
+          ...(finding.verificationTarget ? { verificationTarget: finding.verificationTarget } : {}),
         },
       });
     }

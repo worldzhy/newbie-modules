@@ -12,6 +12,7 @@ import {
   PENETRATION_TESTING_CRITERION_TECHNOLOGY_DISCLOSURE,
   PENETRATION_TESTING_CRITERION_TLS_WEAKNESS,
   PENETRATION_TESTING_CRITERION_UNCLASSIFIED,
+  PENETRATION_TESTING_CRITERION_UNRESTRICTED_UPLOAD,
   PENETRATION_TESTING_CRITERION_VULNERABLE_COMPONENT,
 } from "../penetration-testing.constants";
 import type { PenetrationTestingEngineFinding } from "../ports/penetration-testing.contracts";
@@ -38,6 +39,10 @@ const RULE_TABLE: readonly { engine?: string; pattern: RegExp; criterion: string
   {
     pattern: /(sql[\s-]?injection|sqli|sqlmap|command[\s-]?injection|ssti|template[\s-]?injection)/i,
     criterion: PENETRATION_TESTING_CRITERION_INJECTION,
+  },
+  {
+    pattern: /(unrestricted[\s-]?upload|arbitrary[\s-]?file|file[\s-]?upload|upload[\s-]?endpoint)/i,
+    criterion: PENETRATION_TESTING_CRITERION_UNRESTRICTED_UPLOAD,
   },
   {
     pattern: /(access[\s-]?control|auth[\s-]?bypass|idor|broken[\s-]?auth|privilege[\s-]?escalation)/i,

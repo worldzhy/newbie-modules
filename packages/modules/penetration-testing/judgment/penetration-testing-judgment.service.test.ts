@@ -60,6 +60,16 @@ describe("penetration-testing mapping", () => {
     );
   });
 
+  it("maps upload evidence to unrestricted-upload before the catch-all", () => {
+    assert.equal(
+      mapEngineFindingCriterion(
+        { ...nucleiFinding, ruleId: "file-upload", title: "Unrestricted file upload" },
+        new Set(["unrestricted-upload", "unclassified"]),
+      ),
+      "unrestricted-upload",
+    );
+  });
+
   it("normalizes engine severities and CVSS scores", () => {
     assert.equal(normalizeSeverity("High"), "HIGH");
     assert.equal(normalizeSeverity("4"), "CRITICAL");
@@ -104,6 +114,28 @@ describe("PenetrationTestingJudgmentService", () => {
     assert.equal(judgment.findings[0].severity, "CRITICAL");
     assert.deepEqual(judgment.findings[0].evidenceRefs, ["finding:0"]);
     assert.deepEqual(judgment.evaluatedRefs, ["finding:0"]);
+  });
+
+  it("keeps the engine verification target in the finding metadata (ADR-085 D2)", async () => {
+    const verificationTarget = { url: "https://example.com/login?q=", method: "GET", parameter: "q" };
+    const judgment = await service.judge(
+      input(
+        "vulnerability-scan",
+        ["injection", "unclassified"],
+        [findingItem({ ...nucleiFinding, ruleId: "sql-injection", title: "SQL injection", verificationTarget })],
+      ),
+    );
+    assert.equal(judgment.findings.length, 1);
+    assert.deepEqual(judgment.findings[0].metadata?.verificationTarget, verificationTarget);
+
+    const withoutTarget = await service.judge(
+      input(
+        "vulnerability-scan",
+        ["injection", "unclassified"],
+        [findingItem({ ...nucleiFinding, ruleId: "sql-injection", title: "SQL injection" })],
+      ),
+    );
+    assert.equal(withoutTarget.findings[0].metadata?.verificationTarget, undefined);
   });
 
   it("uplifts a confirmed exploit by one severity level (E2)", async () => {

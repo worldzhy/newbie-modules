@@ -25,9 +25,23 @@ export interface PenetrationTestingConfigurationSnapshot {
   allowedCidrs: string[];
   findingId?: string;
   attackClass?: string;
+  /** L3 only: the approved coordinate to verify (ADR-085 D1). */
+  findingLocation?: PenetrationTestingFindingLocation;
   maintenanceWindow?: PenetrationTestingMaintenanceWindow;
   playbookId?: string;
   testObjectId?: string;
+}
+
+/**
+ * Where a verifiable finding lives inside the target (ADR-085 D1/D2): the
+ * approved URL plus the injection point, if any. Engine parameters are still
+ * translated by the runner, so no engine vocabulary enters the contract.
+ */
+export interface PenetrationTestingFindingLocation {
+  url: string;
+  method?: string;
+  /** Name of the injection point to verify; absent means the whole response. */
+  parameter?: string;
 }
 
 /**
@@ -79,6 +93,12 @@ export interface PenetrationTestingEngineFinding {
   evidenceRefs?: string[];
   /** Engine tags, used by the deterministic criterion mapping. */
   tags?: string[];
+  /**
+   * The concrete coordinate this finding can be verified at (ADR-085 D2).
+   * Whether that may start an L3 run is still decided by the module's
+   * criterion → attackClass table, never by the presence of this field.
+   */
+  verificationTarget?: PenetrationTestingFindingLocation;
 }
 
 /** One engine-neutral observation the judgment may consume as evidence. */

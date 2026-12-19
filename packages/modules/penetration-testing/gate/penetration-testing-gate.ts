@@ -1,5 +1,7 @@
 import {
   findPlaybook,
+  l3AttackClassesForCriterion,
+  PENETRATION_TESTING_KEY_VULNERABILITY_SCAN,
   PENETRATION_TESTING_PLAYBOOKS,
   type PenetrationTestingLevel,
 } from "../penetration-testing.constants";
@@ -26,8 +28,10 @@ export type PenetrationTestingGateReason =
   | "LEVEL_NOT_SUPPORTED"
   | "L3_FINDING_REQUIRED"
   | "L3_FINDING_NOT_FOUND"
+  | "L3_FINDING_NOT_VERIFIABLE"
   | "L3_ATTACK_CLASS_REQUIRED"
   | "L3_ATTACK_CLASS_UNKNOWN"
+  | "L3_ATTACK_CLASS_MISMATCH"
   | "L4_ENVIRONMENT_NOT_ALLOWED"
   | "L4_MAINTENANCE_WINDOW_MISSING"
   | "L4_OUTSIDE_MAINTENANCE_WINDOW"
@@ -43,7 +47,8 @@ export interface PenetrationTestingGateInput {
   configuration: PenetrationTestingRunGateRecord | null;
   /** Levels the deployment's runner can execute; an empty list blocks every level. */
   runnerLevels: readonly PenetrationTestingLevel[];
-  findingExists: boolean;
+  /** The referenced L3 finding's origin (ADR-085 D3); null when it does not exist on this subject. */
+  finding: { standardKey: string; criterionKey: string } | null;
   testObject: PenetrationTestingTestObjectRecord | null;
   lastL4CleanupFailedAt: Date | null;
   now: Date;
@@ -86,10 +91,28 @@ export function evaluatePenetrationTestingGate(input: PenetrationTestingGateInpu
 
   if (input.level === "L3" && !input.scopeOnly) {
     if (!configuration.findingId) return { ok: false, reason: "L3_FINDING_REQUIRED" };
-    if (!input.findingExists) return { ok: false, reason: "L3_FINDING_NOT_FOUND" };
+    if (!input.finding) return { ok: false, reason: "L3_FINDING_NOT_FOUND" };
     if (!configuration.attackClass) return { ok: false, reason: "L3_ATTACK_CLASS_REQUIRED" };
     if (!PENETRATION_TESTING_PLAYBOOKS.some((playbook) => playbook.attackClass === configuration.attackClass)) {
       return { ok: false, reason: "L3_ATTACK_CLASS_UNKNOWN", detail: configuration.attackClass };
+    }
+    // Only a scan finding can be verified, and only as the classes its
+    // criterion maps to (ADR-085 D3): an L1 finding has no verifiable class.
+    const verifiableAs =
+      input.finding.standardKey === PENETRATION_TESTING_KEY_VULNERABILITY_SCAN
+        ? l3AttackClassesForCriterion(input.finding.criterionKey)
+        : [];
+    if (!verifiableAs.includes(configuration.attackClass)) {
+      return {
+        ok: false,
+        reason: "L3_ATTACK_CLASS_MISMATCH",
+        detail: `${input.finding.criterionKey}/${configuration.attackClass}`,
+      };
+    }
+    // The location is frozen from the finding's own metadata; no coordinate
+    // means the module refuses instead of guessing one (ADR-085 D2).
+    if (!configuration.findingLocation) {
+      return { ok: false, reason: "L3_FINDING_NOT_VERIFIABLE", detail: input.finding.criterionKey };
     }
   }
 

@@ -21,7 +21,14 @@ function row(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function harness(options: { rows?: ReturnType<typeof row>[]; levels?: string[]; window?: unknown } = {}) {
+function harness(
+  options: {
+    rows?: ReturnType<typeof row>[];
+    levels?: string[];
+    window?: unknown;
+    finding?: Record<string, unknown> | null;
+  } = {},
+) {
   const rows = [...(options.rows ?? [row()])];
   let scopeReads = 0;
   let upserts = 0;
@@ -41,7 +48,20 @@ function harness(options: { rows?: ReturnType<typeof row>[]; levels?: string[]; 
     penetrationTestingTarget: {
       findUnique: async () => ({ environment: "NON_PRODUCTION", verificationStatus: "VERIFIED", isActive: true }),
     },
-    evaluationFinding: { findFirst: async ({ where }: { where: { id: string } }) => ({ id: where.id }) },
+    evaluationFinding: {
+      findFirst: async ({ where }: { where: { id: string } }) =>
+        options.finding === null
+          ? null
+          : {
+              id: where.id,
+              standardKey: "vulnerability-scan",
+              criterionKey: "injection",
+              metadata: {
+                verificationTarget: { url: "https://example.com/login", method: "POST", parameter: "q" },
+              },
+              ...(options.finding ?? {}),
+            },
+    },
     penetrationTestingExecution: { findFirst: async () => null },
   };
   const testObjects = { findUsable: async () => null };
@@ -124,6 +144,7 @@ describe("penetration-testing execution scope", () => {
       allowedCidrs: ["93.184.216.0/24"],
       findingId: "finding-1",
       attackClass: "sql-injection",
+      findingLocation: { url: "https://example.com/login", method: "POST", parameter: "q" },
     });
 
     await assert.rejects(service.requireForRun("subject-1", "L1", { findingId: "finding-1" }), /only valid for L3/);
@@ -132,6 +153,41 @@ describe("penetration-testing execution scope", () => {
       /L3_ATTACK_CLASS_UNKNOWN/,
     );
     await assert.rejects(harness().service.requireForRun("subject-1", "L2", {}), /LEVEL_NOT_SUPPORTED/);
+  });
+
+  it("refuses an L3 finding whose criterion does not map to the chosen attack class", async () => {
+    const { service } = harness({
+      levels: ["L3"],
+      finding: { standardKey: "vulnerability-scan", criterionKey: "injection" },
+    });
+    await assert.rejects(
+      service.requireForRun("subject-1", "L3", { findingId: "finding-1", attackClass: "unrestricted-file-upload" }),
+      /L3_ATTACK_CLASS_MISMATCH/,
+    );
+  });
+
+  it("refuses an L3 finding without a verifiable location in its metadata", async () => {
+    const { service } = harness({
+      levels: ["L3"],
+      finding: { standardKey: "vulnerability-scan", criterionKey: "injection", metadata: { engine: "nuclei" } },
+    });
+    await assert.rejects(
+      service.requireForRun("subject-1", "L3", { findingId: "finding-1", attackClass: "sql-injection" }),
+      /L3_FINDING_NOT_VERIFIABLE/,
+    );
+
+    const malformed = harness({
+      levels: ["L3"],
+      finding: {
+        standardKey: "vulnerability-scan",
+        criterionKey: "injection",
+        metadata: { verificationTarget: { url: "not-a-url" } },
+      },
+    });
+    await assert.rejects(
+      malformed.service.requireForRun("subject-1", "L3", { findingId: "finding-1", attackClass: "sql-injection" }),
+      /L3_FINDING_NOT_VERIFIABLE/,
+    );
   });
 
   it("refuses to admit a run without a saved scope", async () => {
@@ -146,6 +202,25 @@ describe("penetration-testing execution scope", () => {
     });
     assert.deepEqual(snapshot, { allowedCidrs: ["93.184.216.0/24"] });
     assert.equal(scopeReads(), 0);
+  });
+
+  it("revalidates a frozen L3 snapshot and keeps the location off other levels", async () => {
+    const { service } = harness({ levels: ["L1", "L3"] });
+    const snapshot = await service.assertSnapshotForExecution("subject-1", "L3", "configuration-1", {
+      allowedCidrs: ["93.184.216.0/24"],
+      findingId: "finding-1",
+      attackClass: "sql-injection",
+      findingLocation: { url: "https://example.com/login?q=" },
+    });
+    assert.deepEqual(snapshot.findingLocation, { url: "https://example.com/login?q=" });
+    assert.throws(
+      () =>
+        normalizeConfigurationSnapshot("L1", {
+          allowedCidrs: [],
+          findingLocation: { url: "https://example.com/login" },
+        }),
+      /only valid for L3/,
+    );
   });
 
   it("normalizes CIDR syntax and rejects malformed ranges", () => {

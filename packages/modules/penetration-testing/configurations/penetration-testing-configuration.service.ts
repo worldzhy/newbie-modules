@@ -17,6 +17,7 @@ import {
 } from "../ports/runner-capability.access";
 import type {
   PenetrationTestingConfigurationSnapshot,
+  PenetrationTestingFindingLocation,
   PenetrationTestingMaintenanceWindow,
   PenetrationTestingRunInputs,
 } from "../ports/penetration-testing.contracts";
@@ -57,6 +58,14 @@ type ScopeRow = {
   allowedCidrs: string[];
   maintenanceWindow: Prisma.JsonValue;
   updatedAt: Date;
+};
+
+/** The finding an L3 dispatch names, read for its origin and its frozen location (ADR-085). */
+type FindingRow = {
+  id: string;
+  standardKey: string;
+  criterionKey: string;
+  metadata: Prisma.JsonValue;
 };
 
 /**
@@ -140,12 +149,14 @@ export class PenetrationTestingConfigurationService {
       );
     }
 
+    const finding = level === "L3" ? await this.findFinding(subjectId, inputs.findingId) : null;
     const snapshot = normalizeConfigurationSnapshot(level, {
       allowedCidrs: scope.allowedCidrs,
       ...(level === "L4" ? { maintenanceWindow: scope.maintenanceWindow } : {}),
       ...inputs,
+      ...(level === "L3" ? { findingLocation: readVerificationTarget(finding) } : {}),
     });
-    const decision = await this.evaluate(subjectId, level, scope, snapshot);
+    const decision = await this.evaluate(subjectId, level, scope, snapshot, { finding });
     if (!decision.ok) {
       throw new BadRequestException(`${level} cannot start a run: ${formatIssue(decision)}`);
     }
@@ -183,7 +194,7 @@ export class PenetrationTestingConfigurationService {
     level: PenetrationTestingLevel,
     scope: PenetrationTestingScope | null,
     snapshot: PenetrationTestingConfigurationSnapshot | null,
-    options: { checkCleanupRecovery?: boolean; scopeOnly?: boolean } = {},
+    options: { checkCleanupRecovery?: boolean; scopeOnly?: boolean; finding?: FindingRow | null } = {},
   ): Promise<PenetrationTestingGateDecision> {
     const checkCleanupRecovery = options.checkCleanupRecovery ?? true;
     const target = await this.prisma.penetrationTestingTarget.findUnique({
@@ -193,12 +204,7 @@ export class PenetrationTestingConfigurationService {
     if (!target) throw new NotFoundException(`Penetration testing target ${subjectId} not found`);
 
     const finding =
-      snapshot?.findingId != null
-        ? await this.prisma.evaluationFinding.findFirst({
-            where: { id: snapshot.findingId, subjectId },
-            select: { id: true },
-          })
-        : null;
+      options.finding !== undefined ? options.finding : await this.findFinding(subjectId, snapshot?.findingId);
     const playbook = findPlaybook(snapshot?.playbookId);
     const testObject =
       level === "L4" && playbook && snapshot?.testObjectId
@@ -222,11 +228,19 @@ export class PenetrationTestingConfigurationService {
             }
           : null,
       runnerLevels: this.runner?.levels() ?? [],
-      findingExists: Boolean(finding),
+      finding: finding ? { standardKey: finding.standardKey, criterionKey: finding.criterionKey } : null,
       testObject,
       lastL4CleanupFailedAt,
       now: new Date(),
       scopeOnly: options.scopeOnly,
+    });
+  }
+
+  private findFinding(subjectId: string, findingId: string | undefined): Promise<FindingRow | null> {
+    if (!findingId) return Promise.resolve(null);
+    return this.prisma.evaluationFinding.findFirst({
+      where: { id: findingId, subjectId },
+      select: { id: true, standardKey: true, criterionKey: true, metadata: true },
     });
   }
 
@@ -292,7 +306,54 @@ export function normalizeConfigurationSnapshot(
   value: unknown,
 ): PenetrationTestingConfigurationSnapshot {
   const scope = normalizeScopeInput(value);
-  return { ...scope, ...normalizeRunInputs(level, value) };
+  return { ...scope, ...normalizeRunInputs(level, value), ...normalizeSnapshotFindingLocation(level, value) };
+}
+
+/**
+ * The frozen L3 location (ADR-085 D1). The module writes this field itself, so a
+ * stored value that does not parse means the snapshot was tampered with.
+ */
+function normalizeSnapshotFindingLocation(
+  level: PenetrationTestingLevel,
+  value: unknown,
+): { findingLocation?: PenetrationTestingFindingLocation } {
+  const raw = isRecord(value) ? value.findingLocation : undefined;
+  if (raw == null) return {};
+  if (level !== "L3") throw new BadRequestException("findingLocation is only valid for L3.");
+  const location = readFindingLocation(raw);
+  if (!location) {
+    throw new BadRequestException("findingLocation must be an http(s) url with optional method and parameter.");
+  }
+  return { findingLocation: location };
+}
+
+/**
+ * The engine finding's own coordinate (ADR-085 D2). Absent or malformed means
+ * the finding is not verifiable: the module never guesses a location.
+ */
+function readVerificationTarget(finding: FindingRow | null): PenetrationTestingFindingLocation | undefined {
+  const metadata = finding?.metadata;
+  if (!isRecord(metadata)) return undefined;
+  return readFindingLocation(metadata.verificationTarget);
+}
+
+function readFindingLocation(value: unknown): PenetrationTestingFindingLocation | undefined {
+  if (!isRecord(value)) return undefined;
+  const url = typeof value.url === "string" ? value.url.trim() : "";
+  if (!isAbsoluteHttpUrl(url)) return undefined;
+  const method = typeof value.method === "string" ? value.method.trim().toUpperCase() : "";
+  if (method && !/^[A-Z]+$/.test(method)) return undefined;
+  const parameter = typeof value.parameter === "string" ? value.parameter.trim() : "";
+  return { url, ...(method ? { method } : {}), ...(parameter ? { parameter } : {}) };
+}
+
+function isAbsoluteHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname !== "";
+  } catch {
+    return false;
+  }
 }
 
 export function normalizeCidrs(input: string[]): string[] {

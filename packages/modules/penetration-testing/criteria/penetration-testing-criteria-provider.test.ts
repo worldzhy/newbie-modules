@@ -18,7 +18,7 @@ describe("PenetrationTestingCriteriaProvider", () => {
   it("selects a rule set from the run config key", async () => {
     for (const standardKey of ["attack-surface", "vulnerability-scan", "exploit-verification", "destructive-testing"]) {
       const selection = await provider.selectVersion(subject, { standardKey });
-      assert.deepEqual(selection, { standardKey, version: "v1" });
+      assert.deepEqual(selection, { standardKey, version: "v2" });
     }
   });
 

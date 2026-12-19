@@ -16,6 +16,7 @@ import {
   PENETRATION_TESTING_CRITERION_TECHNOLOGY_DISCLOSURE,
   PENETRATION_TESTING_CRITERION_TLS_WEAKNESS,
   PENETRATION_TESTING_CRITERION_UNCLASSIFIED,
+  PENETRATION_TESTING_CRITERION_UNRESTRICTED_UPLOAD,
   PENETRATION_TESTING_CRITERION_VULNERABLE_COMPONENT,
   PENETRATION_TESTING_KEY_ATTACK_SURFACE,
   PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING,
@@ -50,6 +51,7 @@ const SEVERITY = {
   [PENETRATION_TESTING_CRITERION_INJECTION]: "HIGH",
   [PENETRATION_TESTING_CRITERION_BROKEN_ACCESS_CONTROL]: "HIGH",
   [PENETRATION_TESTING_CRITERION_EXPOSED_SENSITIVE_FILE]: "HIGH",
+  [PENETRATION_TESTING_CRITERION_UNRESTRICTED_UPLOAD]: "HIGH",
   [PENETRATION_TESTING_CRITERION_CONFIRMED_EXPLOIT]: "HIGH",
   [PENETRATION_TESTING_CRITERION_DESTRUCTIVE_IMPACT]: "INFO",
   [PENETRATION_TESTING_CRITERION_UNCLASSIFIED]: "INFO",
@@ -197,6 +199,17 @@ export class PenetrationTestingCriteriaSeed implements OnModuleInit {
               mechanism: "engine",
               sourceKey: "nuclei+zap",
               cwe: ["CWE-538"],
+            },
+          },
+          {
+            criterionKey: PENETRATION_TESTING_CRITERION_UNRESTRICTED_UPLOAD,
+            name: "Unrestricted file upload",
+            description: "An upload endpoint accepts a write that the target's contract does not allow.",
+            metadata: {
+              severity: SEVERITY[PENETRATION_TESTING_CRITERION_UNRESTRICTED_UPLOAD],
+              mechanism: "engine",
+              sourceKey: "zap+nuclei",
+              cwe: ["CWE-434"],
             },
           },
           {

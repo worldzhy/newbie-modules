@@ -51,7 +51,7 @@ export function isPenetrationTestingKey(value: unknown): value is PenetrationTes
 }
 
 /** The criteria version this build ships for every key (ADR-037). */
-export const PENETRATION_TESTING_RULE_SET_VERSION = "v1";
+export const PENETRATION_TESTING_RULE_SET_VERSION = "v2";
 
 /**
  * ASSERTION criteria (ADR-075 §6). Every criterion is an assertion: one fact,
@@ -67,6 +67,7 @@ export const PENETRATION_TESTING_CRITERION_VULNERABLE_COMPONENT = "vulnerable-co
 export const PENETRATION_TESTING_CRITERION_INJECTION = "injection";
 export const PENETRATION_TESTING_CRITERION_BROKEN_ACCESS_CONTROL = "broken-access-control";
 export const PENETRATION_TESTING_CRITERION_EXPOSED_SENSITIVE_FILE = "exposed-sensitive-file";
+export const PENETRATION_TESTING_CRITERION_UNRESTRICTED_UPLOAD = "unrestricted-upload";
 export const PENETRATION_TESTING_CRITERION_CONFIRMED_EXPLOIT = "confirmed-exploit";
 export const PENETRATION_TESTING_CRITERION_DESTRUCTIVE_IMPACT = "destructive-impact";
 export const PENETRATION_TESTING_CRITERION_UNCLASSIFIED = "unclassified";
@@ -81,6 +82,7 @@ export const PENETRATION_TESTING_CRITERION_KEYS = [
   PENETRATION_TESTING_CRITERION_INJECTION,
   PENETRATION_TESTING_CRITERION_BROKEN_ACCESS_CONTROL,
   PENETRATION_TESTING_CRITERION_EXPOSED_SENSITIVE_FILE,
+  PENETRATION_TESTING_CRITERION_UNRESTRICTED_UPLOAD,
   PENETRATION_TESTING_CRITERION_CONFIRMED_EXPLOIT,
   PENETRATION_TESTING_CRITERION_DESTRUCTIVE_IMPACT,
   PENETRATION_TESTING_CRITERION_UNCLASSIFIED,
@@ -106,6 +108,7 @@ export const PENETRATION_TESTING_CRITERIA_BY_KEY: Readonly<Record<PenetrationTes
     PENETRATION_TESTING_CRITERION_INJECTION,
     PENETRATION_TESTING_CRITERION_BROKEN_ACCESS_CONTROL,
     PENETRATION_TESTING_CRITERION_EXPOSED_SENSITIVE_FILE,
+    PENETRATION_TESTING_CRITERION_UNRESTRICTED_UPLOAD,
     PENETRATION_TESTING_CRITERION_UNCLASSIFIED,
   ],
   [PENETRATION_TESTING_KEY_EXPLOIT_VERIFICATION]: [PENETRATION_TESTING_CRITERION_CONFIRMED_EXPLOIT],
@@ -172,6 +175,22 @@ export const PENETRATION_TESTING_PLAYBOOKS: readonly PenetrationTestingPlaybook[
 export function findPlaybook(id: unknown): PenetrationTestingPlaybook | null {
   if (typeof id !== "string") return null;
   return PENETRATION_TESTING_PLAYBOOKS.find((playbook) => playbook.id === id) ?? null;
+}
+
+/**
+ * Which attack classes each L2 criterion may be verified as (ADR-085 D3). The
+ * table is a module constant published with the criteria version: a new
+ * playbook class or a new criterion ships in the same module release, and a
+ * host can never extend it. Criteria absent here are not verifiable at all.
+ */
+export const PENETRATION_TESTING_L3_ATTACK_CLASSES: Readonly<Record<string, readonly string[]>> = {
+  [PENETRATION_TESTING_CRITERION_INJECTION]: ["sql-injection", "stored-xss", "command-injection"],
+  [PENETRATION_TESTING_CRITERION_UNRESTRICTED_UPLOAD]: ["unrestricted-file-upload"],
+};
+
+/** The attack classes one criterion can be verified as; empty means not verifiable. */
+export function l3AttackClassesForCriterion(criterionKey: string): readonly string[] {
+  return PENETRATION_TESTING_L3_ATTACK_CLASSES[criterionKey] ?? [];
 }
 
 /** Per-level execution budget (ADR-075 §5). Policy values, not deployment env. */
