@@ -104,3 +104,10 @@ L3 门禁在既有三条判定（存在、`attackClass` 非空、`attackClass` �
 - 改动集中在本模块：`penetration-testing.constants.ts`（新增 `unrestricted-upload` criterion、规则集版本 v1 → v2）、`criteria` 种子（新 criterion 行与严重度）、`judgment`（`RULE_TABLE` 增加上传类映射，并把引擎 finding 的 `verificationTarget` 写入 metadata）、`penetration-testing.contracts.ts`（快照 `findingLocation` + 引擎 finding `verificationTarget`）、`configurations`（解析与冻结）、`gate`（两条新判定 + 两个 issue）与单测。宿主扫描适配器无需改动（引擎 finding 原样透传），runner 需在 finding 上产出该字段。
 - **不改 evaluation 骨架**：`EvaluationFinding.metadata` 与 run 的 `judgmentConfig` 都是自由 JSON，新增 `verificationTarget` / `findingLocation` 不需要 Prisma 迁移、不需要骨架端口或服务变更；criteria 与判定仍走模块自己的常量。
 - 需要一次 registry 版本发布并重装到宿主；宿主侧对应的引擎实现见 nightwatch-backend ADR-092。
+
+## 落地记录（2026-12-20）
+
+- 契约与本 ADR 一致：`penetration-testing.contracts.ts` 增 `PenetrationTestingFindingLocation`、快照 `findingLocation` 与引擎 finding `verificationTarget`；`configurations` 从 `metadata.verificationTarget` 冻结落点（非 L3 出现即 `BadRequest`、形状不合法即拒绝）；`gate` 输入改为 `finding:{standardKey, criterionKey}|null`，新增 `L3_FINDING_NOT_VERIFIABLE` 与 `L3_ATTACK_CLASS_MISMATCH`；`constants` 增 `unrestricted-upload` criterion、`PENETRATION_TESTING_L3_ATTACK_CLASSES` 与规则集 `v2`，criteria 种子随 v2 重播（upload 行 HIGH）。
+- 落地后补的一处映射：`RULE_TABLE` 新增显式 `confirmed[\s-]?exploit` → `confirmed-exploit` 规则（`cab091a0`）。宿主 runner 的 L3 产出 `ruleId = confirmed-exploit`，此前它只能靠“first allowed criterion”兜底落到该 criterion——结果正确但依赖兜底顺序，与本表“数据即映射”的写法不符。规则无 engine 限定，规则集不包含 `confirmed-exploit` 时会继续匹配下一条，L1/L2 行为不变；E2 提级用例改走该真实 ruleId。
+- 宿主装配：nightwatch-backend `750c66d5`（ADR-085 契约）、随后 `newbie modules update` 会随 runner L3 一并重装；`npx tsc --noEmit`、`src/modules/penetration-testing` 单测（51）、`newbie modules apply --check` 全绿。
+- 未覆盖：L3 的端到端取证（发起 → 落点下发 → 引擎确认）在宿主侧 staging 完成，见 nightwatch-backend backlog。
