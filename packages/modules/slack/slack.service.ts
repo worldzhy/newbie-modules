@@ -68,8 +68,8 @@ export class SlackService {
 
   /**
    * Send one message and wait for the outcome. Unlike `send`, the caller gets
-   * the API result and a rejected promise on failure, so a delivery pipeline
-   * can record per-recipient success without parsing logs.
+   * the API result and a rejected promise on failure instead of a swallowed
+   * error.
    */
   async postMessage(options: ChatPostMessageArguments): Promise<WebAPICallResult> {
     const result = await this.client.chat.postMessage(options);
@@ -79,7 +79,7 @@ export class SlackService {
     return result;
   }
 
-  /** Channels the bot can see, for recipient pickers (never hand-typed ids). */
+  /** Channels the bot can see (archived channels excluded). */
   async listChannels(): Promise<Array<{ id: string; name: string }>> {
     const channels: Array<{ id: string; name: string }> = [];
     let cursor: string | undefined;
@@ -108,7 +108,7 @@ export class SlackService {
     return channels;
   }
 
-  /** Workspace members, for direct-message recipient pickers. */
+  /** Workspace members the bot can message; bots and deleted members excluded. */
   async listUsers(): Promise<Array<{ id: string; name: string; email: string | null }>> {
     const users: Array<{ id: string; name: string; email: string | null }> = [];
     let cursor: string | undefined;
@@ -145,6 +145,24 @@ export class SlackService {
       cursor = next ? next : undefined;
     } while (cursor);
     return users;
+  }
+
+  /**
+   * Search members by display name or email. The vendor query stays inside the
+   * module (mirroring `LarkService.searchDirectoryUsers`) so a host only maps
+   * the result to its own DTO instead of reimplementing the matching rule.
+   */
+  async searchUsers(query: string, limit = 20): Promise<Array<{ id: string; name: string; email: string | null }>> {
+    const normalized = query.trim().toLowerCase();
+    if (!normalized) return [];
+    const users = await this.listUsers();
+    return users
+      .filter(
+        (user) =>
+          user.name.toLowerCase().includes(normalized) ||
+          (user.email !== null && user.email.toLowerCase().includes(normalized)),
+      )
+      .slice(0, limit);
   }
 
   private async sendMessageToChannel(channelName: string, text: string) {
