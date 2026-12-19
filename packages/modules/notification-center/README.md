@@ -33,6 +33,23 @@ Platform notification center. Business modules declare notifications in code, th
 - `GET/POST /notification-delivery-rules`, `PUT/DELETE /notification-delivery-rules/:id`, `PUT /notification-delivery-rules/order`, `POST /notification-delivery-rules/simulate`
 - `GET/PUT /notification-center-setting`, `POST /notification-center-setting/test-push`
 
+## Audit
+
+Every configuration write records one business audit event through `AuditLogService` (ADR-084), with `actorType: user` and the caller's `userId` as `actorId`. The events are declared in the audit module's `AuditEvent` so a host can query and render them without re-declaring strings:
+
+| Route                                     | event                                  | action   | detail                                     |
+| ----------------------------------------- | -------------------------------------- | -------- | ------------------------------------------ |
+| `PUT /notification-center-setting`        | `notification-center-setting.updated`  | `update` | `{ isPushEnabled, previousIsPushEnabled }` |
+| `PUT /notification-settings/:key`         | `notification-setting.updated`         | `update` | `{ key, changedFields }`                   |
+| `POST /notification-delivery-rules`       | `notification-delivery-rule.created`   | `create` | `{ ruleId }`                               |
+| `PUT /notification-delivery-rules/:id`    | `notification-delivery-rule.updated`   | `update` | `{ ruleId, changedFields }`                |
+| `DELETE /notification-delivery-rules/:id` | `notification-delivery-rule.deleted`   | `delete` | `{ ruleId }`                               |
+| `PUT /notification-delivery-rules/order`  | `notification-delivery-rule.reordered` | `update` | `{ ruleIds }`                              |
+
+`resourceType` is the Prisma model name of the single affected row; a reorder touches every row, so it carries no `resourceType` / `resourceId` and names the resulting order in `detail`. Only field names and ids are recorded — never rule condition payloads. Failures do not abort the write: `record()` is fail-open, and the module declares `audit` in `requires.modules` while injecting the service optionally, so it stays copy-assemblable on its own.
+
+Read routes are not audited, and `POST /notification-center-setting/test-push` is exempt through `@NoAuditNeeded` (fixed diagnostic text, no persisted state).
+
 ## Configuration
 
 `NOTIFICATION_RECORD_RETENTION_DAYS` (an exported constant, `90`) bounds the lifetime of `NotificationRecord` and `NotificationDeliveryAttempt` rows. It is a policy value, identical in every deployment, so it follows the code version instead of per-environment configuration (ADR-053). Expired rows are pruned lazily on the notify path, at most once per hour; `NotificationReceipt` and `NotificationPushFailure` cascade with their record. Both ports above are Nest injection tokens bound by the host application: `NOTIFICATION_VISIBILITY_PORT` is mandatory (startup fails without it) and `NOTIFICATION_PUSH_PORT` is optional (only push delivery is skipped). Absolute links in push messages reuse the host's existing `APP_FRONTEND_URL`.

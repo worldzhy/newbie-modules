@@ -43,6 +43,7 @@ import { NotificationRegistryService } from "./notification-registry.service";
 import type { RegisteredNotification } from "./notification-registry.service";
 import { NotificationDeliveryRuleService } from "./notification-delivery-rule.service";
 import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
+import { AuditAction, AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
 
 // Upper bound for the unresolved push-failure admin listing (R5-P2-07).
 const MAX_UNRESOLVED_PUSH_FAILURES = 200;
@@ -188,6 +189,10 @@ export class NotificationCenterService {
     @Optional()
     @Inject(NOTIFICATION_PUSH_PORT)
     private readonly pushPort?: NotificationPushPort,
+    // Optional so the module stays copy-assemblable without the audit module;
+    // an assembled host declares "audit" in newbie.module.json's `requires`.
+    @Optional()
+    private readonly auditLogService?: AuditLogService,
   ) {}
 
   /**
@@ -472,7 +477,10 @@ export class NotificationCenterService {
     return { isPushEnabled: setting.isPushEnabled };
   }
 
-  async updateCenterSettings(body: UpdateNotificationCenterSettingDto): Promise<NotificationCenterSettingDto> {
+  async updateCenterSettings(
+    body: UpdateNotificationCenterSettingDto,
+    actorId?: string,
+  ): Promise<NotificationCenterSettingDto> {
     const setting = await this.getOrCreateCenterSetting();
 
     const updated = await this.prisma.notificationCenterSetting.update({
@@ -480,6 +488,17 @@ export class NotificationCenterService {
       data: {
         ...(body.isPushEnabled !== undefined ? { isPushEnabled: body.isPushEnabled } : {}),
       },
+    });
+
+    // The master switch decides whether any push leaves the platform, so the
+    // audit row carries both sides of the flip (ADR-084).
+    void this.auditLogService?.record(AuditEvent.NOTIFICATION_CENTER_SETTING_UPDATED, {
+      actorType: actorId ? AuditActorType.USER : AuditActorType.SYSTEM,
+      actorId: actorId ?? null,
+      action: AuditAction.UPDATE,
+      resourceType: Prisma.ModelName.NotificationCenterSetting,
+      resourceId: String(updated.id),
+      detail: { isPushEnabled: updated.isPushEnabled, previousIsPushEnabled: setting.isPushEnabled },
     });
 
     return { isPushEnabled: updated.isPushEnabled };

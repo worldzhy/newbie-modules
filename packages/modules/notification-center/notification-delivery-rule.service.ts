@@ -1,6 +1,14 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, OnApplicationBootstrap } from "@nestjs/common";
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnApplicationBootstrap,
+  Optional,
+} from "@nestjs/common";
 import { Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
+import { AuditAction, AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
 import {
   DEFAULT_DELIVERY_RULE_CONDITION,
   DEFAULT_DELIVERY_RULE_PRIORITY,
@@ -52,7 +60,13 @@ const DELIVERY_RULE_PRIORITY_MAX_ATTEMPTS = 3;
 export class NotificationDeliveryRuleService implements OnApplicationBootstrap {
   private readonly logger = new Logger(NotificationDeliveryRuleService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    // Optional so the module stays copy-assemblable without the audit module;
+    // an assembled host declares "audit" in newbie.module.json's `requires`.
+    @Optional()
+    private readonly auditLogService?: AuditLogService,
+  ) {}
 
   /**
    * Seed the default rules when the table is empty, so a fresh install keeps
@@ -96,7 +110,7 @@ export class NotificationDeliveryRuleService implements OnApplicationBootstrap {
     return rules.map(toRuleDto);
   }
 
-  async create(input: CreateDeliveryRuleDto): Promise<DeliveryRuleDto> {
+  async create(input: CreateDeliveryRuleDto, actorId?: string): Promise<DeliveryRuleDto> {
     this.assertCondition(input.condition);
     this.assertAction(input.action);
     // Priority comes from the current maximum, so two concurrent creates can
@@ -116,6 +130,16 @@ export class NotificationDeliveryRuleService implements OnApplicationBootstrap {
             isEnabled: input.isEnabled ?? true,
           },
         });
+        // A new rule changes who receives pushes from now on; the row itself is
+        // the fact, so only its id is recorded (ADR-084).
+        void this.auditLogService?.record(AuditEvent.NOTIFICATION_DELIVERY_RULE_CREATED, {
+          actorType: actorId ? AuditActorType.USER : AuditActorType.SYSTEM,
+          actorId: actorId ?? null,
+          action: AuditAction.CREATE,
+          resourceType: Prisma.ModelName.NotificationDeliveryRule,
+          resourceId: created.id,
+          detail: { ruleId: created.id },
+        });
         return toRuleDto(created);
       } catch (error) {
         const retryable =
@@ -127,7 +151,7 @@ export class NotificationDeliveryRuleService implements OnApplicationBootstrap {
     }
   }
 
-  async update(id: string, input: UpdateDeliveryRuleDto): Promise<DeliveryRuleDto> {
+  async update(id: string, input: UpdateDeliveryRuleDto, actorId?: string): Promise<DeliveryRuleDto> {
     if (input.condition !== undefined) {
       this.assertCondition(input.condition);
     }
@@ -143,6 +167,19 @@ export class NotificationDeliveryRuleService implements OnApplicationBootstrap {
         ...(input.isEnabled !== undefined ? { isEnabled: input.isEnabled } : {}),
       },
     });
+    // Field names only: the rule body is configuration, and the audit row has
+    // to stay free of condition payloads (ADR-084).
+    void this.auditLogService?.record(AuditEvent.NOTIFICATION_DELIVERY_RULE_UPDATED, {
+      actorType: actorId ? AuditActorType.USER : AuditActorType.SYSTEM,
+      actorId: actorId ?? null,
+      action: AuditAction.UPDATE,
+      resourceType: Prisma.ModelName.NotificationDeliveryRule,
+      resourceId: updated.id,
+      detail: {
+        ruleId: updated.id,
+        changedFields: Object.keys(input).filter((field) => input[field as keyof UpdateDeliveryRuleDto] !== undefined),
+      },
+    });
     return toRuleDto(updated);
   }
 
@@ -152,13 +189,21 @@ export class NotificationDeliveryRuleService implements OnApplicationBootstrap {
    * remaining rule (or adding a catch-all suppress rule) instead of by an
    * empty configuration surface.
    */
-  async remove(id: string): Promise<{ id: string }> {
+  async remove(id: string, actorId?: string): Promise<{ id: string }> {
     const count = await this.prisma.notificationDeliveryRule.count();
     if (count <= 1) {
       throw new BadRequestException("At least one delivery rule must remain; disable it instead of deleting it.");
     }
     await this.getRuleOrThrow(id);
     await this.prisma.notificationDeliveryRule.delete({ where: { id } });
+    void this.auditLogService?.record(AuditEvent.NOTIFICATION_DELIVERY_RULE_DELETED, {
+      actorType: actorId ? AuditActorType.USER : AuditActorType.SYSTEM,
+      actorId: actorId ?? null,
+      action: AuditAction.DELETE,
+      resourceType: Prisma.ModelName.NotificationDeliveryRule,
+      resourceId: id,
+      detail: { ruleId: id },
+    });
     return { id };
   }
 
@@ -167,7 +212,7 @@ export class NotificationDeliveryRuleService implements OnApplicationBootstrap {
    * so the rewrite runs in two passes through a negative range to avoid
    * colliding with the target values.
    */
-  async reorder(ids: string[]): Promise<DeliveryRuleDto[]> {
+  async reorder(ids: string[], actorId?: string): Promise<DeliveryRuleDto[]> {
     const existing = await this.prisma.notificationDeliveryRule.findMany({ select: { id: true } });
     const known = new Set(existing.map((rule) => rule.id));
     if (ids.length !== known.size || new Set(ids).size !== ids.length || ids.some((id) => !known.has(id))) {
@@ -184,6 +229,14 @@ export class NotificationDeliveryRuleService implements OnApplicationBootstrap {
         }),
       ),
     ]);
+    // A reorder touches every row, so the event names no single resource and
+    // lists the resulting order in `detail` (ADR-084).
+    void this.auditLogService?.record(AuditEvent.NOTIFICATION_DELIVERY_RULE_REORDERED, {
+      actorType: actorId ? AuditActorType.USER : AuditActorType.SYSTEM,
+      actorId: actorId ?? null,
+      action: AuditAction.UPDATE,
+      detail: { ruleIds: ids },
+    });
     return this.list();
   }
 

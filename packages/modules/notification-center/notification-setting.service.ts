@@ -1,5 +1,7 @@
-import { Injectable, NotFoundException, OnApplicationBootstrap } from "@nestjs/common";
+import { Injectable, NotFoundException, OnApplicationBootstrap, Optional } from "@nestjs/common";
+import { Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
+import { AuditAction, AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
 import { DEFAULT_NOTIFICATION_PUSH_ENABLED, DEFAULT_NOTIFICATION_SCOPE } from "./notification-center.constants";
 import { NotificationRegistryService } from "./notification-registry.service";
 
@@ -25,6 +27,10 @@ export class NotificationSettingService implements OnApplicationBootstrap {
   constructor(
     private readonly prisma: PrismaService,
     private readonly registry: NotificationRegistryService,
+    // Optional so the module stays copy-assemblable without the audit module;
+    // an assembled host declares "audit" in newbie.module.json's `requires`.
+    @Optional()
+    private readonly auditLogService?: AuditLogService,
   ) {}
 
   /**
@@ -82,6 +88,7 @@ export class NotificationSettingService implements OnApplicationBootstrap {
     updates: {
       isPushEnabled?: boolean;
     },
+    actorId?: string,
   ): Promise<NotificationSettingListItem> {
     const row = await this.prisma.notificationSetting.findUnique({ where: { key } });
     if (!row) {
@@ -92,6 +99,20 @@ export class NotificationSettingService implements OnApplicationBootstrap {
       where: { key },
       data: {
         ...(updates.isPushEnabled !== undefined ? { isPushEnabled: updates.isPushEnabled } : {}),
+      },
+    });
+
+    // One notification turning its push on/off is the per-key half of the
+    // delivery decision; only the field names go to the audit row (ADR-084).
+    void this.auditLogService?.record(AuditEvent.NOTIFICATION_SETTING_UPDATED, {
+      actorType: actorId ? AuditActorType.USER : AuditActorType.SYSTEM,
+      actorId: actorId ?? null,
+      action: AuditAction.UPDATE,
+      resourceType: Prisma.ModelName.NotificationSetting,
+      resourceId: updated.key,
+      detail: {
+        key: updated.key,
+        changedFields: Object.keys(updates).filter((field) => updates[field as keyof typeof updates] !== undefined),
       },
     });
 

@@ -344,7 +344,10 @@ test("validateDeliveryCondition keeps malformed rules out of the JSON column", (
   assert.equal(validateDeliveryCondition({ tags: { env: 1 } }).length, 1);
 });
 
-function newRuleStore(initial: Array<{ condition: unknown; action: string; isEnabled?: boolean }>) {
+function newRuleStore(
+  initial: Array<{ condition: unknown; action: string; isEnabled?: boolean }>,
+  events?: Array<{ event: string; params: any }>,
+) {
   let seq = initial.length;
   const rows = initial.map((rule, index) => ({
     id: `r${index + 1}`,
@@ -381,8 +384,17 @@ function newRuleStore(initial: Array<{ condition: unknown; action: string; isEna
     $transaction: async (operations: Promise<unknown>[]) => Promise.all(operations),
   };
   return {
-    service: new NotificationDeliveryRuleService(prisma as never),
+    service: new NotificationDeliveryRuleService(prisma as never, recordingAudit(events) as never),
     rows,
+  };
+}
+
+/** Audit double that captures the event name and params of every write. */
+function recordingAudit(events?: Array<{ event: string; params: any }>) {
+  return {
+    record: async (event: string, params: any) => {
+      events?.push({ event, params });
+    },
   };
 }
 
@@ -538,4 +550,80 @@ test("reconcileDeclarations realigns declared fields but leaves the operator tog
   assert.equal(calls[0].update.titleTemplate, "new title");
   // The operator-owned flag is only written on create, never on update.
   assert.equal("isPushEnabled" in calls[0].update, false);
+});
+
+test("the center switch records both sides of the flip under one event name", async () => {
+  const events: Array<{ event: string; params: any }> = [];
+  const prisma = {
+    notificationCenterSetting: {
+      findUnique: async () => ({ id: 1, isPushEnabled: false }),
+      update: async ({ data }: any) => ({ id: 1, ...data }),
+    },
+  };
+  const service = new NotificationCenterService(
+    prisma as never,
+    {} as never,
+    {} as never,
+    undefined,
+    recordingAudit(events) as never,
+  );
+
+  await service.updateCenterSettings({ isPushEnabled: true }, "u1");
+
+  assert.equal(events.length, 1);
+  assert.equal(events[0].event, "notification-center-setting.updated");
+  assert.equal(events[0].params.action, "update");
+  assert.equal(events[0].params.actorId, "u1");
+  assert.equal(events[0].params.resourceType, "NotificationCenterSetting");
+  assert.deepEqual(events[0].params.detail, { isPushEnabled: true, previousIsPushEnabled: false });
+});
+
+test("a per-key push toggle records the changed field names, not the values", async () => {
+  const events: Array<{ event: string; params: any }> = [];
+  const prisma = {
+    notificationSetting: {
+      findUnique: async () => ({ key: "k", isPushEnabled: true }),
+      update: async () => ({ key: "k", name: "n", titleTemplate: "t", detailTemplate: null, isPushEnabled: false }),
+    },
+  };
+  const service = new NotificationSettingService(prisma as never, {} as never, recordingAudit(events) as never);
+
+  await service.updateSetting("k", { isPushEnabled: false }, "u1");
+
+  assert.equal(events[0].event, "notification-setting.updated");
+  assert.equal(events[0].params.resourceId, "k");
+  assert.deepEqual(events[0].params.detail, { key: "k", changedFields: ["isPushEnabled"] });
+});
+
+test("delivery rule writes record one event each with the row identity", async () => {
+  const events: Array<{ event: string; params: any }> = [];
+  const { service } = newRuleStore(
+    [
+      { condition: {}, action: "deliver" },
+      { condition: {}, action: "deliver" },
+    ],
+    events,
+  );
+
+  const created = await service.create({ condition: { severityAtLeast: "high" }, action: "deliver" }, "u1");
+  await service.update(created.id, { isEnabled: false }, "u1");
+  await service.reorder([created.id, "r1", "r2"], "u1");
+  await service.remove(created.id, "u1");
+
+  assert.deepEqual(
+    events.map((entry) => entry.event),
+    [
+      "notification-delivery-rule.created",
+      "notification-delivery-rule.updated",
+      "notification-delivery-rule.reordered",
+      "notification-delivery-rule.deleted",
+    ],
+  );
+  assert.deepEqual(events[0].params.detail, { ruleId: created.id });
+  assert.deepEqual(events[1].params.detail, { ruleId: created.id, changedFields: ["isEnabled"] });
+  // A reorder spans every row, so it carries no single resource id.
+  assert.equal(events[2].params.resourceId, undefined);
+  assert.deepEqual(events[2].params.detail, { ruleIds: [created.id, "r1", "r2"] });
+  assert.equal(events[3].params.action, "delete");
+  assert.deepEqual(events[3].params.detail, { ruleId: created.id });
 });
