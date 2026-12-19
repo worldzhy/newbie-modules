@@ -70,6 +70,16 @@ describe("penetration-testing mapping", () => {
     );
   });
 
+  it("maps a verification finding to confirmed-exploit explicitly", () => {
+    assert.equal(
+      mapEngineFindingCriterion(
+        { ...nucleiFinding, engine: "sqlmap", ruleId: "confirmed-exploit", title: "SQL injection confirmed" },
+        new Set(["confirmed-exploit"]),
+      ),
+      "confirmed-exploit",
+    );
+  });
+
   it("normalizes engine severities and CVSS scores", () => {
     assert.equal(normalizeSeverity("High"), "HIGH");
     assert.equal(normalizeSeverity("4"), "CRITICAL");
@@ -146,7 +156,8 @@ describe("PenetrationTestingJudgmentService", () => {
         [
           findingItem({
             ...nucleiFinding,
-            ruleId: "sqlmap-confirmed",
+            engine: "sqlmap",
+            ruleId: "confirmed-exploit",
             title: "SQL injection confirmed",
             severityRaw: "medium",
           }),

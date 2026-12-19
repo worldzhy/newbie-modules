@@ -23,6 +23,14 @@ import type { PenetrationTestingEngineFinding } from "../ports/penetration-testi
  * nothing is dropped (ADR-020 D5.2).
  */
 const RULE_TABLE: readonly { engine?: string; pattern: RegExp; criterion: string }[] = [
+  {
+    // L3 verifies one finding and produces one proof: the finding names the
+    // criterion it proves. Listed first and without an engine, because the
+    // proof may come from any verification engine, and a rule set that does not
+    // allow `confirmed-exploit` falls through to its own mapping.
+    pattern: /(confirmed[\s-]?exploit|exploit[\s-]?confirmed)/i,
+    criterion: PENETRATION_TESTING_CRITERION_CONFIRMED_EXPLOIT,
+  },
   { engine: "connect-probe", pattern: /.*/, criterion: PENETRATION_TESTING_CRITERION_EXPOSED_SERVICE },
   { engine: "sslyze", pattern: /.*/, criterion: PENETRATION_TESTING_CRITERION_TLS_WEAKNESS },
   {
