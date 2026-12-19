@@ -1,49 +1,84 @@
-import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from "@nestjs/common";
-import { ConfigService } from "@nestjs/config";
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import * as Lark from "@larksuiteoapi/node-sdk";
 import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
+import type { LarkClient } from "./lark.client";
 import { LarkService } from "./lark.service";
 
 /**
- * Lark WebSocket long-connection client. Receives im.message.receive_v1
- * events and card.action.trigger callbacks via the SDK and dispatches them
- * through LarkService.dispatchMessage / dispatchCardAction — the same paths
- * webhook events take — so message parsing, bot-mention detection, card
- * handling, and deduplication stay in one place.
+ * Lark WebSocket long connections, one per configured app.
  *
- * The previous implementation constructed a mock webhook body and called
- * handleWebhook, which duplicated the message-parsing logic and lost the
- * SDK's typed payload. This rewrite delegates to dispatchMessage directly.
+ * Receives `im.message.receive_v1` events and `card.action.trigger` callbacks
+ * via the SDK and dispatches them through the owning client's
+ * `dispatchMessage` / `dispatchCardAction` — the same paths webhook events take
+ * — so message parsing, bot-mention detection, card handling and deduplication
+ * stay in one place.
+ *
+ * The socket set follows the app registry: `LarkService.configure()` is the
+ * single source of truth, and this service reconciles on every change (an
+ * account added, re-credentialed or deleted). A deployment that only uses
+ * webhooks never opens a connection here.
  */
 @Injectable()
 export class LarkWebSocketService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(LarkWebSocketService.name);
-  private client!: Lark.WSClient;
+  private readonly sockets = new Map<string, Lark.WSClient>();
 
-  constructor(
-    private readonly configService: ConfigService,
-    private readonly larkService: LarkService,
-  ) {}
+  constructor(private readonly larkService: LarkService) {}
 
-  async onModuleInit() {
-    const appId = this.configService.get<string>("modules.lark.appId");
-    const appSecret = this.configService.get<string>("modules.lark.appSecret");
+  onModuleInit(): void {
+    // Fires immediately with the current set, so a registry populated before
+    // this provider initialised is still picked up.
+    this.larkService.onClientsChanged((clients) => this.reconcile(clients));
+  }
 
+  onModuleDestroy(): void {
+    for (const [appId, socket] of this.sockets) {
+      try {
+        socket.close({ force: true });
+      } catch (error) {
+        this.logger.warn(`Failed to close the Lark socket for app ${appId}: ${getErrorMessage(error)}`);
+      }
+    }
+    this.sockets.clear();
+    this.logger.log("Lark WebSocket clients stopped.");
+  }
+
+  /** Open sockets for apps that have none, drop sockets for apps that are gone. */
+  private reconcile(clients: LarkClient[]): void {
+    const wanted = new Map(clients.map((client) => [client.appId, client]));
+
+    for (const [appId, socket] of this.sockets) {
+      if (wanted.has(appId)) continue;
+      try {
+        socket.close({ force: true });
+      } catch (error) {
+        this.logger.warn(`Failed to close the Lark socket for app ${appId}: ${getErrorMessage(error)}`);
+      }
+      this.sockets.delete(appId);
+      this.logger.log(`Closed the Lark WebSocket client for app ${appId} (no longer configured).`);
+    }
+
+    for (const client of wanted.values()) {
+      if (!this.sockets.has(client.appId)) this.connect(client);
+    }
+  }
+
+  private connect(client: LarkClient): void {
+    const { appId, appSecret } = client.credentials;
     if (!appId || !appSecret) {
-      this.logger.warn("Lark App ID or Secret is missing, skipping WebSocket client initialization.");
+      this.logger.warn(`Lark app ${appId} has no app secret; skipping its WebSocket client.`);
       return;
     }
 
-    this.logger.log("Initializing Lark WebSocket Client...");
+    this.logger.log(`Initializing Lark WebSocket client for app ${appId}...`);
+    const socket = new Lark.WSClient({ appId, appSecret, loggerLevel: Lark.LoggerLevel.info });
+    this.sockets.set(appId, socket);
 
-    try {
-      this.client = new Lark.WSClient({
-        appId,
-        appSecret,
-        loggerLevel: Lark.LoggerLevel.info,
-      });
-
-      await this.client.start({
+    // `start` stays pending for the lifetime of the connection, so it must not
+    // be awaited by the registry: one app failing to connect cannot block the
+    // others from starting.
+    void socket
+      .start({
         eventDispatcher: new Lark.EventDispatcher({}).register({
           "im.message.receive_v1": async (data) => {
             const message = data.message;
@@ -60,10 +95,12 @@ export class LarkWebSocketService implements OnModuleInit, OnModuleDestroy {
 
             const senderOpenId = data.sender?.sender_id?.open_id || "unknown";
 
-            this.logger.log(`[WebSocket] Received message: ${message.message_id} from chat: ${message.chat_id}`);
+            this.logger.log(
+              `[WebSocket] Received message: ${message.message_id} from chat: ${message.chat_id} (app ${appId})`,
+            );
 
             try {
-              await this.larkService.dispatchMessage({
+              await client.dispatchMessage({
                 chatId: message.chat_id,
                 chatType,
                 msgType,
@@ -90,22 +127,21 @@ export class LarkWebSocketService implements OnModuleInit, OnModuleDestroy {
             // Returning the result lets the WebSocket SDK deliver the toast in the
             // response frame (long-connection equivalent of the webhook HTTP
             // response body).
-            return await this.larkService.dispatchCardAction({
+            return await client.dispatchCardAction({
               action: data.action,
               operatorOpenId: data.operator?.open_id,
               messageId: data.open_message_id || data.context?.open_message_id || data.message_id,
             });
           },
         }),
+      })
+      .then(() => {
+        this.logger.log(`Lark WebSocket client for app ${appId} stopped.`);
+        if (this.sockets.get(appId) === socket) this.sockets.delete(appId);
+      })
+      .catch((error: unknown) => {
+        this.logger.error(`Failed to start the Lark WebSocket client for app ${appId}: ${getErrorMessage(error)}`);
+        if (this.sockets.get(appId) === socket) this.sockets.delete(appId);
       });
-
-      this.logger.log("Lark WebSocket Client started successfully.");
-    } catch (error) {
-      this.logger.error(`Failed to start Lark WebSocket Client: ${getErrorMessage(error)}`);
-    }
-  }
-
-  async onModuleDestroy() {
-    this.logger.log("Lark WebSocket Client stopped.");
   }
 }

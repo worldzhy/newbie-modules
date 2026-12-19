@@ -46,6 +46,25 @@ export class SendTextDto {
   text!: string;
 }
 
+/**
+ * HTTP shape for the send endpoint: a deployment may connect several Lark
+ * apps, so the caller names the app whose credentials and bot identity apply.
+ */
+export class LarkSendTextDto extends SendTextDto {
+  @ApiProperty({ description: "Lark app id (the account's external id) that sends the message" })
+  @IsString()
+  @IsNotEmpty()
+  appId!: string;
+}
+
+/** HTTP shape for the history endpoint; see {@link LarkSendTextDto} for `appId`. */
+export class LarkChatHistoryDto extends GetChatHistoryRequestDto {
+  @ApiProperty({ description: "Lark app id (the account's external id) that owns the bot" })
+  @IsString()
+  @IsNotEmpty()
+  appId!: string;
+}
+
 export class SendCardDto {
   @ApiProperty({ description: "The ID of the chat group or user" })
   @IsString()

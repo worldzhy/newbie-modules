@@ -1,27 +1,43 @@
 # newbie.slack
 
-Slack vendor adapter: one globally provided `SlackService` wrapping `@slack/web-api`. It owns the Slack API surface (bot token, pagination, rate-limit posture, retries) so a host never talks to the Slack SDK directly.
+Slack vendor adapter: a factory for per-workspace clients over `@slack/web-api`.
+A deployment may talk to several Slack workspaces (one per organisation), so the
+bot token is a **parameter**, not configuration — the host owns token storage,
+encryption and rotation.
 
 ## Surface
 
-- `send(options)` — fire-and-forget post through a serialized queue with three retries; failures are logged and dropped. Use it for best-effort messages where the caller does not need the outcome.
-- `postMessage(options)` — awaits the response and throws when Slack answers `ok: false`, so a caller that must record per-recipient success or failure can do so.
-- `sendToChannel(channelName, text)` — resolves a channel by name, then posts.
-- `listChannels()` — public and private channels the bot can see, paginated, archived ones excluded.
-- `listUsers()` — workspace members the bot can message, paginated, bots and deleted members excluded.
-- `searchUsers(query, limit = 20)` — members matched by display name or email; an empty query returns nothing.
+`SlackService.createClient(token)` → `SlackClient`:
+
+- `postMessage(options)` — awaits the response and throws when Slack answers
+  `ok: false`, so a caller that must record per-recipient success or failure can
+  do so. There is no fire-and-forget variant: a push path that cannot report an
+  outcome is the host's problem to solve, not the adapter's.
+- `authTest()` — workspace identity (`teamId`, `teamName`, `botUserId`) behind
+  the token; also serves as token validation.
+- `listChannels()` — public and private channels the bot can see, paginated,
+  archived ones excluded.
+- `listUsers()` — workspace members the bot can message, paginated, bots and
+  deleted members excluded.
+- `searchUsers(query, limit = 20)` — members matched by display name or email;
+  an empty query returns nothing.
 
 ## Configuration
 
-`newbie.module.json` declares the config block and its environment keys:
+`newbie.module.json` declares one optional deployment-wide key:
 
 | Key                 | Environment variable                         |
 | ------------------- | -------------------------------------------- |
-| `slack.token`       | `SLACK_TOKEN` (bot token)                    |
 | `slack.slackApiUrl` | `SLACK_API_URL` (optional base URL override) |
 
-The client is constructed even when the token is empty, so an unconfigured deployment still boots; the first send then fails with the Slack API's own error.
+There is no token key: an unconfigured deployment simply has no clients, because
+a client only exists once a caller supplies a token.
 
-Required bot scopes depend on the surface a host uses: `chat:write` to send, `channels:read` for public channel listing, `groups:read` for private channels, `users:read` for the member directory. The bot must also be invited to every channel it should post in — Slack refuses per-channel writes otherwise.
+Required bot scopes depend on the surface a host uses: `chat:write` to send,
+`channels:read` for public channel listing, `groups:read` for private channels,
+`users:read` for the member directory. The bot must also be invited to every
+channel it should post in — Slack refuses per-channel writes otherwise.
 
-Delivery behaviour is fixed in code (a tuning knob nobody tuned stays code, not environment surface): rate-limit rejections are not thrown back to the caller, and `send` retries three times before dropping a message.
+Rate-limit rejections are returned to the caller instead of being thrown, so a
+rate-limited post surfaces as `ok: false` like any other failure. Retry policy
+belongs to the caller that knows whether the message matters.

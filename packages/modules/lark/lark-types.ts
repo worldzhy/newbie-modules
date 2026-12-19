@@ -119,6 +119,47 @@ export interface LarkWebhookBody {
   open_message_id?: string;
 }
 
+/**
+ * One Lark app's credential set. A deployment may connect several apps (one
+ * per organisation), so credentials are supplied by the host per app instead
+ * of being read from Nest config. Every field except the id/secret pair is
+ * optional and controls one capability:
+ * - `botOpenId` — mention detection inside group chats;
+ * - `encryptKey` — encrypted callbacks;
+ * - `verificationToken` — plain callbacks (fails closed when absent).
+ */
+export interface LarkCredentials {
+  appId: string;
+  appSecret: string;
+  botOpenId?: string;
+  encryptKey?: string;
+  verificationToken?: string;
+}
+
+/**
+ * One inbound message, tagged with the app it arrived on so the host can map
+ * it back to the account that owns the credentials.
+ */
+export interface LarkInboundMessage {
+  appId: string;
+  chatId: string;
+  text: string;
+  senderOpenId?: string;
+  parentId?: string;
+  messageId?: string;
+  /** "p2p" for a user's direct chat with the bot, "group" for a group chat. */
+  chatType?: string;
+}
+
+/** One card action, tagged with the app it arrived on. */
+export interface LarkInboundCardAction {
+  appId: string;
+  action: LarkCardAction;
+  /** Real clicker, from the webhook envelope (never from the button value). */
+  openId?: string;
+  openMessageId?: string;
+}
+
 /** Result of parsing a Lark message into a clean text + mention metadata. */
 export interface ParsedMessage {
   /** Cleaned text with @mention placeholders resolved to names. */
