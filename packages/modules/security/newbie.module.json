@@ -7,7 +7,7 @@
     "prismaSchema": "prisma/schema.prisma"
   },
   "requires": {
-    "modules": ["redis"],
+    "resources": ["redis"],
     "config": {
       "security": {
         "installation": {

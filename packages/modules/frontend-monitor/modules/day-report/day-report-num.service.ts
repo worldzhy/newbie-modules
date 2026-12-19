@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { FrontendMonitorModelsService } from "../../models/mongo/frontend-monitor-models.service";
-import { RedisService } from "@modules/redis/redis.service";
+import { RedisService } from "@devbie/newbie-redis";
 import dayjs from "dayjs";
 import { func } from "../../shared/utils";
 import { RedisKeyPrefix } from "../../models/enum";

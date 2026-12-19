@@ -9,6 +9,8 @@ A directory belongs in `packages/modules/` only when all of these hold:
 - It is copy-assemblable: the consumer adds the module and injects the service, with no hand-written provider or adapter beyond the ports it documents.
 - Anything shaped by one host's domain stays in that host's `src/application/` (e.g. security-evaluation's repository and file ports), not here.
 
+Datastores are not modules (devbie ADR-093): `redis`, `mongo` and `clickhouse` left this registry and ship as `@devbie/newbie-<engine>` packages, with their services defined in the host-owned `deploy/compose.datastores.yml`. A module that needs one declares it in `requires.resources` (`["redis"]`) and imports the adapter package; it never carries a service definition, a compose fragment or a datastore `layer`.
+
 Code hosts are vendor adapters, not host features: `github` and `bitbucket` both live here because each wraps an external API behind a declared config block — how widely one of them is deployed is not an admission test.
 
 ## Workflow conventions (see `user_profile.md` for full text)

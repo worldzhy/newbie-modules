@@ -1,6 +1,6 @@
-import { ClickHouseDataType } from "@modules/clickhouse/clickhouse.types";
-import { ClickHouseModel } from "@modules/clickhouse/clickhouse.model";
-import { ClickHouseService } from "@modules/clickhouse/clickhouse.service";
+import { ClickHouseDataType } from "@devbie/newbie-clickhouse";
+import { ClickHouseModel } from "@devbie/newbie-clickhouse";
+import { ClickHouseService } from "@devbie/newbie-clickhouse";
 import { ClickHouseTablePrefix } from "../../enum";
 import { assertAppKey } from "../../../shared/utils";
 

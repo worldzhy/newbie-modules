@@ -10,6 +10,7 @@
     "peerSdk": null
   },
   "requires": {
-    "modules": ["audit", "clickhouse", "security", "llm"]
+    "modules": ["audit", "security", "llm"],
+    "resources": ["clickhouse"]
   }
 }

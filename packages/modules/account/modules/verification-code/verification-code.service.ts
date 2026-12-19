@@ -4,7 +4,7 @@ import { Prisma, VerificationCode, VerificationCodeStatus, VerificationCodeUse }
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { currentPlusMinutes } from "@devbie/newbie/utilities/datetime.util";
 import { generateRandomNumbers } from "@devbie/newbie/utilities/common.util";
-import { RedisService } from "@modules/redis/redis.service";
+import { RedisService } from "@devbie/newbie-redis";
 import { RateLimiter } from "@modules/security/rate-limiter/rate-limiter.service";
 
 /** A verification code is bound to either an email address or a phone number. */

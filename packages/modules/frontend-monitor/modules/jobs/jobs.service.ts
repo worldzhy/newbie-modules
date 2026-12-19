@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
 import { SchedulerRegistry } from "@nestjs/schedule";
 import { CronJob } from "cron";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import { RedisService } from "@modules/redis/redis.service";
+import { RedisService } from "@devbie/newbie-redis";
 import { SiteService } from "@modules/frontend-monitor/modules/site/site.service";
 import { NodeCacheService } from "../../shared/node-cache.service";
 import { func } from "../../shared/utils";

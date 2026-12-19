@@ -1,7 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { FrontendMonitorModelsService } from "../../../models/mongo/frontend-monitor-models.service";
-import { RedisService } from "@modules/redis/redis.service";
+import { RedisService } from "@devbie/newbie-redis";
 import { SiteService } from "@modules/frontend-monitor/modules/site/site.service";
 import { func } from "../../../shared/utils";
 import { FRONTEND_MONITOR_CONFIG } from "../../../shared/frontend-monitor-config";

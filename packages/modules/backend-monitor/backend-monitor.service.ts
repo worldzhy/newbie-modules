@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, PayloadTooLargeException } from "@nestjs/common";
 import { Installation } from "@generated/prisma/client";
-import { ClickHouseService } from "@modules/clickhouse/clickhouse.service";
-import { toClickHouseDateTime } from "@modules/clickhouse/clickhouse-datetime.util";
+import { ClickHouseService } from "@devbie/newbie-clickhouse";
+import { toClickHouseDateTime } from "@devbie/newbie-clickhouse";
 import { computeErrorFingerprint } from "./error-fingerprint.util";
 import { MonitorTokenResolver } from "./monitor-token.resolver";
 import {

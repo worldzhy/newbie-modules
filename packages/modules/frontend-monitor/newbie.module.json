@@ -10,7 +10,8 @@
     "peerSdk": "@devbie/frontend-monitor-sdk"
   },
   "requires": {
-    "modules": ["audit", "clickhouse", "event-emitter", "mongo", "redis", "security"],
+    "modules": ["audit", "event-emitter", "security"],
+    "resources": ["clickhouse", "mongo", "redis"],
     "config": {
       "frontend-monitor": {
         "TENCENTMAPKEY": "process.env.FRONTEND_MONITOR_TENCENT_MAP_KEY"

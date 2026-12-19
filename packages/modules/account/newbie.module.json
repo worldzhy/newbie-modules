@@ -7,7 +7,8 @@
     "prismaSchema": "prisma/schema.prisma"
   },
   "requires": {
-    "modules": ["audit", "aws-ses", "aws-sms", "security", "redis"],
+    "modules": ["audit", "aws-ses", "aws-sms", "security"],
+    "resources": ["redis"],
     "config": {
       "account": {
         "verificationCode": {

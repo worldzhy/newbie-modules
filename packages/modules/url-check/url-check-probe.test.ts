@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import type { EventEmitter2 } from "@nestjs/event-emitter";
 import type { PrismaService } from "@devbie/newbie/prisma/prisma.service";
-import type { ClickHouseService } from "@modules/clickhouse/clickhouse.service";
+import type { ClickHouseService } from "@devbie/newbie-clickhouse";
 import { UrlCheckProbeService } from "./url-check-probe.service";
 
 /**
