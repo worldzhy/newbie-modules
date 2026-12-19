@@ -83,7 +83,7 @@ Unfinished engineering tasks. Completed items are deleted (git history is the ar
 - [x] `[R31-13]` **本文件 `:17`「registry 唯一 package-lock」计数不实（P3）**：实测 2 个（仓根 + `packages/modules/message-tracker/sst/`，`find -name package-lock.json -not -path '*/node_modules/*'`）。**fixed（2026-11-09）**：`message-tracker` 条目改为「根与 sst 各一」（round32 复核订正错名）。
 - [x] `[R31-17]` **本文件 `:25`「`modules.config.ts` 49 处 process.env」计数不实（P3）**：**fixed（2026-11-09）**：实测 46（`grep -c 'process.env' nightwatch-backend/src/modules/modules.config.ts`），行内已改为 46；「无 fallback」部分成立。
 - [x] `[R31-20 备注]` `:41` event-emitter「默认 30 天」表述偏松：代码为 `getOrThrow`（未配置抛错），30 仅 `.env` 与 manifest `example`，非代码默认。
-- [ ] `[R113-01]` **（P1）chat 组织注册权与绑定写入缺少项目域 scope**：MEMBER 可注册自控组织并把任意项目通知改道，合并 main 后升 P0。修复前先出 ADR（chat 组织写动作是否只给 ADMIN/IAM，或给绑定加项目 scope）。报告 round113 §5。
+- [ ] `[R113-21]` **（P3，docs）ADR-091 缺授权前提**：补一段「MEMBER 按 ADR-043 拥有除 IAM 外全部平台权限，聊天组织注册与绑定写入都在其范围内」，避免后续评审把该设计重复误判为提权（本轮 R113-01 已据此撤回）。
 - [ ] `[R113-02]` **（P2）`LarkWebSocketService` socket 台账自毁**：按 client 实例管理连接（不再用 `start()` 返回判生命周期），`onModuleDestroy` 真正关闭；同批处理 `[R113-14]`（去重下沉到 `dispatchMessage` 入口）。
 - [ ] `[R113-03]` **（P2）加密回调被追加要求 verification token**：解密成功即视为已认证，只填 Encrypt Key 的配置不应 503。
 - [ ] `[R113-06]` **（P2）通知绑定缺唯一约束**：`(accountId, recipientType, recipientId, targetId)` 需要 DB 级去重（NULLS NOT DISTINCT 或哨兵值），否则 P2002 分支为死代码。

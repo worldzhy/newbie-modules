@@ -32,18 +32,18 @@ $ diff -rq nightwatch-backend/src/modules/slack newbie-modules/packages/modules/
 
 ## 3. 结论摘要
 
-**不能算收口。** 代码侧三仓已推、门禁全绿，但存在 1 条必须在 dev→main 合并前处理的 P1（授权面随「组织可注册」被放大），以及 17 条 P2 与 2 条 P3（P2 中 3 条是本次改动自己引入的模块生命周期缺陷：长连接注册表自毁、加密回调被追加要求 verification token、`chat_type` 未知时 @ 门禁失效）。
+**无 P0/P1，可合并。** 两仓门禁全绿；20 条台账里 1 条（`R113-01`，组织注册权）已被用户裁决**撤回**：按 ADR-043，MEMBER 拥有除 IAM 外的全部平台权限，「谁能注册聊天组织」本就不构成提权，也不存在跨组织越权（同一主体本就能读取被投递的全部数据）。余 17 条 P2 与 2 条 P3，其中 3 条是本次改动自己引入的模块生命周期缺陷：长连接注册表自毁、加密回调被追加要求 verification token、`chat_type` 未知时 @ 门禁失效。
 
 维度评分（满分 5）：
 
 | 维度 | 分 | 说明 |
 | --- | --- | --- |
-| 安全 | 3 | 凭证加密与不落日志达标；授权面（组织注册权）偏宽，是唯一 P1 |
+| 安全 | 4 | 凭证加密、不落日志、fail-closed 达标；组织注册权符合 ADR-043 的 MEMBER 全权模型（原判 P1 已撤回） |
 | 架构 | 3.5 | 平台/账号拆分与「凭证 → 客户端」边界清晰；模块生命周期（WS）实现与注释契约不符 |
 | 契约 | 3 | ADR-091 与代码基本一致；模块 README 有 3 处行为漂移 |
 | 测试 | 2 | chat 通道域 27 文件 0 单测，全靠人工 + 端到端冒烟 |
 | 门禁 | 4.5 | build/lint/test/权限校验/迁移漂移全绿 |
-| 治理 | 3.5 | ADR-091 完整；backlog 记录了上线动作；P2 未入台账前无跟踪 |
+| 治理 | 3 | ADR-091 未写明「MEMBER 全权 ⇒ 组织可注册」这一授权前提，直接导致本轮把设计误判为提权（记 `R113-21`） |
 
 ## 4. P0
 
@@ -51,25 +51,11 @@ $ diff -rq nightwatch-backend/src/modules/slack newbie-modules/packages/modules/
 
 ## 5. P1
 
-### R113-01 MEMBER 可注册自控组织，把任意项目通知改道到该组织
+无。
 
-- 仓：nightwatch-backend（授权面），随 ADR-091 引入
-- 暴露面：`source`（dev 分支；合并 main 且部署后即 `live`）
-- 可达性：MEMBER 角色（`prisma/seeds/roles.ts:10` 「MEMBER → every builtin group except IAM」）
-- 影响：跨组织数据外泄（项目告警标题/正文被投递到攻击者自建 workspace/tenant）
-- 可利用性：直接（3 次 API 调用）
+原 `R113-01`（「MEMBER 可注册自控组织并把任意项目通知改道」）**已撤回**：用户裁决「MEMBER 就是有平台中的所有权限」。对照 ADR-043 的双内置角色模型（`prisma/seeds/roles.ts:10` —— MEMBER 绑定除 All/IAM 外的全部 builtin 组），组织注册与绑定写入都落在 MEMBER 的授权范围内，不构成提权；所谓「外泄」也不成立，因为同一主体本就能读取被投递的全部项目数据，把通知发到哪个组织只是投递位置的选择。台账该行保留并标 `withdrawn`（禁止静默删除）。
 
-证据链：
-
-1. `prisma/seeds/permission-groups.ts:279-285` —— Chat Bindings 组 `extraResources` 含 `ChatPlatformAccount`，经 `:375-386` 展开为全部动词。
-2. `prisma/seeds/permission-groups.ts:506-508` —— MEMBER 绑定除 All/IAM 外全部 builtin 组，故天然持有 `ChatPlatformAccount:Create` 与 `NotificationChatBinding:Create`。
-3. `src/application/chat-binding/account/chat-platform-account.controller.ts:32` —— 注册只校验 `ChatPlatformAccount/Create`；凭证由调用方提供，`externalId` 从凭证推导（`account/chat-platform-account.service.ts` `resolveIdentity`），因此组织可被攻击者完全控制。
-4. `src/application/chat-binding/chat-binding.controller.ts:88-93` —— `assertProject` 仅 `findUnique` 校验项目存在，无项目成员/域 scope；`:237` 绑定写入直接落库。
-5. 之后该项目所有推送经 `ChatPushService`（`push/chat-push.service.ts`）投递到新组织的频道。
-
-反驳轮结论：**PARTIAL** —— 该链路当前只在 dev（`origin/main` 不含 `chat-platform-account.*` 与迁移），故本轮定 P1；一旦合并 main 即升 P0。反驳轮同时指出**生产已有弱变体**：main 版绑定写入同样无项目 scope，MEMBER 可把任意项目告警绑到平台机器人已加入的群（含自己建群并拉机器人进群），只是目的地不是「完全自控的组织」。该弱变体属既有设计（管理面共享），本轮不另记 finding，但 R113-01 的修复应一并回答它。
-
-修复方向（择一，需 ADR）：把 `ChatPlatformAccount` 的写动作从 Chat Bindings 组摘出、只给 ADMIN/IAM（`excludeAtoms`，ADR-047 同款手法）；或给绑定写入引入项目域 scope。
+评审误判的根因是 ADR-091 未写明这条授权前提，据此记 `R113-21`（P3，docs）。
 
 ## 6. P2（按主题）
 
@@ -114,6 +100,7 @@ $ diff -rq nightwatch-backend/src/modules/slack newbie-modules/packages/modules/
 
 ## 7. 误报剔除（反驳轮推翻或降级）
 
+- 「MEMBER 注册自控组织 = 提权 / 跨组织外泄」（原 R113-01，P1）——**撤回**：MEMBER 按 ADR-043 拥有除 IAM 外全部平台权限，组织注册与绑定写入都在授权范围内；「外泄」前提是同主体无权读这些数据，而它有权读。反驳轮当时按「最小权限」直觉判 P1，未先读 ADR-043 的角色契约。
 - 「WS 泄漏导致 Copilot 重复回复」——被推翻：`lark.transport.ts:103` 以 `lark:<appId>:<messageId>` 作 requestId，replayed/conflict 直接返回，重复投递不产生重复输出。R113-02 的表述据此收窄为「卡片回调会重复处理 + 连接泄漏」。
 - 「R113-02 应定 P1」——降为 P2：影响只随管理端账号写入线性增长、重启即清；无跨租户与数据损坏。
 - 「R113-01 已是生产 P0」——不成立：`origin/main` 不含 `chat-platform-account.*` 与迁移 20261219090000，生产不可达；改记 P1 并注明合并即升 P0。
@@ -153,10 +140,10 @@ $ npm run verify:permissions                                           → 349 �
 
 ## 10. 修复优先级
 
-1. **R113-01（P1）**：合并 main 前先决定「谁能注册组织」与「绑定是否需要项目域 scope」，出 ADR 再改；否则多组织能力把既有绑定权放大成跨组织外泄通道。
-2. **R113-02 / R113-14 / R113-03**：模块生命周期与回调语义，一起改：按 client 实例管理 socket、去重下沉到 `dispatchMessage`、解密后视为已认证。
-3. **R113-06 / R113-07**：数据与镜像一致性（加唯一约束；`reload()` 串行化 + 启动失败后按需重读）。
-4. **R113-05 / R113-11 / R113-12**：Copilot 通道的防御与身份契约。
+1. **R113-02 / R113-14 / R113-03**：模块生命周期与回调语义，一起改：按 client 实例管理 socket、去重下沉到 `dispatchMessage`、解密后视为已认证。这三条是本次改动自己引入的，建议合并 main 前修掉。
+2. **R113-06 / R113-07**：数据与镜像一致性（加唯一约束；`reload()` 串行化 + 启动失败后按需重读）。
+3. **R113-05 / R113-11 / R113-12**：Copilot 通道的防御与身份契约。
+4. **R113-21**：在 ADR-091 补一段「授权前提：MEMBER 拥有除 IAM 外全部权限，组织注册属其范围」，避免后续评审与读者重复误判。
 5. 其余 P2 与 R113-18（补测试）按常规节奏。
 
 ## 11. 台账指针
@@ -164,3 +151,5 @@ $ npm run verify:permissions                                           → 349 �
 - 本轮 findings 已登记：`newbie-modules/.trae/documents/findings.md`（`R113-01` … `R113-20`）。
 - 未在 `nightwatch-backend/.trae/documents/findings.md` 重复登记宿主条目，沿用 R112-24 的「跨仓条目单台账」先例。
 修订：§3 原写「15 条 P2」，按 §6 台账复算为 17 条 P2 + 2 条 P3（合计 20 条，见 `R113-01`…`R113-20`）；结论与定级不变。
+
+修订（2026-12-19，用户裁决）：`R113-01` 撤回，P1 清零，§3/§5/§7/§10 与维度评分同步更新；新增 `R113-21`（ADR-091 缺授权前提说明）。

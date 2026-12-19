@@ -529,7 +529,7 @@ carry-over 复验：R31-03 **fixed**（前端筛选与运行菜单已含 code-sc
 
 | ID | 仓 | 标题 | 严重度 | 暴露面 | 可达性 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| R113-01 | nightwatch-backend | MEMBER 可注册自控 chat 组织并把任意项目通知改道（合并 main 即升 P0） | P1 | source（合并 main 后 live） | MEMBER（除 All/IAM 外全组） | open |
+| R113-01 | nightwatch-backend | MEMBER 可注册自控 chat 组织并把任意项目通知改道 | P1 | source | MEMBER（除 All/IAM 外全组） | **withdrawn（2026-12-19，用户裁决）**：MEMBER 按 ADR-043 拥有除 IAM 外全部平台权限，组织注册与绑定写入均在其授权范围内；同一主体本就能读取被投递的项目数据，故不构成提权或跨组织外泄。误判根因记 R113-21 |
 | R113-02 | newbie-modules | LarkWebSocketService socket 台账自毁：每次 configure 新开连接、旧连接永不关闭、onModuleDestroy 空转；卡片回调重复处理 | P2 | source | 管理员每次账号写 | open |
 | R113-03 | newbie-modules | 加密回调解密后仍强制 verificationToken，encryptKey-only 配置全部回调 503 | P2 | source | 管理员只填 Encrypt Key | open |
 | R113-04 | newbie-modules | 多 app 共用 verification token 时静默取首个匹配，明文卡片回调可归属错 app | P2 | source | token 相同的多 app 部署 | open |
@@ -549,5 +549,6 @@ carry-over 复验：R31-03 **fixed**（前端筛选与运行菜单已含 code-sc
 | R113-18 | nightwatch-backend | chat 通道域零单测（27 文件 0 个 test/spec） | P2 | source | 维护期 | open |
 | R113-19 | nightwatch-backend | Copilot lark-bindings 读模型合并各组织且无 accountId 过滤 | P3 | source | 技能读取者 | open |
 | R113-20 | nightwatch-backend | 处理中卡片无重启恢复；run 冲突静默无反馈 | P3 | source | 并发/重启 | open |
+| R113-21 | newbie-modules + nightwatch-backend | ADR-091 未写明授权前提（MEMBER 拥有除 IAM 外全部权限、组织注册属其范围），导致评审把设计误判为提权 | P3 | docs | 评审者/读者 | open |
 
-反驳轮裁决：R113-02 由 P1 降 P2（重复投递被 transport requestId 吸收，泄漏只随管理端写入线性增长）；R113-01 由 P0 降 P1（`origin/main` 不含 `chat-platform-account.*` 与迁移 20261219090000，合并 main 后升回 P0）。撤销项见报告 §7。
+裁决记录：R113-02 由 P1 降 P2（重复投递被 transport requestId 吸收，泄漏只随管理端写入线性增长）；R113-01 先由 P0 降 P1（`origin/main` 不含 `chat-platform-account.*` 与迁移 20261219090000），随后经用户裁决**撤回**（MEMBER 全权模型，见该行理由）。撤销项见报告 §7。
