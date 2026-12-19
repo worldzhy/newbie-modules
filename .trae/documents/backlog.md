@@ -84,7 +84,6 @@ Unfinished engineering tasks. Completed items are deleted (git history is the ar
 - [x] `[R31-17]` **本文件 `:25`「`modules.config.ts` 49 处 process.env」计数不实（P3）**：**fixed（2026-11-09）**：实测 46（`grep -c 'process.env' nightwatch-backend/src/modules/modules.config.ts`），行内已改为 46；「无 fallback」部分成立。
 - [x] `[R31-20 备注]` `:41` event-emitter「默认 30 天」表述偏松：代码为 `getOrThrow`（未配置抛错），30 仅 `.env` 与 manifest `example`，非代码默认。
 - [ ] `[R113-21]` **（P3，docs）ADR-091 缺授权前提**：补一段「MEMBER 按 ADR-043 拥有除 IAM 外全部平台权限，聊天组织注册与绑定写入都在其范围内」，避免后续评审把该设计重复误判为提权（本轮 R113-01 已据此撤回）。
-- [ ] `[R113-02]` **（P2）`LarkWebSocketService` socket 台账自毁**：按 client 实例管理连接（不再用 `start()` 返回判生命周期），`onModuleDestroy` 真正关闭；同批处理 `[R113-14]`（去重下沉到 `dispatchMessage` 入口）。
-- [ ] `[R113-03]` **（P2）加密回调被追加要求 verification token**：解密成功即视为已认证，只填 Encrypt Key 的配置不应 503。
-- [ ] `[R113-06]` **（P2）通知绑定缺唯一约束**：`(accountId, recipientType, recipientId, targetId)` 需要 DB 级去重（NULLS NOT DISTINCT 或哨兵值），否则 P2002 分支为死代码。
-- [ ] `[R113-18]` **（P2）chat 通道域零单测**：凭证加解密、账号派生 platform、按 account 路由、迁移清空绑定均需回归测试。其余 P2 见 `.trae/documents/findings.md` R113-04…R113-20。
+- [ ] `[R113-19 / R113-20]` **（P3）Copilot 读模型与卡片恢复**：`lark-bindings` 读模型仍按 platform 合并各组织（技能入参无 accountId）；处理中卡片无重启恢复、run 冲突静默无反馈。详见 `.trae/documents/findings.md`。
+
+> 2026-12-19：`R113-02` / `R113-03` / `R113-06` / `R113-18` 及 `findings.md` 中 `R113-04…R113-17` 均已 fixed，条目从 backlog 移除（registry `071ed09`、`3c7df44`，宿主 `a9813999`）。
