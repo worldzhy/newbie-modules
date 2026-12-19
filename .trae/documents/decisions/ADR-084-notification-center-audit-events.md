@@ -1,6 +1,6 @@
 # ADR-084: notification-center 写路由的审计事件
 
-状态：提议中
+状态：已采纳
 日期：2026-12-20
 归属：registry 模块契约
 
