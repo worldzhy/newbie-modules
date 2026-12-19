@@ -67,3 +67,10 @@
 - **宿主**：`chat-binding` 写入面按既有 `chat-directory.read` 风格补审计——`ChatPlatformAccount` 增删改、通知绑定与 Copilot 绑定的写入（`chat-platform-account.created/updated/deleted`、`notification-chat-binding.upserted/removed`、`copilot-chat-binding.updated/removed`）。凭证原文与个人数据不得进 `detail`。这部分是宿主既有约定的落地，不引入契约变化。
 - **验收**：dev 环境把这些路由各跑一遍，`Audit coverage gap` 告警消失；`test-push` 保持豁免不回归。
 - **backlog**：落地后删除 nightwatch-backend backlog 里「chat 写入面缺业务审计（P2）」条目。
+
+## 落地记录（2026-12-20）
+
+- 实现随 registry `71dca6b` 落地：`requires.modules` 已是 `["security", "audit"]`，三个 service 以可选注入复用 `AuditLogService`（仓内 `alert-center` 同一写法：装配后必有 audit，单独拷贝仍可编译），控制器把 `req.user.userId` 作为 `actorId` 下传。
+- 排序路由的**实际路径是 `PUT /notification-delivery-rules/order`**（上文词汇表写作 `/reorder`，以代码与 README 为准）。
+- 宿主侧随之落地：`chat-platform-account.created/updated/deleted`、`notification-chat-binding.upserted/removed`、`copilot-chat-binding.updated/removed`，`detail` 只带行标识与字段名。
+- 验收取证（dev）：六条写路由与三条 chat 写入全部产出预期事件（表内 `event` / `detail` 逐条核对），日志内 `Audit coverage gap` 无新增；`test-push` 关闭状态返回 400 时也不报 gap（豁免未回归）。
