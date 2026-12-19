@@ -23,6 +23,7 @@ import type {
   DeliveryDecisionReason,
   DeliveryRuleAction,
   DeliveryRuntimeReason,
+  NotificationSeverity,
   NotificationState,
 } from "./notification-center.constants";
 import {
@@ -94,8 +95,13 @@ export interface NotificationPushPort {
    * Push a system-scope text message to the host-configured system chats.
    * Returns per-recipient delivery results so the center can record failures
    * and auto-resolve them on later successes.
+   *
+   * `severity` is the delivery's own severity. The port stays text-only for
+   * content, but a host that renders a platform card needs the severity to
+   * paint it — without it every pushed card would look equally urgent.
+   * Diagnostic pushes (the center's own test) carry no severity.
    */
-  pushSystemText(text: string): Promise<PushDeliveryResult[]>;
+  pushSystemText(text: string, severity?: NotificationSeverity): Promise<PushDeliveryResult[]>;
 }
 
 export interface NotifyInput {
@@ -384,7 +390,7 @@ export class NotificationCenterService {
           runtimeReason,
         },
       });
-      await this.dispatchPush(setting.scope, verdict.action, runtimeReason, title, detail, recordId);
+      await this.dispatchPush(setting.scope, verdict.action, runtimeReason, title, detail, recordId, input.severity);
     }
 
     return {
@@ -435,6 +441,7 @@ export class NotificationCenterService {
     title: string,
     detail: string | null,
     recordId: string,
+    severity: NotificationSeverity,
   ): Promise<void> {
     if (decision !== "deliver" || runtimeReason !== null) {
       return;
@@ -447,7 +454,7 @@ export class NotificationCenterService {
     const text = detail ? `${title}\n${detail}` : title;
     let results: PushDeliveryResult[];
     try {
-      results = await this.pushPort.pushSystemText(text);
+      results = await this.pushPort.pushSystemText(text, severity);
     } catch (error) {
       // Adapter-level failure (DB down while enumerating bindings, chat client
       // crash, etc.). The NotificationRecord is already persisted at this
