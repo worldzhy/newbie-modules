@@ -32,7 +32,7 @@ $ diff -rq nightwatch-backend/src/modules/slack newbie-modules/packages/modules/
 
 ## 3. 结论摘要
 
-**不能算收口。** 代码侧三仓已推、门禁全绿，但存在 1 条必须在 dev→main 合并前处理的 P1（授权面随「组织可注册」被放大），以及 15 条 P2（其中 3 条是本次改动自己引入的模块生命周期缺陷：长连接注册表自毁、加密回调被追加要求 verification token、`chat_type` 未知时 @ 门禁失效）。
+**不能算收口。** 代码侧三仓已推、门禁全绿，但存在 1 条必须在 dev→main 合并前处理的 P1（授权面随「组织可注册」被放大），以及 17 条 P2 与 2 条 P3（P2 中 3 条是本次改动自己引入的模块生命周期缺陷：长连接注册表自毁、加密回调被追加要求 verification token、`chat_type` 未知时 @ 门禁失效）。
 
 维度评分（满分 5）：
 
@@ -163,3 +163,4 @@ $ npm run verify:permissions                                           → 349 �
 
 - 本轮 findings 已登记：`newbie-modules/.trae/documents/findings.md`（`R113-01` … `R113-20`）。
 - 未在 `nightwatch-backend/.trae/documents/findings.md` 重复登记宿主条目，沿用 R112-24 的「跨仓条目单台账」先例。
+修订：§3 原写「15 条 P2」，按 §6 台账复算为 17 条 P2 + 2 条 P3（合计 20 条，见 `R113-01`…`R113-20`）；结论与定级不变。
