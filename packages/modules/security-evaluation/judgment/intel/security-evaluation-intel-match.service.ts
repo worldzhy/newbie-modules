@@ -53,6 +53,11 @@ export interface IntelMatchOutcome {
    */
   examinedRefs: string[];
   /**
+   * Candidates the model could not judge. They were never examined, so the run
+   * cannot claim absence for them (ADR-091 D2).
+   */
+  unavailableRefs: string[];
+  /**
    * Candidates the re-rank budget cut off, with knowledge item ids and a note
    * naming the budget. Undefined when the budget covered every candidate.
    */
@@ -100,11 +105,12 @@ export class SecurityEvaluationIntelMatchService {
     subjectKey: string,
   ): Promise<IntelMatchOutcome> {
     if (entities.length === 0 || candidates.length === 0) {
-      return { matches: [], examinedRefs: [] };
+      return { matches: [], examinedRefs: [], unavailableRefs: [] };
     }
 
     const matches: IntelMatchResult[] = [];
     const examinedRefs: string[] = [];
+    const unavailableRefs: string[] = [];
     const skippedByBudget: string[] = [];
     let reRankCalls = 0;
     // Resolved once per run so audit rows carry the same model identity the
@@ -158,7 +164,10 @@ export class SecurityEvaluationIntelMatchService {
         ...entities,
       ]);
 
-      if (verdict.kind === "unavailable") continue;
+      if (verdict.kind === "unavailable") {
+        unavailableRefs.push(candidate.knowledgeItemId);
+        continue;
+      }
 
       examinedRefs.push(candidate.knowledgeItemId);
 
@@ -190,7 +199,7 @@ export class SecurityEvaluationIntelMatchService {
       });
     }
 
-    const outcome: IntelMatchOutcome = { matches, examinedRefs };
+    const outcome: IntelMatchOutcome = { matches, examinedRefs, unavailableRefs };
     if (skippedByBudget.length > 0) {
       outcome.skippedByBudget = {
         items: skippedByBudget,

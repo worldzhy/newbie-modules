@@ -61,6 +61,8 @@ interface BuildOptions {
   cancelAfterCollect?: boolean;
   /** When set, the row is CANCELLED: markFailed conflicts and the read-back says so. */
   cancelledRow?: boolean;
+  /** Conclusiveness facts of the collection and the judgment (ADR-091 D2). */
+  conclusive?: { evidence?: boolean; judgment?: boolean };
 }
 
 const EMPTY_COLLECTION: EvidenceCollectionStub = {
@@ -73,6 +75,7 @@ function buildRunner(options: BuildOptions = {}) {
   const terminal: TerminalRow[] = [];
   const emitted: { key: string; payload: Record<string, unknown> }[] = [];
   const observed: EvaluationRunFinishedEvent[] = [];
+  const resolveCalls = { count: 0 };
 
   const running = {
     id: "run-1",
@@ -90,11 +93,18 @@ function buildRunner(options: BuildOptions = {}) {
       collect: async () => {
         const collection = options.collect ? await options.collect() : EMPTY_COLLECTION;
         if (options.cancelAfterCollect) state.cancelled = true;
-        return collection;
+        return options.conclusive?.evidence === undefined
+          ? collection
+          : { ...collection, conclusive: options.conclusive.evidence };
       },
     }),
     getJudgmentPort: () => ({
-      judge: async () => ({ verdicts: [], findings: [], evaluatedRefs: [EVIDENCE_ID] }),
+      judge: async () => ({
+        verdicts: [],
+        findings: [],
+        evaluatedRefs: [EVIDENCE_ID],
+        conclusive: options.conclusive?.judgment,
+      }),
     }),
     getObserver: () => ({
       onRunFinished: async (event: EvaluationRunFinishedEvent) => {
@@ -155,7 +165,10 @@ function buildRunner(options: BuildOptions = {}) {
 
   const findings = {
     recordFindings: async () => [],
-    resolveAbsentFindings: async () => 0,
+    resolveAbsentFindings: async () => {
+      resolveCalls.count += 1;
+      return 0;
+    },
   };
 
   const events = {
@@ -177,7 +190,7 @@ function buildRunner(options: BuildOptions = {}) {
     { heartbeatIntervalMs: 60_000 },
   );
 
-  return { runner, running, terminal, emitted, observed };
+  return { runner, running, terminal, emitted, observed, resolveCalls };
 }
 
 const EXPECTED_IDENTITY = {
@@ -189,7 +202,7 @@ const EXPECTED_IDENTITY = {
 };
 
 test("a successful run publishes evaluation.run-succeeded once with its identity", async () => {
-  const { runner, running, terminal, emitted } = buildRunner();
+  const { runner, running, terminal, emitted, resolveCalls } = buildRunner();
 
   const outcome = await runner.execute(running);
 
@@ -198,6 +211,19 @@ test("a successful run publishes evaluation.run-succeeded once with its identity
   assert.equal(emitted.length, 1);
   assert.equal(emitted[0].key, EVALUATION_RUN_SUCCEEDED_EVENT);
   assert.deepEqual(emitted[0].payload, { ...EXPECTED_IDENTITY, status: "SUCCEEDED" });
+  assert.equal(resolveCalls.count, 1, "a conclusive run resolves the findings it did not observe");
+});
+
+test("a run that did not examine all material leaves absent findings open (ADR-091 D2)", async () => {
+  const inconclusiveEvidence = buildRunner({ conclusive: { evidence: false } });
+  await inconclusiveEvidence.runner.execute(inconclusiveEvidence.running);
+  assert.equal(inconclusiveEvidence.resolveCalls.count, 0, "collection cut material the run would need to re-observe");
+  assert.deepEqual(inconclusiveEvidence.terminal, [{ status: "SUCCEEDED" }]);
+
+  const inconclusiveJudgment = buildRunner({ conclusive: { judgment: false } });
+  await inconclusiveJudgment.runner.execute(inconclusiveJudgment.running);
+  assert.equal(inconclusiveJudgment.resolveCalls.count, 0, "the judgment could not examine every candidate");
+  assert.deepEqual(inconclusiveJudgment.terminal, [{ status: "SUCCEEDED" }]);
 });
 
 test("a failed run publishes evaluation.run-failed once with the run row's error", async () => {

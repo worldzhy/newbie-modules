@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { EvaluationFinding, EvaluationFindingStatus, EvaluationRun, Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 
@@ -316,57 +316,72 @@ export class EvaluationFindingService {
     }
   }
 
+  /**
+   * Re-observe an existing finding. `lastSeenAt` is the only fact a later run
+   * has that this finding was still there, so it only moves forward: two
+   * versions of one standardKey may run concurrently, and the run that started
+   * first can finish last (ADR-091 D4).
+   *
+   * The write is a compare-and-set on the status and the timestamp that were
+   * read. Losing it means another writer moved the row, so the row is re-read
+   * and the decision is taken again: a suppression that landed meanwhile still
+   * wins, a resolution that landed meanwhile is reopened by this observation,
+   * and a newer timestamp is never rewound. A suppressed finding stays
+   * suppressed — the suppression is a human decision about a known problem, not
+   * a cache to be invalidated.
+   */
   private async updateFinding(
     run: EvaluationRun,
     existing: EvaluationFinding,
     candidate: EvaluationFindingCandidate,
     observedAt: Date,
   ): Promise<EvaluationFinding> {
-    // A suppressed finding stays suppressed: the suppression is a human
-    // decision about a known problem, not a cache to be invalidated. The write
-    // is a compare-and-set on the status we read, so a suppression (or a
-    // concurrent run of the same standardKey) landing between the read and the
-    // write is never stomped.
-    const reopened = existing.status === EvaluationFindingStatus.RESOLVED;
-    const observation = {
-      criterionKey: candidate.criterionKey,
-      severity: toPersistedSeverity(candidate.severity),
-      title: candidate.title,
-      description: candidate.detail,
-      metadata: candidate.metadata as Prisma.InputJsonValue | undefined,
-      lastSeenRunId: run.id,
-      lastSeenAt: observedAt,
-    };
-    const written = await this.prisma.evaluationFinding.updateMany({
-      where: { id: existing.id, status: existing.status },
-      data: reopened
-        ? {
-            ...observation,
-            status: EvaluationFindingStatus.OPEN,
-            resolvedAt: null,
-            suppressionNote: null,
-            suppressedAt: null,
-          }
-        : observation,
-    });
-    if (written.count === 0) {
-      // The status changed between our read and this write. Refresh the
-      // observation fields only; the lifecycle decision that beat us stands.
-      await this.prisma.evaluationFinding.updateMany({ where: { id: existing.id }, data: observation });
-      return this.requireFinding(existing.id);
-    }
-    const updated = await this.requireFinding(existing.id);
-    if (reopened) {
-      await this.notifyFindingChanged({
-        findingId: updated.id,
-        subjectId: updated.subjectId,
-        standardKey: updated.standardKey,
-        fingerprint: updated.fingerprint,
-        severity: updated.severity,
-        change: "reopened",
+    let current = existing;
+    for (let attempt = 1; ; attempt += 1) {
+      const reopened = current.status === EvaluationFindingStatus.RESOLVED;
+      const observation = {
+        criterionKey: candidate.criterionKey,
+        severity: toPersistedSeverity(candidate.severity),
+        title: candidate.title,
+        description: candidate.detail,
+        metadata: candidate.metadata as Prisma.InputJsonValue | undefined,
+        lastSeenRunId: run.id,
+        lastSeenAt: current.lastSeenAt > observedAt ? current.lastSeenAt : observedAt,
+      };
+      const written = await this.prisma.evaluationFinding.updateMany({
+        where: { id: current.id, status: current.status, lastSeenAt: current.lastSeenAt },
+        data: reopened
+          ? {
+              ...observation,
+              status: EvaluationFindingStatus.OPEN,
+              resolvedAt: null,
+              suppressionNote: null,
+              suppressedAt: null,
+            }
+          : observation,
       });
+      if (written.count === 0) {
+        const refreshed = await this.findByFingerprint(run.subjectId, current.standardKey, current.fingerprint);
+        if (!refreshed) throw new NotFoundException(`Evaluation finding ${current.id} not found`);
+        if (attempt >= MAX_OBSERVATION_ATTEMPTS) {
+          throw new ConflictException(`Evaluation finding ${current.id} kept changing while being observed`);
+        }
+        current = refreshed;
+        continue;
+      }
+      const updated = await this.requireFinding(current.id);
+      if (reopened) {
+        await this.notifyFindingChanged({
+          findingId: updated.id,
+          subjectId: updated.subjectId,
+          standardKey: updated.standardKey,
+          fingerprint: updated.fingerprint,
+          severity: updated.severity,
+          change: "reopened",
+        });
+      }
+      return updated;
     }
-    return updated;
   }
 
   private async findByFingerprint(subjectId: string, standardKey: string, fingerprint: string) {
@@ -406,6 +421,9 @@ interface SequenceCursor {
 
 /** A lost allocation race is retried by re-reading the subject's maximum. */
 const MAX_SEQUENCE_ALLOCATION_ATTEMPTS = 5;
+
+/** A lost observation race re-reads the row; this many misses means a hot row. */
+const MAX_OBSERVATION_ATTEMPTS = 5;
 
 const FINGERPRINT_UNIQUE_CONSTRAINT = "EvaluationFinding_subjectId_standardKey_fingerprint_key";
 const SEQUENCE_UNIQUE_CONSTRAINT = "EvaluationFinding_subjectId_sequence_key";

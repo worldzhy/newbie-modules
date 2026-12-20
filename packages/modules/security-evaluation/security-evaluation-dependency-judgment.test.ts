@@ -85,6 +85,9 @@ test("packages whose OSV query failed are skipped with a reason and the run stil
   assert.deepEqual(judgment.evaluatedRefs, [reachable.id]);
   assert.equal(judgment.metadata?.packagesSkipped, 1);
   assert.match(judgment.summary ?? "", /1 skipped/);
+  // The unreachable package's findings could not be re-observed this run, so
+  // absence is not established (ADR-091 D2).
+  assert.equal(judgment.conclusive, false);
 
   // The reachable package's problem is still reported normally.
   assert.equal(judgment.findings.length, 1);
@@ -113,4 +116,15 @@ test("a judgment with no package evidence is rejected instead of reporting nothi
     () => new SecurityEvaluationDependencyJudgment(osv).judge(inputFor([])),
     /no package evidence items/,
   );
+});
+
+test("a run whose OSV queries all succeeded is conclusive", async () => {
+  const osv = stubOsv({ vulnerabilitiesByPackageKey: new Map(), failedPackageKeys: [] });
+
+  const judgment = await new SecurityEvaluationDependencyJudgment(osv).judge(
+    inputFor([evidenceItem("lodash", "4.17.20")]),
+  );
+
+  assert.notEqual(judgment.conclusive, false);
+  assert.deepEqual(judgment.evaluatedRefs, ["pkg:npm:lodash@4.17.20"]);
 });

@@ -498,12 +498,12 @@ carry-over 复验：R50-01（definitions 与 producer alertKey 无绑定）仍 o
 | --- | --- | --- | --- | --- | --- | --- |
 | R112-01 | newbie-modules + nightwatch-backend | evaluation 并发不变量无数据库约束：消费仓迁移不存在部分唯一索引 `EvaluationRun_one_active_per_subject_version`（只活在注释与测试 fake 里），`startRun` 的 409 防线与 `isUniqueViolation` 均为死路径 | P1 | live | 任一可触发 run 的登录用户 | fixed：宿主新增 raw-SQL 迁移 `20261221090000_evaluation_run_single_active`（先收敛竞态产生的重复活跃行——保留最早一行、其余置 FAILED 并写明原因，再建部分唯一索引），本地 `migrate deploy` 已应用；回滚事务内实测第二条活跃行被拒（`duplicate key ... EvaluationRun_one_active_per_subject_version`）、终态行释放名额、重复行收敛后索引可建（ADR-089 D3） |
 | R112-02 | newbie-modules + nightwatch-backend | PT 门禁可被 `POST /security-evaluation/runs` 绕过：任意 subjectId + ruleSetVersionId + judgmentConfig 可注入 PT 快照，跳过 `requireForRun`、L4 清理失败暂停与跨级互斥 | P1 | live | 持 `EvaluationRun.Create`（MEMBER 继承）；不构成提权 | fixed：经 R114-06/ADR-090——执行侧复验被绕过的两处行读取类门禁（跨级互斥按 `auditId` 排除自己、L4 清扫恢复按范围行保存时间判定），不再依赖"曾准入门禁"这一前提 |
-| R112-03 | newbie-modules | INTEL 零实体/零候选返回空判定，run SUCCEEDED 且关闭该 subject 全部 threat-intel OPEN finding（R31-01 同类 fail-open，剩空集分支） | P2 | live | 持 `EvaluationRun.Create` 手动触发 | open |
-| R112-04 | newbie-modules | OSV querybatch 不校验 results 长度，缺项包被当作无漏洞，coverage 仍声称已判定 | P2 | live | 被动 | open |
+| R112-03 | newbie-modules | INTEL 零实体/零候选返回空判定，run SUCCEEDED 且关闭该 subject 全部 threat-intel OPEN finding（R31-01 同类 fail-open，剩空集分支） | P2 | live | 持 `EvaluationRun.Create` 手动触发 | fixed：ADR-091 D1/D2——采集零 scope 实体改抛 400（`emptyCollection` 删除）；判定在零候选、re-rank 预算截断、模型 unavailable 时 `conclusive=false`，采集被证据预算截断同样 `false`，runner 据此不解析缺席 finding；旧实现下新用例红（`security-evaluation-intel.test.ts` 5 例、`evaluation-runner-events.test.ts` 1 例） |
+| R112-04 | newbie-modules | OSV querybatch 不校验 results 长度，缺项包被当作无漏洞，coverage 仍声称已判定 | P2 | live | 被动 | fixed：ADR-091 D5——`results` 必须与查询等长且逐项为对象，短/缺/畸形整块按失败记账（`failedPackageKeys` + note）并因此进 skipped、judgment `conclusive=false`；新增 `security-evaluation-osv-client.test.ts` 3 例 |
 | R112-05 | newbie-modules | knowledge 抓取无响应体上限；RSS 正则对未闭合 `<item>` 二次方回溯（400KB 实测 7.1s，API 进程事件循环阻塞） | P2 | live | 被动（daily intel job） | open |
 | R112-06 | newbie-modules + nightwatch-backend | `markCancelled` 后 runner catch 无差别广播 FAILED：行是 CANCELLED、事件与 PT 告警是“运行失败” | P2 | live | PT 停止操作者 | fixed：失败分支改为 `settleFailure`——终态发布读行不读代码路径，`CANCELLED` 行不发布任何终态事件也不通知 observer，`FAILED` 行仍以行内 reason 为准；旧实现下新用例红（ADR-089 D2） |
-| R112-07 | newbie-modules | `lastSeenAt` 非单调 + CAS 失败后无守卫 updateMany，可让同 standardKey 双版本并发时被另一 run 观测的 finding 被解析为 RESOLVED | P2 | live | 双版本并发 | open |
-| R112-08 | newbie-modules | coverage 校验可绕过：evaluated 省略 items 即跳过 manifest 归属校验；skipped.items 不校验归属；同一 id 可同计两桶（探针返回 `[]`） | P2 | source | 直接调用 `createResult` 的 feature 代码 | open |
+| R112-07 | newbie-modules | `lastSeenAt` 非单调 + CAS 失败后无守卫 updateMany，可让同 standardKey 双版本并发时被另一 run 观测的 finding 被解析为 RESOLVED | P2 | live | 双版本并发 | fixed：ADR-091 D4——观测写入取 `max(现有, 本次)`，CAS 键扩为 `(id,status,lastSeenAt)`，落败即重读重试（并发抑制仍胜出、被并发解析的行会被重开），重试有界；`evaluation-finding-lifecycle.test.ts` 两条新用例旧实现下红 |
+| R112-08 | newbie-modules | coverage 校验可绕过：evaluated 省略 items 即跳过 manifest 归属校验；skipped.items 不校验归属；同一 id 可同计两桶（探针返回 `[]`） | P2 | source | 直接调用 `createResult` 的 feature 代码 | fixed：ADR-091 D3——evaluated 必须有 ids 且与 total 一致、同桶 id 唯一、evaluated∩skipped=∅、给出 manifest 时 unconsumed 必须等于 manifest−evaluated−skipped；`evaluation-invariants.test.ts` 4 条新用例旧实现下红 |
 | R112-09 | nightwatch-backend + newbie-modules | web-origin 重验只剩读模型副作用：项目读请求触发外部 I/O 与写库（GET 有副作用），ADR-079 后无周期触发 | P2 | live | 任一项目读路径 | open |
 | R112-10 | newbie-modules | ADR-079 删 weekly 派发后 PT 惰性重验与 deactivate 无消费方，`VERIFIED` 目标不再过期 | P2 | live/source | 无人调用即永不重验 | fixed：经 R114-09（删除无消费方的惰性重验与 `deactivate`；目标不再声称会过期） |
 | R112-11 | newbie-modules | L4 执行审计以占位 `outcome=FAILED` 建行，runner 超时/崩溃时清理门禁读不到 `CLEANUP_FAILED`，下次 L4 直接放行 | P2 | live | L4 触发者（时序） | fixed：经 R114-01/ADR-087（L4 在动作前写占位行，门禁把 `outcome=CLEANUP_FAILED` 或 `finishedAt=null` 都算未确认完成；执行器抛错与进程被硬杀两种情况都留痕） |
@@ -520,6 +520,8 @@ carry-over 复验：R50-01（definitions 与 producer alertKey 无绑定）仍 o
 | R112-22 | newbie-modules | 文档-实现漂移：README 并发验证承诺、Tables/Ports 未收录 asset-verification、决策 DTO 三桶 vs 四桶 | P3 | docs | 读者 | open |
 | R112-23 | newbie-modules | `evaluation-asset-verification.ts` 携带 origin 核验词汇且仅 PT 使用，按准入标准更适合宿主 `src/application/` | P3 | source | 维护期 | open |
 | R112-24 | nightwatch-backend + newbie-modules | ADR-079 未把 ADR-088 D2 标为 superseded；宿主注释仍写 daily scan / scheduler 派发 | P3 | docs | 读者 | open |
+
+收尾（2026-12-21）：R112-03/04/07/08 同批收口，见 `ADR-091-examination-facts.md`。四条共享同一根因——"没检查过"被写成"不存在"——因此修复落在两个契约事实（`conclusive` 由采集与判定各声明一次、覆盖由 manifest 派生）而不是四处补丁；R112-07 的并发正确性另由 `lastSeenAt` 单调 + CAS 重试保证。
 
 carry-over 复验：R31-03 **fixed**（前端筛选与运行菜单已含 code-scan）；R34-11 **fixed**（excerpt 读侧 cutoff）；R46-01 **fixed**（导出 `SECURITY_EVALUATION_WEB_ORIGIN_PATH_ROLES` 且 ingest 校验）；R46-02 **resolved**（占位值改为占位账号名/口令，OTP 规则停止）；R51-02 **仍 open**（前端绕过子句失效，剩直连 API 未知 kind）；R51-03 **仍 open，降 P3**（scan job 删除后无自动重放路径）；R51-04 **仍 open，范围扩大**（http 与非 443 https 均恒失败）；R51-05/R51-06 未复验（需连库）；R111-01 **仍 open（P1）**，本轮 lint 在 CLI 1.23.0 与 CI pin 1.20.0 上均报错。
 

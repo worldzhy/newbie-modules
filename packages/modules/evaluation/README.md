@@ -39,7 +39,12 @@ One concept, one word.
   standardKey's findings. Two versions of one standardKey may run concurrently, so
   resolution and re-observation are compare-and-set writes — a human
   suppression, or a re-observation by the concurrent run, is never
-  overwritten.
+  overwritten, and `lastSeenAt` only moves forward so a late-finishing run
+  cannot rewind the clock. A run resolves absent findings only when both its
+  evidence collection and its judgment are conclusive (ADR-091): absence is
+  evidence only if the run could have observed presence, so material a budget
+  cut off or a model could not judge leaves findings open instead of closing
+  them.
 - **remediation plan** (`EvaluationRemediationPlan`) — the object that answers
   to findings or results of one subject, with a named decider.
 
@@ -80,7 +85,11 @@ sense, and tracking a problem inside a JSON blob makes it untrackable.
    explains why, rejects a skipped item list that outnumbers the total (a host
    cut-off may aggregate files it never listed into one count), rejects an
    unexplained `declaredUnlinked` gap, and — when given the manifest
-   ids — rejects evaluated items outside the manifest. Verdict and finding
+   ids — rejects evaluated items outside the manifest. Since ADR-091 D3 the
+   buckets are checked as facts about the manifest: an evaluated count must
+   list its ids (a judgment has no aggregated form), no id may appear twice or
+   in both `evaluated` and `skipped`, and `unconsumed` must be exactly the
+   manifest material neither examined nor dropped. Verdict and finding
    `evidenceRefs` must likewise resolve to manifest items.
 3. **No composite score.** The result table has no total field and the module
    exposes no weighted-merge endpoint; multi-axis scores belong to features.

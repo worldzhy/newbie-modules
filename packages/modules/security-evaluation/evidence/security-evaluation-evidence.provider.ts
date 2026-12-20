@@ -136,10 +136,6 @@ export class SecurityEvaluationEvidenceProvider implements EvidenceProvider {
     };
   }
 
-  private emptyCollection(): EvidenceCollection {
-    return { items: [], declaredUnlinked: { total: 0 }, skipped: { total: 0 } };
-  }
-
   /**
    * INTEL evidence: the scope entity set plus the threat-knowledge candidates
    * in the match window, both registered as manifest items so the judgment has
@@ -159,7 +155,11 @@ export class SecurityEvaluationEvidenceProvider implements EvidenceProvider {
         `The host does not know subject "${subject.kind}:${subject.subjectKey}"; a run over an unknown subject would report a vacuous clean result.`,
       );
     }
-    if (entities.length === 0) return this.emptyCollection();
+    if (entities.length === 0) {
+      throw new BadRequestException(
+        `threat-intel found no scope entity for ${subject.displayName}; a run over nothing would report a vacuous clean result.`,
+      );
+    }
 
     const observedAt = new Date();
     const declaredItems = entities.map((entity, index): EvaluationEvidenceItem => ({
@@ -235,6 +235,11 @@ export class SecurityEvaluationEvidenceProvider implements EvidenceProvider {
       items: [...declaredItems, ...knowledgeItems],
       declaredUnlinked: { total: 0 },
       skipped: this.buildIntelSkippedBucket(cachedIds, overBudgetIds, budget),
+      // A negative-cache hit carries the verdict of an earlier run over the
+      // same input, so it is examined in substance; material cut by the
+      // evidence budget never was, and a finding it could carry would go
+      // unobserved (ADR-091 D2).
+      conclusive: overBudgetIds.length === 0,
     };
   }
 

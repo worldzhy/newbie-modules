@@ -226,7 +226,12 @@ export class EvaluationRunnerService implements OnModuleInit, OnModuleDestroy {
       );
 
       await this.runs.assertActive(running.id, startedAt);
-      const resolvedFindingCount = await this.findings.resolveAbsentFindings(running);
+      // Absence is only evidence when the run could have observed presence
+      // (ADR-091 D2): a collection or judgment that dropped material it would
+      // need to re-observe a finding leaves absent findings open instead of
+      // closing them on the strength of what it did not look at.
+      const conclusive = evidence.conclusive !== false && judgment.conclusive !== false;
+      const resolvedFindingCount = conclusive ? await this.findings.resolveAbsentFindings(running) : 0;
 
       await this.runs.assertActive(running.id, startedAt);
       await this.runs.markSucceeded(running.id);

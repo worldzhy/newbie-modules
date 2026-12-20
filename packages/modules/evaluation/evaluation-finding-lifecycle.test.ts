@@ -51,6 +51,12 @@ interface FakePrismaOptions {
    * exactly the race the service has to survive.
    */
   beforeCreate?: (data: Omit<FakeFindingRow, "id" | "createdAt" | "updatedAt">, rows: FakeFindingRow[]) => void;
+  /**
+   * Runs at the top of every `updateMany`, before the fake evaluates the where
+   * clause: lets a test change the row between the service's read and its
+   * compare-and-set write.
+   */
+  beforeUpdate?: (rows: FakeFindingRow[]) => void;
 }
 
 function fakePrisma(options: FakePrismaOptions = {}) {
@@ -120,14 +126,23 @@ function fakePrisma(options: FakePrismaOptions = {}) {
         where: {
           id: string;
           status?: string;
-          lastSeenAt?: { lt: Date };
+          lastSeenAt?: Date | { lt: Date };
           NOT?: { lastSeenRunId?: string };
         };
         data: Partial<FakeFindingRow>;
       }) => {
+        options.beforeUpdate?.(rows);
         const row = rows.find((candidate) => candidate.id === args.where.id);
         if (!row) return { count: 0 };
         if (args.where.status && row.status !== args.where.status) return { count: 0 };
+        const lastSeen = args.where.lastSeenAt;
+        if (lastSeen instanceof Date) {
+          // Compare-and-set on the observed timestamp, the way the real column
+          // comparison behaves.
+          if (row.lastSeenAt.getTime() !== lastSeen.getTime()) return { count: 0 };
+        } else if (lastSeen?.lt && !(row.lastSeenAt < lastSeen.lt)) {
+          return { count: 0 };
+        }
         Object.assign(row, args.data, { updatedAt: new Date() });
         return { count: 1 };
       },
@@ -227,6 +242,53 @@ test("a finding is created once, kept open across runs, resolved when absent and
   assert.equal(reopened.status, "OPEN");
   assert.equal(reopened.resolvedAt, null);
   assert.deepEqual(reopened.firstSeenAt, firstRun.startedAt);
+});
+
+test("a run that finishes late cannot rewind lastSeenAt and un-observe a finding (ADR-091 D4)", async () => {
+  const { prisma, rows } = fakePrisma();
+  const service = serviceFor(prisma);
+
+  const later = runRow("run-later", new Date("2026-01-02T00:00:00.000Z"));
+  await service.recordFindings(later, [candidate], [EVIDENCE_ID]);
+  assert.deepEqual(rows[0].lastSeenAt, later.startedAt);
+
+  // Two versions of one standardKey run concurrently: this one started first
+  // and finishes last, so its observation carries the older timestamp.
+  const earlier = runRow("run-earlier", new Date("2026-01-01T00:00:00.000Z"));
+  await service.recordFindings(earlier, [candidate], [EVIDENCE_ID]);
+
+  assert.deepEqual(rows[0].lastSeenAt, later.startedAt, "the last-seen clock only moves forward");
+  assert.equal(rows[0].lastSeenRunId, "run-earlier");
+
+  // The newer run observed this finding, so its resolve pass must leave it open.
+  assert.equal(await service.resolveAbsentFindings(later), 0);
+  assert.equal(rows[0].status, "OPEN");
+});
+
+test("an observation that loses the compare-and-set re-reads and reopens what another run resolved", async () => {
+  let raced = false;
+  const { prisma, rows } = fakePrisma({
+    beforeUpdate: (currentRows) => {
+      if (raced) return;
+      raced = true;
+      // Another version's run resolves the finding between our read and write.
+      currentRows[0].status = "RESOLVED";
+      currentRows[0].resolvedAt = new Date("2026-01-01T12:00:00.000Z");
+    },
+  });
+  const service = serviceFor(prisma);
+
+  await service.recordFindings(runRow("run-1", new Date("2026-01-01T00:00:00.000Z")), [candidate], [EVIDENCE_ID]);
+
+  const [reobserved] = await service.recordFindings(
+    runRow("run-2", new Date("2026-01-02T00:00:00.000Z")),
+    [candidate],
+    [EVIDENCE_ID],
+  );
+
+  assert.equal(reobserved.status, "OPEN", "an observed finding is open, not resolved");
+  assert.equal(rows[0].resolvedAt, null);
+  assert.deepEqual(rows[0].lastSeenAt, new Date("2026-01-02T00:00:00.000Z"));
 });
 
 test("a suppressed finding stays suppressed when a later run observes it again", async () => {

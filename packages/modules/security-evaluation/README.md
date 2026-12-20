@@ -155,7 +155,9 @@ Every run records the skeleton's three buckets:
 - `skipped` — packages whose OSV batch query failed, or cloud criteria whose
   knowledge could not be collected. Cloud entries name the control
   (`cis-1-13`) or the specific resource (`cis-2-1-1:<bucket>`). Skipped always
-  carries a note and the item ids, never just a number.
+  carries a note and the item ids, never just a number. OSV answers one result
+  entry per queried package, so a short or malformed answer fails that chunk
+  instead of counting the missing packages clean.
 
 Dependency evidence reads `package-lock.json` (lockfileVersion 2+),
 `pnpm-lock.yaml`, or a yarn classic (`yarn.lock`, v1) lockfile, in that order.
@@ -168,6 +170,12 @@ dependency stays production — that overstates exposure instead of hiding it.
 An unreadable lockfile, an unsupported lockfile format, a lockfile resolving
 zero packages, or a cloud account whose knowledge all failed to collect fails the
 run. An empty evaluated set must never surface as a clean result.
+
+The same discipline covers the boundaries of a run (ADR-091): a subject with no
+scope entity fails the intel run, and material a budget cut off, a model could
+not judge, or OSV never answered for makes the run inconclusive — it still
+archives its result, but absent findings stay open, because the run could not
+have re-observed them.
 
 The report adds one subject-level bucket beside the per-result buckets:
 
