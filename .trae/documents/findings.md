@@ -504,7 +504,7 @@ carry-over 复验：R50-01（definitions 与 producer alertKey 无绑定）仍 o
 | R112-06 | newbie-modules + nightwatch-backend | `markCancelled` 后 runner catch 无差别广播 FAILED：行是 CANCELLED、事件与 PT 告警是“运行失败” | P2 | live | PT 停止操作者 | fixed：失败分支改为 `settleFailure`——终态发布读行不读代码路径，`CANCELLED` 行不发布任何终态事件也不通知 observer，`FAILED` 行仍以行内 reason 为准；旧实现下新用例红（ADR-089 D2） |
 | R112-07 | newbie-modules | `lastSeenAt` 非单调 + CAS 失败后无守卫 updateMany，可让同 standardKey 双版本并发时被另一 run 观测的 finding 被解析为 RESOLVED | P2 | live | 双版本并发 | fixed：ADR-091 D4——观测写入取 `max(现有, 本次)`，CAS 键扩为 `(id,status,lastSeenAt)`，落败即重读重试（并发抑制仍胜出、被并发解析的行会被重开），重试有界；`evaluation-finding-lifecycle.test.ts` 两条新用例旧实现下红 |
 | R112-08 | newbie-modules | coverage 校验可绕过：evaluated 省略 items 即跳过 manifest 归属校验；skipped.items 不校验归属；同一 id 可同计两桶（探针返回 `[]`） | P2 | source | 直接调用 `createResult` 的 feature 代码 | fixed：ADR-091 D3——evaluated 必须有 ids 且与 total 一致、同桶 id 唯一、evaluated∩skipped=∅、给出 manifest 时 unconsumed 必须等于 manifest−evaluated−skipped；`evaluation-invariants.test.ts` 4 条新用例旧实现下红 |
-| R112-09 | nightwatch-backend + newbie-modules | web-origin 重验只剩读模型副作用：项目读请求触发外部 I/O 与写库（GET 有副作用），ADR-079 后无周期触发 | P2 | live | 任一项目读路径 | open |
+| R112-09 | nightwatch-backend + newbie-modules | web-origin 重验只剩读模型副作用：项目读请求触发外部 I/O 与写库（GET 有副作用），ADR-079 后无周期触发 | P2 | live | 任一项目读路径 | fixed（前提更正后）：ADR-093——复核确认“读路径触发外部 I/O”当前**不成立**（`listActiveVerified` 的唯一调用方 `ProjectSubjectProvider.listSubjects` 自 ADR-079 后已无生产调用方，读路径只读宿主行）；真实缺口是惰性重验无调用方、`VERIFIED` 永不衰减。修法：模块新增 `reverifyDue()` 由宿主每日 `security-evaluation.verification` 任务驱动（单行失败不中断、阈值语义不变），删除 `listActiveVerified` 与惰性 helper、删除宿主死枚举器；新增 4 例重验测试 + 2 例归属读模型测试 |
 | R112-10 | newbie-modules | ADR-079 删 weekly 派发后 PT 惰性重验与 deactivate 无消费方，`VERIFIED` 目标不再过期 | P2 | live/source | 无人调用即永不重验 | fixed：经 R114-09（删除无消费方的惰性重验与 `deactivate`；目标不再声称会过期） |
 | R112-11 | newbie-modules | L4 执行审计以占位 `outcome=FAILED` 建行，runner 超时/崩溃时清理门禁读不到 `CLEANUP_FAILED`，下次 L4 直接放行 | P2 | live | L4 触发者（时序） | fixed：经 R114-01/ADR-087（L4 在动作前写占位行，门禁把 `outcome=CLEANUP_FAILED` 或 `finishedAt=null` 都算未确认完成；执行器抛错与进程被硬杀两种情况都留痕） |
 | R112-12 | nightwatch-backend | ADR-079 要求删除的两个 JobSchedule 行只有 spec 散文，无迁移/脚本；缺 handler 的启用行持续写 failed JobRun | P2 | ops/source | 部署期 | open |
@@ -524,6 +524,8 @@ carry-over 复验：R50-01（definitions 与 producer alertKey 无绑定）仍 o
 收尾（2026-12-21）：R112-03/04/07/08 同批收口，见 `ADR-091-examination-facts.md`。四条共享同一根因——"没检查过"被写成"不存在"——因此修复落在两个契约事实（`conclusive` 由采集与判定各声明一次、覆盖由 manifest 派生）而不是四处补丁；R112-07 的并发正确性另由 `lastSeenAt` 单调 + CAS 重试保证。
 
 收尾（2026-12-21，第二批）：R112-05 单独收口，见 `ADR-092-bounded-knowledge-fetch-and-linear-rss-parse.md`。两条子缺陷同属"采集边界无界"（字节无上限、扫描可能二次方），因此收敛到 `http.util` 一条读取路径 + `rss.util` 一个前向扫描器，而不是给每个 adapter 各加一层守卫；计时证据：旧正则 400KB 未闭合 `<item>` 宿主机 6.8s / 容器 13.9s，新扫描器 26ms。
+
+收尾（2026-12-21，第三批）：R112-09 收口，见 `ADR-093-scheduled-web-origin-reverification.md`。报告前提经复核不成立（读路径不触发外部 I/O，惰性重验的唯一调用方是 ADR-079 已删任务留下的死代码），真实缺口是“验证永不衰减”；修复把重验立为平台级每日任务（`reverifyDue`），并删除惰性实现与宿主死枚举器，使读路径在结构上不再持有模块依赖。
 
 carry-over 复验：R31-03 **fixed**（前端筛选与运行菜单已含 code-scan）；R34-11 **fixed**（excerpt 读侧 cutoff）；R46-01 **fixed**（导出 `SECURITY_EVALUATION_WEB_ORIGIN_PATH_ROLES` 且 ingest 校验）；R46-02 **resolved**（占位值改为占位账号名/口令，OTP 规则停止）；R51-02 **仍 open**（前端绕过子句失效，剩直连 API 未知 kind）；R51-03 **仍 open，降 P3**（scan job 删除后无自动重放路径）；R51-04 **仍 open，范围扩大**（http 与非 443 https 均恒失败）；R51-05/R51-06 未复验（需连库）；R111-01 **仍 open（P1）**，本轮 lint 在 CLI 1.23.0 与 CI pin 1.20.0 上均报错。
 

@@ -1,8 +1,3 @@
-export interface AssetVerificationRow {
-  lastVerifiedAt: Date | null;
-  verificationStatus: string;
-}
-
 /** Successful probes preserve the original verification time and reset failures. */
 export function buildAssetVerificationSuccessUpdate<VerificationMethod extends string>(input: {
   method: VerificationMethod;
@@ -35,22 +30,6 @@ export function buildAssetVerificationFailureUpdate(input: {
     verificationFailureCount,
     verificationStatus: verificationFailureCount >= input.failureThreshold ? "FAILED" : input.currentStatus,
   };
-}
-
-/** Lazy re-verification keeps the last known status when the host probe errors. */
-export async function resolveAssetVerificationStatusForSubmission(
-  row: AssetVerificationRow,
-  intervalMs: number,
-  check: () => Promise<{ status: string }>,
-  now = new Date(),
-): Promise<string> {
-  const due = !row.lastVerifiedAt || now.getTime() - row.lastVerifiedAt.getTime() >= intervalMs;
-  if (!due) return row.verificationStatus;
-  try {
-    return (await check()).status;
-  } catch {
-    return row.verificationStatus;
-  }
 }
 
 export function parseEvaluationTargetPaths(value: unknown): Record<string, string> {

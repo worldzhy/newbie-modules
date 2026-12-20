@@ -43,9 +43,11 @@ lands in a later slice on the same run and finding lifecycle.
   admitted when `verificationStatus = VERIFIED`, or when
   `SECURITY_EVALUATION_WEB_ORIGIN_REQUIRE_VERIFICATION=false` is set explicitly.
   The switch has no default — a missing or non-boolean value fails the run.
-  `listActiveVerified` still lazily re-verifies project-scoped targets after the
-  configured interval (ADR-044). Verification reads go through the optional
-  host-bound `SECURITY_EVALUATION_VERIFICATION_FETCH_ACCESS` port.
+  `reverifyDue` re-verifies every active `VERIFIED` origin whose proof is older
+  than the configured interval; the host calls it from a daily platform job
+  (ADR-093), so no read path performs network I/O. Verification reads go
+  through the optional host-bound `SECURITY_EVALUATION_VERIFICATION_FETCH_ACCESS`
+  port.
 
 Hosts declare subjects by calling `POST /security-evaluation/subjects/sync` with
 one subject (`kind`, `displayName`). `repository` submissions carry their

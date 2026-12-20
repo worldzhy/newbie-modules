@@ -18,8 +18,9 @@ import type { VerificationFetchAccess } from "./ports/web-origin-verification-ac
 /**
  * Behavior-level test for web-origin registration and ownership verification
  * (ADR-066 §1, ADR-044 §2, ADR-068 D7): the registration transaction, origin
- * normalization, the two verification channels and the lazy re-verification
- * gate. Identity is the subject; there is no asset or provenance row.
+ * normalization, the two verification channels and the scheduled
+ * re-verification sweep. Identity is the subject; there is no asset or
+ * provenance row.
  */
 
 interface FakeWebOriginRow {
@@ -362,36 +363,22 @@ test("checkVerification fails the call with a wiring error when the port is not 
   await assert.rejects(service.checkVerification("subject-1"), /not bound/);
 });
 
-test("listActiveVerified returns only active verified origins and lazily re-verifies due rows", async () => {
+test("reverifyDue probes only the proofs older than the interval", async () => {
   const due = new Date(Date.now() - 40 * 86_400_000);
   const fresh = new Date();
+  const probed: string[] = [];
   const prisma = {
     securityEvaluationWebOrigin: {
       findMany: async () => [
-        fakeWebOriginRow({
-          subjectId: "subject-due",
-          lastVerifiedAt: due,
-          verificationStatus: "VERIFIED",
-        }),
-        fakeWebOriginRow({
-          subjectId: "subject-fresh",
-          targetPaths: {},
-          lastVerifiedAt: fresh,
-          verificationStatus: "VERIFIED",
-        }),
-      ],
-    },
-    evaluationSubject: {
-      findMany: async () => [
-        { id: "subject-due", subjectKey: "https://due.example.com", displayName: "Due" },
-        { id: "subject-fresh", subjectKey: "https://fresh.example.com", displayName: "Fresh" },
+        { subjectId: "subject-due", lastVerifiedAt: due },
+        { subjectId: "subject-fresh", lastVerifiedAt: fresh },
       ],
     },
   };
-  const service = buildService({ prisma, subjects: {} });
-  const verified: string[] = [];
+  const fetch: VerificationFetchAccess = { lookupTxt: async () => [], fetchText: async () => "" };
+  const service = buildService({ prisma, subjects: {}, fetch });
   service.checkVerification = async (subjectId: string): Promise<WebOriginVerificationCheckResponseDto> => {
-    verified.push(subjectId);
+    probed.push(subjectId);
     return {
       subjectId,
       origin: "https://due.example.com",
@@ -402,43 +389,65 @@ test("listActiveVerified returns only active verified origins and lazily re-veri
     };
   };
 
-  const targets = await service.listActiveVerified();
-
-  assert.deepEqual(verified, ["subject-due"]);
-  assert.equal(targets.length, 2);
-  assert.deepEqual(targets[0], {
-    subjectId: "subject-due",
-    origin: "https://due.example.com",
-    label: "Due",
-    targetPaths: { "auth.login": "/login" },
-  });
-  assert.equal(targets[1].subjectId, "subject-fresh");
+  assert.deepEqual(await service.reverifyDue(), { checked: 1, failed: 0 });
+  assert.deepEqual(probed, ["subject-due"]);
 });
 
-test("listActiveVerified drops an origin whose lazy re-verification falls to FAILED", async () => {
+test("reverifyDue drops an origin whose proof no longer matches once the failures reach the threshold", async () => {
+  const updates: Array<Record<string, unknown>> = [];
+  const prisma = {
+    securityEvaluationWebOrigin: {
+      findMany: async () => [{ subjectId: "subject-due", lastVerifiedAt: null }],
+      findUnique: async () =>
+        fakeWebOriginRow({ verificationStatus: "VERIFIED", verificationFailureCount: 2, lastVerifiedAt: null }),
+      update: async (args: { data: Record<string, unknown> }) => {
+        updates.push(args.data);
+        return fakeWebOriginRow({
+          verificationStatus: String(args.data.verificationStatus),
+          verificationFailureCount: args.data.verificationFailureCount as number,
+        });
+      },
+    },
+    evaluationSubject: {
+      findUnique: async () => fakeSubject(),
+    },
+  };
+  const fetch: VerificationFetchAccess = { lookupTxt: async () => [], fetchText: async () => "" };
+  const service = buildService({ prisma, subjects: {}, fetch });
+
+  assert.deepEqual(await service.reverifyDue(), { checked: 1, failed: 1 });
+  assert.equal(updates[0].verificationStatus, "FAILED");
+  assert.equal(updates[0].verificationFailureCount, 3);
+});
+
+test("reverifyDue counts a row that cannot be re-checked as one failure and keeps going", async () => {
+  let updates = 0;
   const prisma = {
     securityEvaluationWebOrigin: {
       findMany: async () => [
-        fakeWebOriginRow({
-          subjectId: "subject-due",
-          lastVerifiedAt: null,
-          verificationStatus: "VERIFIED",
-        }),
+        { subjectId: "subject-gone", lastVerifiedAt: null },
+        { subjectId: "subject-due", lastVerifiedAt: null },
       ],
+      findUnique: async (args: { where: { subjectId: string } }) =>
+        args.where.subjectId === "subject-due" ? fakeWebOriginRow({ verificationStatus: "VERIFIED" }) : null,
+      update: async () => {
+        updates += 1;
+        return fakeWebOriginRow({ verificationStatus: "VERIFIED" });
+      },
     },
     evaluationSubject: {
-      findMany: async () => [{ id: "subject-due", subjectKey: "https://app.example.com", displayName: "App" }],
+      findUnique: async () => fakeSubject(),
     },
   };
-  const service = buildService({ prisma, subjects: {} });
-  service.checkVerification = async (subjectId: string): Promise<WebOriginVerificationCheckResponseDto> => ({
-    subjectId,
-    origin: "https://app.example.com",
-    status: "FAILED",
-    verifiedAt: null,
-    lastVerifiedAt: null,
-    consecutiveFailures: 3,
-  });
+  const fetch: VerificationFetchAccess = { lookupTxt: async () => [], fetchText: async () => "" };
+  const service = buildService({ prisma, subjects: {}, fetch });
 
-  assert.deepEqual(await service.listActiveVerified(), []);
+  assert.deepEqual(await service.reverifyDue(), { checked: 2, failed: 1 });
+  assert.equal(updates, 1);
+});
+
+test("reverifyDue fails the call with a wiring error when the port is not bound", async () => {
+  const service = buildService({ prisma: {}, subjects: {} });
+
+  await assert.rejects(service.reverifyDue(), /not bound/);
 });

@@ -3,18 +3,19 @@ import {
   Inject,
   Injectable,
   InternalServerErrorException,
+  Logger,
   NotFoundException,
   Optional,
 } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
 import { Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
+import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
 import { EvaluationSubjectService } from "@modules/evaluation/evaluation-subject.service";
 import {
   buildAssetVerificationFailureUpdate,
   buildAssetVerificationSuccessUpdate,
   parseEvaluationTargetPaths,
-  resolveAssetVerificationStatusForSubmission,
 } from "@modules/evaluation/evaluation-asset-verification";
 
 import {
@@ -62,13 +63,6 @@ export interface SecurityEvaluationWebOriginRegistration {
   verificationToken: string;
 }
 
-export interface SecurityEvaluationWebOriginTarget {
-  subjectId: string;
-  origin: string;
-  label: string;
-  targetPaths: Record<string, string>;
-}
-
 /**
  * SecurityEvaluationWebOriginService — registration and ownership verification
  * of web-origin subjects (ADR-066 §1, ADR-044 §2, ADR-068 D7).
@@ -81,12 +75,14 @@ export interface SecurityEvaluationWebOriginTarget {
  *
  * Verification is host-driven: the module generates the token and compares
  * published values through `VerificationFetchAccess`, but never performs
- * network I/O itself. Re-verification is lazy (`listActiveVerified`) because
- * the module registers no scheduler; an origin whose failures exceed the
- * configured threshold drops to `FAILED` and stops being evaluated.
+ * network I/O itself. Decay is a scheduled platform job (ADR-093): the host
+ * calls `reverifyDue` from a daily job, so no read path probes an origin and
+ * an origin whose failures exceed the configured threshold drops to `FAILED`
+ * and stops being admitted.
  */
 @Injectable()
 export class SecurityEvaluationWebOriginService {
+  private readonly logger = new Logger(SecurityEvaluationWebOriginService.name);
   private readonly verificationIntervalMs = SECURITY_EVALUATION_WEB_ORIGIN_VERIFICATION_INTERVAL_DAYS * DAYS_MS;
   private readonly reverifyFailureThreshold = SECURITY_EVALUATION_WEB_ORIGIN_REVERIFY_FAILURE_THRESHOLD;
   private readonly tokenBytes = SECURITY_EVALUATION_WEB_ORIGIN_TOKEN_BYTES;
@@ -277,41 +273,40 @@ export class SecurityEvaluationWebOriginService {
   }
 
   /**
-   * The submission gate: active, verified origins, lazily re-verified when the
-   * configured interval has elapsed. Rows that fail past the threshold are no
-   * longer returned.
+   * Re-verify every active, verified origin whose proof is older than the
+   * configured interval (ADR-093). Platform-level work: the host calls this
+   * from a scheduled job and never from a read path, so no request pays for a
+   * probe and no GET writes the verification row. A failed or errored probe
+   * counts as one failure for that origin and never aborts the batch — the
+   * shared failure counter decides when the status drops to `FAILED`.
    */
-  async listActiveVerified(): Promise<SecurityEvaluationWebOriginTarget[]> {
+  async reverifyDue(now = new Date()): Promise<{ checked: number; failed: number }> {
+    if (!this.verificationFetch) {
+      throw new InternalServerErrorException(
+        `${securityEvaluationVerificationFetchAccessToken} is not bound; the host must implement web-origin verification reads.`,
+      );
+    }
+
     const rows = await this.prisma.securityEvaluationWebOrigin.findMany({
       where: { isActive: true, verificationStatus: "VERIFIED" },
+      select: { subjectId: true, lastVerifiedAt: true },
       orderBy: { subjectId: "asc" },
     });
+    const due = rows.filter(
+      (row) => !row.lastVerifiedAt || now.getTime() - row.lastVerifiedAt.getTime() >= this.verificationIntervalMs,
+    );
 
-    const subjectIds = rows.map((row) => row.subjectId);
-    const subjects = subjectIds.length
-      ? await this.prisma.evaluationSubject.findMany({
-          where: { id: { in: subjectIds } },
-          select: { id: true, subjectKey: true, displayName: true },
-        })
-      : [];
-    const subjectById = new Map(subjects.map((subject) => [subject.id, subject]));
-
-    const targets: SecurityEvaluationWebOriginTarget[] = [];
-    for (const row of rows) {
-      const subject = subjectById.get(row.subjectId);
-      if (!subject) continue;
-      const status = await resolveAssetVerificationStatusForSubmission(row, this.verificationIntervalMs, () =>
-        this.checkVerification(row.subjectId),
-      );
-      if (status !== "VERIFIED") continue;
-      targets.push({
-        subjectId: row.subjectId,
-        origin: subject.subjectKey,
-        label: subject.displayName,
-        targetPaths: parseEvaluationTargetPaths(row.targetPaths),
-      });
+    let failed = 0;
+    for (const row of due) {
+      try {
+        const result = await this.checkVerification(row.subjectId);
+        if (result.status !== "VERIFIED") failed += 1;
+      } catch (error) {
+        failed += 1;
+        this.logger.warn(`Re-verification of ${row.subjectId} failed: ${getErrorMessage(error)}`);
+      }
     }
-    return targets;
+    return { checked: due.length, failed };
   }
 
   /** The role → relative-path map the evidence providers resolve targets from. */
