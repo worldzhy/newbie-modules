@@ -20,7 +20,7 @@
     "@devbie/newbie-redis": "^1.0.0",
     "@devbie/style-guide": "^1.8.0",
     "eslint": "^9.39.4",
-    "prettier": "^3.10.2",
-    "tsx": "^4.23.15"
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.16"
   }
 }
