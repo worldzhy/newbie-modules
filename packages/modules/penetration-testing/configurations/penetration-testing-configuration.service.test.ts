@@ -25,13 +25,17 @@ function harness(
   options: {
     rows?: ReturnType<typeof row>[];
     levels?: string[];
+    attackClasses?: string[];
     window?: unknown;
     finding?: Record<string, unknown> | null;
+    l4RecoveryPending?: { startedAt: Date; finishedAt: Date | null } | null;
   } = {},
 ) {
   const rows = [...(options.rows ?? [row()])];
   let scopeReads = 0;
   let upserts = 0;
+  let findingReads = 0;
+  let l4Queries = 0;
   const prisma = {
     penetrationTestingConfiguration: {
       findUnique: async ({ where }: { where: { subjectId: string } }) => {
@@ -46,11 +50,21 @@ function harness(
       },
     },
     penetrationTestingTarget: {
-      findUnique: async () => ({ environment: "NON_PRODUCTION", verificationStatus: "VERIFIED", isActive: true }),
+      findUnique: async () => ({
+        environment: "NON_PRODUCTION",
+        verificationStatus: "VERIFIED",
+        isActive: true,
+        skipVerification: false,
+        declaredPorts: [],
+      }),
+    },
+    evaluationSubject: {
+      findUnique: async () => ({ subjectKey: "https://example.com" }),
     },
     evaluationFinding: {
-      findFirst: async ({ where }: { where: { id: string } }) =>
-        options.finding === null
+      findFirst: async ({ where }: { where: { id: string } }) => {
+        findingReads += 1;
+        return options.finding === null
           ? null
           : {
               id: where.id,
@@ -60,16 +74,28 @@ function harness(
                 verificationTarget: { url: "https://example.com/login", method: "POST", parameter: "q" },
               },
               ...(options.finding ?? {}),
-            },
+            };
+      },
     },
-    penetrationTestingExecution: { findFirst: async () => null },
+    penetrationTestingExecution: {
+      findFirst: async () => {
+        l4Queries += 1;
+        return options.l4RecoveryPending ?? null;
+      },
+    },
   };
   const testObjects = { findUsable: async () => null };
-  const runner = { levels: () => (options.levels ?? ["L1", "L4"]) as never };
+  const runner = {
+    levels: () => (options.levels ?? ["L1", "L4"]) as never,
+    attackClasses: () =>
+      (options.attackClasses ?? ["sql-injection", "stored-xss", "unrestricted-file-upload"]) as never,
+  };
   return {
     service: new PenetrationTestingConfigurationService(prisma as never, testObjects as never, runner as never),
     scopeReads: () => scopeReads,
     upserts: () => upserts,
+    findingReads: () => findingReads,
+    l4Queries: () => l4Queries,
   };
 }
 
@@ -205,7 +231,7 @@ describe("penetration-testing execution scope", () => {
   });
 
   it("revalidates a frozen L3 snapshot and keeps the location off other levels", async () => {
-    const { service } = harness({ levels: ["L1", "L3"] });
+    const { service, findingReads } = harness({ levels: ["L1", "L3"] });
     const snapshot = await service.assertSnapshotForExecution("subject-1", "L3", "configuration-1", {
       allowedCidrs: ["93.184.216.0/24"],
       findingId: "finding-1",
@@ -213,6 +239,8 @@ describe("penetration-testing execution scope", () => {
       findingLocation: { url: "https://example.com/login?q=" },
     });
     assert.deepEqual(snapshot.findingLocation, { url: "https://example.com/login?q=" });
+    // The frozen snapshot is the fact; execution never re-reads the finding row (ADR-085 D5).
+    assert.equal(findingReads(), 0);
     assert.throws(
       () =>
         normalizeConfigurationSnapshot("L1", {
@@ -220,6 +248,40 @@ describe("penetration-testing execution scope", () => {
           findingLocation: { url: "https://example.com/login" },
         }),
       /only valid for L3/,
+    );
+  });
+
+  it("refuses an L3 snapshot whose class this deployment cannot execute", async () => {
+    const { service } = harness({ levels: ["L3"], attackClasses: ["sql-injection"] });
+    await assert.rejects(
+      service.requireForRun("subject-1", "L3", { findingId: "finding-1", attackClass: "stored-xss" }),
+      /L3_ATTACK_CLASS_NOT_SUPPORTED/,
+    );
+  });
+
+  it("reports L3 unready when the deployment declares no attack class", async () => {
+    const { service } = harness({ levels: ["L1", "L3"], attackClasses: [] });
+    const state = await service.read("subject-1");
+    const l3 = state.levels.find((level) => level.level === "L3");
+    assert.equal(l3?.isReady, false);
+    assert.equal(l3?.issue, "L3_ATTACK_CLASS_NOT_SUPPORTED (no executable attack class)");
+  });
+
+  it("keeps L4 paused until the scope is saved after the last unverified completion", async () => {
+    const rows = [row({ maintenanceWindow: { startTime: "00:00", endTime: "23:59", timezone: "UTC" } })];
+    const pending = { startedAt: new Date(now.getTime() - 3_600_000), finishedAt: new Date(now.getTime() + 60_000) };
+    const { service, l4Queries } = harness({ rows, l4RecoveryPending: pending });
+    await assert.rejects(
+      service.requireForRun("subject-1", "L4", { playbookId: "sqli-write-proof", testObjectId: "object-1" }),
+      /L4_CLEANUP_PENDING_RECOVERY/,
+    );
+    assert.equal(l4Queries(), 1);
+
+    const unfinished = { startedAt: new Date(now.getTime() + 60_000), finishedAt: null };
+    const second = harness({ rows, l4RecoveryPending: unfinished });
+    await assert.rejects(
+      second.service.requireForRun("subject-1", "L4", { playbookId: "sqli-write-proof", testObjectId: "object-1" }),
+      /L4_CLEANUP_PENDING_RECOVERY/,
     );
   });
 

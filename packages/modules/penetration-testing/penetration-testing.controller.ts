@@ -328,15 +328,18 @@ export class PenetrationTestingController {
   })
   @ApiOkResponse({ type: ListPenetrationTestingExecutionsResponseDto })
   async listExecutions(@Query() query: ListPenetrationTestingExecutionsRequestDto) {
-    const { records, total, limit, offset } = await this.executions.list({
+    const { records, total, page, pageSize } = await this.executions.list({
       subjectId: query.subjectId,
       runId: query.runId,
       level: query.level,
       outcome: query.outcome,
-      limit: query.pageSize,
-      offset: query.page != null ? (query.page - 1) * (query.pageSize ?? 50) : undefined,
+      page: query.page,
+      pageSize: query.pageSize,
     });
-    return { records, total, page: offset / limit + 1, pageSize: limit };
+    return {
+      records,
+      pagination: { page, pageSize, countOfCurrentPage: records.length, countOfTotal: total },
+    };
   }
 
   @Get("executions/:auditId")

@@ -89,5 +89,8 @@ Unfinished engineering tasks. Completed items are deleted (git history is the ar
 - [x] `[R31-20 备注]` `:41` event-emitter「默认 30 天」表述偏松：代码为 `getOrThrow`（未配置抛错），30 仅 `.env` 与 manifest `example`，非代码默认。
 - [ ] `[R113-21]` **（P3，docs）ADR-091 缺授权前提**：补一段「MEMBER 按 ADR-043 拥有除 IAM 外全部平台权限，聊天组织注册与绑定写入都在其范围内」，避免后续评审把该设计重复误判为提权（本轮 R113-01 已据此撤回）。
 - [ ] `[R113-19 / R113-20]` **（P3）Copilot 读模型与卡片恢复**：`lark-bindings` 读模型仍按 platform 合并各组织（技能入参无 accountId）；处理中卡片无重启恢复、run 冲突静默无反馈。详见 `.trae/documents/findings.md`。
+- [ ] `[R114-16]` **（P2）evaluation 骨架 `execute` 在 `collect` 前不校验 run 是否已停止**：停止一个 QUEUED run 后仍会执行一次扫描/破坏性动作（结果随后被 `assertActive` 丢弃）。修法方向：`execute` 开头按 `startedAt` 断言 run 仍活跃，或在 `collect` 前增加一次状态检查；改动落在 evaluation 骨架，需评估对全部 feature 的影响。
+- [ ] `[R114-06]` **（P2，设计）PT 准入可被骨架 run 入口绕过**：被绕过的只剩 L4 跨级互斥与清扫恢复门禁；真闭合需要"PT 只能经自身准入入口发起"（骨架拒绝 PT 版本或 PT 注册 run 准入端口），需 ADR。
+- [ ] `[R114-15]` **（P3，设计）L4 一次性对象自述**：`locator` 形状由宿主动作端口定义，模块无法校验；需 ADR 层设计注册时的确认/审批流程。
 
 > 2026-12-19：`R113-02` / `R113-03` / `R113-06` / `R113-18` 及 `findings.md` 中 `R113-04…R113-17` 均已 fixed，条目从 backlog 移除（registry `071ed09`、`3c7df44`，宿主 `a9813999`）。

@@ -22,7 +22,7 @@ import {
   PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING,
   PENETRATION_TESTING_KEY_EXPLOIT_VERIFICATION,
   PENETRATION_TESTING_KEY_VULNERABILITY_SCAN,
-  PENETRATION_TESTING_RULE_SET_VERSION,
+  PENETRATION_TESTING_RULE_SET_VERSIONS,
   PENETRATION_TESTING_SUBJECT_KIND_WEB_TARGET,
 } from "../penetration-testing.constants";
 
@@ -92,7 +92,7 @@ export class PenetrationTestingCriteriaSeed implements OnModuleInit {
     return [
       {
         standardKey: PENETRATION_TESTING_KEY_ATTACK_SURFACE,
-        version: PENETRATION_TESTING_RULE_SET_VERSION,
+        version: PENETRATION_TESTING_RULE_SET_VERSIONS[PENETRATION_TESTING_KEY_ATTACK_SURFACE],
         description:
           "Attack surface (L1): declared ports, service banners, certificate metadata and TLS posture observed by a bounded TCP connect and HTTP/TLS probe.",
         metadata: { level: "L1", mechanism: "attack-surface", criteriaKind: "ASSERTION" },
@@ -142,7 +142,7 @@ export class PenetrationTestingCriteriaSeed implements OnModuleInit {
       },
       {
         standardKey: PENETRATION_TESTING_KEY_VULNERABILITY_SCAN,
-        version: PENETRATION_TESTING_RULE_SET_VERSION,
+        version: PENETRATION_TESTING_RULE_SET_VERSIONS[PENETRATION_TESTING_KEY_VULNERABILITY_SCAN],
         description:
           "Vulnerability scan (L2): non-destructive active rules from ZAP and a pinned nuclei template set; writes, DoS and brute-force tags are excluded.",
         metadata: { level: "L2", mechanism: "vulnerability-scan", criteriaKind: "ASSERTION" },
@@ -226,7 +226,7 @@ export class PenetrationTestingCriteriaSeed implements OnModuleInit {
       },
       {
         standardKey: PENETRATION_TESTING_KEY_EXPLOIT_VERIFICATION,
-        version: PENETRATION_TESTING_RULE_SET_VERSION,
+        version: PENETRATION_TESTING_RULE_SET_VERSIONS[PENETRATION_TESTING_KEY_EXPLOIT_VERIFICATION],
         description:
           "Exploit verification (L3): one selected finding and attack class are verified with a read-only technique; proving exploitability stops at read access.",
         metadata: { level: "L3", mechanism: "exploit-verification", criteriaKind: "ASSERTION" },
@@ -247,7 +247,7 @@ export class PenetrationTestingCriteriaSeed implements OnModuleInit {
       },
       {
         standardKey: PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING,
-        version: PENETRATION_TESTING_RULE_SET_VERSION,
+        version: PENETRATION_TESTING_RULE_SET_VERSIONS[PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING],
         description:
           "Destructive testing (L4): a fixed playbook performs one controlled write against an selected disposable object, verifies it, cleans up and verifies the cleanup.",
         metadata: { level: "L4", mechanism: "destructive-testing", criteriaKind: "ASSERTION" },

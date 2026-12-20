@@ -50,8 +50,18 @@ export function isPenetrationTestingKey(value: unknown): value is PenetrationTes
   return typeof value === "string" && (PENETRATION_TESTING_KEYS as readonly string[]).includes(value);
 }
 
-/** The criteria version this build ships for every key (ADR-037). */
-export const PENETRATION_TESTING_RULE_SET_VERSION = "v2";
+/**
+ * The criteria version this build ships for each key (ADR-037, ADR-088). A
+ * version identifies one standardKey's content, so a content change bumps that
+ * key alone: the `unrestricted-upload` criterion moved only `vulnerability-scan`
+ * to v2, while the other three keys still ship the content they published as v1.
+ */
+export const PENETRATION_TESTING_RULE_SET_VERSIONS: Readonly<Record<PenetrationTestingKey, string>> = {
+  [PENETRATION_TESTING_KEY_ATTACK_SURFACE]: "v1",
+  [PENETRATION_TESTING_KEY_VULNERABILITY_SCAN]: "v2",
+  [PENETRATION_TESTING_KEY_EXPLOIT_VERIFICATION]: "v1",
+  [PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING]: "v1",
+};
 
 /**
  * ASSERTION criteria (ADR-075 §6). Every criterion is an assertion: one fact,
@@ -192,6 +202,15 @@ export const PENETRATION_TESTING_L3_ATTACK_CLASSES: Readonly<Record<string, read
 export function l3AttackClassesForCriterion(criterionKey: string): readonly string[] {
   return PENETRATION_TESTING_L3_ATTACK_CLASSES[criterionKey] ?? [];
 }
+
+/**
+ * Every attack class the module can ever ask L3 to verify (ADR-086). The host
+ * validates the runner's declaration against this catalogue, so the deployment
+ * can narrow the set but never extend the vocabulary.
+ */
+export const PENETRATION_TESTING_L3_ATTACK_CLASS_CATALOGUE: readonly string[] = [
+  ...new Set(Object.values(PENETRATION_TESTING_L3_ATTACK_CLASSES).flat()),
+];
 
 /** Per-level execution budget (ADR-075 §5). Policy values, not deployment env. */
 export interface PenetrationTestingBudget {

@@ -3,8 +3,9 @@ import { describe, it } from "node:test";
 
 import { PenetrationTestingRunService } from "./penetration-testing-run.service";
 
-function harness(activeStandardKeys: string[] = []) {
+function harness(activeStandardKeys: string[] = [], runStatus = "SUCCEEDED") {
   const opened: Record<string, unknown>[] = [];
+  const cancelled: string[] = [];
   const runner = {
     open: async (input: Record<string, unknown>) => {
       opened.push(input);
@@ -19,7 +20,11 @@ function harness(activeStandardKeys: string[] = []) {
     evaluationRuleSetVersion: {
       findMany: async () => activeStandardKeys.map((standardKey) => ({ standardKey })),
     },
-    penetrationTestingExecution: { updateMany: async () => ({ count: 0 }) },
+    penetrationTestingExecution: {
+      updateMany: async () => {
+        throw new Error("stopRun must not rewrite the execution audit row");
+      },
+    },
   };
   const admitted = {
     configurationId: "configuration-1",
@@ -37,7 +42,7 @@ function harness(activeStandardKeys: string[] = []) {
       id: "run-1",
       subjectId: "subject-1",
       ruleSetVersionId: "rules-1",
-      status: "SUCCEEDED",
+      status: runStatus,
       judgmentConfig: {
         standardKey: "exploit-verification",
         auditId: "audit-secret",
@@ -49,6 +54,9 @@ function harness(activeStandardKeys: string[] = []) {
         },
       },
     }),
+    markCancelled: async (runId: string) => {
+      cancelled.push(runId);
+    },
   };
   const criteria = { getVersion: async () => ({ standardKey: "exploit-verification", version: "v1" }) };
   const service = new PenetrationTestingRunService(
@@ -60,7 +68,7 @@ function harness(activeStandardKeys: string[] = []) {
     {} as never,
     {} as never,
   );
-  return { service, opened };
+  return { service, opened, cancelled };
 }
 
 describe("penetration-testing run snapshots", () => {
@@ -105,5 +113,18 @@ describe("penetration-testing run snapshots", () => {
     const { service, opened } = harness(["destructive-testing"]);
     await assert.rejects(service.startRun({ subjectId: "subject-1", level: "L3" }), /ACTIVE_RUN_CONFLICT/);
     assert.equal(opened.length, 0);
+  });
+
+  it("stops a running run without rewriting the execution audit row (ADR-087)", async () => {
+    const { service, cancelled } = harness([], "RUNNING");
+    const result = await service.stopRun("run-1", "operator-1", "maintenance");
+    assert.deepEqual(result, { runId: "run-1", status: "CANCELLED" });
+    assert.deepEqual(cancelled, ["run-1"]);
+  });
+
+  it("leaves a terminal run alone", async () => {
+    const { service, cancelled } = harness([], "SUCCEEDED");
+    assert.deepEqual(await service.stopRun("run-1", "operator-1"), { runId: "run-1", status: "SUCCEEDED" });
+    assert.deepEqual(cancelled, []);
   });
 });

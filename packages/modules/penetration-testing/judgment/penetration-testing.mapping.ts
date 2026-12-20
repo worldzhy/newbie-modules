@@ -73,7 +73,7 @@ const RULE_TABLE: readonly { engine?: string; pattern: RegExp; criterion: string
 export function mapEngineFindingCriterion(
   finding: PenetrationTestingEngineFinding,
   allowedCriteria: ReadonlySet<string>,
-): string {
+): string | null {
   const haystack = [finding.ruleId, finding.ruleName ?? "", finding.title, ...(finding.tags ?? [])].join(" ");
   const engine = finding.engine.toLowerCase();
   for (const rule of RULE_TABLE) {
@@ -84,9 +84,11 @@ export function mapEngineFindingCriterion(
   if (allowedCriteria.has(PENETRATION_TESTING_CRITERION_UNCLASSIFIED)) {
     return PENETRATION_TESTING_CRITERION_UNCLASSIFIED;
   }
-  // A rule set without the catch-all can still receive foreign engine output;
-  // the first allowed criterion is the only honest sink left.
-  return [...allowedCriteria][0] ?? PENETRATION_TESTING_CRITERION_UNCLASSIFIED;
+  // A rule set without the catch-all cannot express this finding. Falling back to
+  // "the first allowed criterion" would report an unknown rule as whatever
+  // happens to come first — for L3 that is `confirmed-exploit` (ADR-087) — so the
+  // judgment refuses instead of inventing a criterion.
+  return null;
 }
 
 export function normalizeSeverity(raw: string, cvssScore?: number): EvaluationFindingSeverity {

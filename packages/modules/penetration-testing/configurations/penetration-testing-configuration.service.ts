@@ -165,8 +165,9 @@ export class PenetrationTestingConfigurationService {
 
   /**
    * Revalidate a run's frozen inputs at execution time without reading the
-   * current scope. Cleanup recovery is not re-checked: it gates new runs, and
-   * this run was already admitted.
+   * current scope or the finding row: admission proved the finding's origin and
+   * class match, and the snapshot is what runs (ADR-085 D5). Cleanup recovery is
+   * not re-checked either — it gates new runs, and this run was already admitted.
    */
   async assertSnapshotForExecution(
     subjectId: string,
@@ -181,7 +182,7 @@ export class PenetrationTestingConfigurationService {
       level,
       { id: configurationId, subjectId, allowedCidrs: snapshot.allowedCidrs, updatedAt: new Date(0) },
       snapshot,
-      { checkCleanupRecovery: false },
+      { checkCleanupRecovery: false, finding: null, findingProvedAtAdmission: true },
     );
     if (!decision.ok) {
       throw new BadRequestException(`Run configuration is no longer executable: ${formatIssue(decision)}`);
@@ -194,14 +195,32 @@ export class PenetrationTestingConfigurationService {
     level: PenetrationTestingLevel,
     scope: PenetrationTestingScope | null,
     snapshot: PenetrationTestingConfigurationSnapshot | null,
-    options: { checkCleanupRecovery?: boolean; scopeOnly?: boolean; finding?: FindingRow | null } = {},
+    options: {
+      checkCleanupRecovery?: boolean;
+      scopeOnly?: boolean;
+      finding?: FindingRow | null;
+      findingProvedAtAdmission?: boolean;
+    } = {},
   ): Promise<PenetrationTestingGateDecision> {
     const checkCleanupRecovery = options.checkCleanupRecovery ?? true;
-    const target = await this.prisma.penetrationTestingTarget.findUnique({
-      where: { subjectId },
-      select: { environment: true, verificationStatus: true, isActive: true, skipVerification: true },
-    });
+    const [target, subject] = await Promise.all([
+      this.prisma.penetrationTestingTarget.findUnique({
+        where: { subjectId },
+        select: {
+          environment: true,
+          verificationStatus: true,
+          isActive: true,
+          skipVerification: true,
+          declaredPorts: true,
+        },
+      }),
+      this.prisma.evaluationSubject.findUnique({
+        where: { id: subjectId },
+        select: { subjectKey: true },
+      }),
+    ]);
     if (!target) throw new NotFoundException(`Penetration testing target ${subjectId} not found`);
+    if (!subject) throw new NotFoundException(`Evaluation subject ${subjectId} not found`);
 
     const finding =
       options.finding !== undefined ? options.finding : await this.findFinding(subjectId, snapshot?.findingId);
@@ -210,13 +229,20 @@ export class PenetrationTestingConfigurationService {
       level === "L4" && playbook && snapshot?.testObjectId
         ? await this.testObjects.findUsable(snapshot.testObjectId, subjectId, playbook.testObjectKind, new Date())
         : null;
-    const lastL4CleanupFailedAt =
-      checkCleanupRecovery && level === "L4" ? await this.lastL4CleanupFailedAt(subjectId) : null;
+    const l4RecoveryPendingAt =
+      checkCleanupRecovery && level === "L4" ? await this.l4RecoveryPendingAt(subjectId) : null;
 
     return evaluatePenetrationTestingGate({
       subjectId,
       level,
-      target,
+      target: {
+        environment: target.environment,
+        verificationStatus: target.verificationStatus,
+        isActive: target.isActive,
+        skipVerification: target.skipVerification,
+        origin: subject.subjectKey,
+        ports: target.declaredPorts,
+      },
       configuration:
         scope && snapshot
           ? {
@@ -228,11 +254,13 @@ export class PenetrationTestingConfigurationService {
             }
           : null,
       runnerLevels: this.runner?.levels() ?? [],
+      runnerAttackClasses: this.runner?.attackClasses() ?? [],
       finding: finding ? { standardKey: finding.standardKey, criterionKey: finding.criterionKey } : null,
       testObject,
-      lastL4CleanupFailedAt,
+      l4RecoveryPendingAt,
       now: new Date(),
       scopeOnly: options.scopeOnly,
+      findingProvedAtAdmission: options.findingProvedAtAdmission,
     });
   }
 
@@ -244,13 +272,22 @@ export class PenetrationTestingConfigurationService {
     });
   }
 
-  private async lastL4CleanupFailedAt(subjectId: string): Promise<Date | null> {
+  /**
+   * When the last L4 execution that has no verified completion began or ended
+   * (ADR-087). Two shapes count: a cleanup that failed, and a row that never
+   * reached a terminal write because the process died mid-action. The mark is
+   * the row's completion, falling back to its start, so saving the scope during
+   * the run no longer hides either one; a later successful L4 no longer shadows
+   * an earlier failure.
+   */
+  private async l4RecoveryPendingAt(subjectId: string): Promise<Date | null> {
     const latest = await this.prisma.penetrationTestingExecution.findFirst({
-      where: { subjectId, level: "L4" },
+      where: { subjectId, level: "L4", OR: [{ outcome: "CLEANUP_FAILED" }, { finishedAt: null }] },
       orderBy: { startedAt: "desc" },
-      select: { outcome: true, startedAt: true },
+      select: { startedAt: true, finishedAt: true },
     });
-    return latest?.outcome === "CLEANUP_FAILED" ? latest.startedAt : null;
+    if (!latest) return null;
+    return latest.finishedAt ?? latest.startedAt;
   }
 }
 

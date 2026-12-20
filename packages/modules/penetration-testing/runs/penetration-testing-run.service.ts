@@ -109,7 +109,14 @@ export class PenetrationTestingRunService {
     return this.findings.listFindings(query);
   }
 
-  /** Stop a QUEUED or RUNNING run and fence subsequent runner writes. */
+  /**
+   * Stop a QUEUED or RUNNING run and fence subsequent skeleton writes (ADR-087).
+   *
+   * The run row is the record of the operator's action. The execution audit row
+   * is not touched: this module cannot terminate a scan already inside the
+   * runner, so writing `KILLED` here would either be overwritten by the real
+   * outcome or erase a completed execution's facts.
+   */
   async stopRun(runId: string, operatorId: string, reason?: string): Promise<{ runId: string; status: string }> {
     const run = await this.runs.findById(runId, PENETRATION_TESTING_SUBJECT_KIND_WEB_TARGET);
     if (!run) return { runId, status: "NOT_FOUND" };
@@ -117,18 +124,7 @@ export class PenetrationTestingRunService {
     if (terminal.includes(run.status)) {
       return { runId, status: run.status };
     }
-    const cancelReason = reason ?? `Cancelled by ${operatorId}`;
-    await this.runs.markCancelled(runId, cancelReason);
-    const auditId =
-      typeof run.judgmentConfig === "object" && run.judgmentConfig
-        ? String((run.judgmentConfig as Record<string, unknown>).auditId ?? "")
-        : "";
-    if (auditId) {
-      await this.prisma.penetrationTestingExecution.updateMany({
-        where: { auditId },
-        data: { outcome: "KILLED", killedAt: new Date(), killReason: cancelReason, finishedAt: new Date() },
-      });
-    }
+    await this.runs.markCancelled(runId, reason ?? `Cancelled by ${operatorId}`);
     return { runId, status: "CANCELLED" };
   }
 

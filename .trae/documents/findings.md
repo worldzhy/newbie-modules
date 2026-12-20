@@ -505,8 +505,8 @@ carry-over 复验：R50-01（definitions 与 producer alertKey 无绑定）仍 o
 | R112-07 | newbie-modules | `lastSeenAt` 非单调 + CAS 失败后无守卫 updateMany，可让同 standardKey 双版本并发时被另一 run 观测的 finding 被解析为 RESOLVED | P2 | live | 双版本并发 | open |
 | R112-08 | newbie-modules | coverage 校验可绕过：evaluated 省略 items 即跳过 manifest 归属校验；skipped.items 不校验归属；同一 id 可同计两桶（探针返回 `[]`） | P2 | source | 直接调用 `createResult` 的 feature 代码 | open |
 | R112-09 | nightwatch-backend + newbie-modules | web-origin 重验只剩读模型副作用：项目读请求触发外部 I/O 与写库（GET 有副作用），ADR-079 后无周期触发 | P2 | live | 任一项目读路径 | open |
-| R112-10 | newbie-modules | ADR-079 删 weekly 派发后 PT 惰性重验与 deactivate 无消费方，`VERIFIED` 目标不再过期 | P2 | live/source | 无人调用即永不重验 | open |
-| R112-11 | newbie-modules | L4 执行审计以占位 `outcome=FAILED` 建行，runner 超时/崩溃时清理门禁读不到 `CLEANUP_FAILED`，下次 L4 直接放行 | P2 | live | L4 触发者（时序） | open |
+| R112-10 | newbie-modules | ADR-079 删 weekly 派发后 PT 惰性重验与 deactivate 无消费方，`VERIFIED` 目标不再过期 | P2 | live/source | 无人调用即永不重验 | fixed：经 R114-09（删除无消费方的惰性重验与 `deactivate`；目标不再声称会过期） |
+| R112-11 | newbie-modules | L4 执行审计以占位 `outcome=FAILED` 建行，runner 超时/崩溃时清理门禁读不到 `CLEANUP_FAILED`，下次 L4 直接放行 | P2 | live | L4 触发者（时序） | fixed：经 R114-01/ADR-087（L4 在动作前写占位行，门禁把 `outcome=CLEANUP_FAILED` 或 `finishedAt=null` 都算未确认完成；执行器抛错与进程被硬杀两种情况都留痕） |
 | R112-12 | nightwatch-backend | ADR-079 要求删除的两个 JobSchedule 行只有 spec 散文，无迁移/脚本；缺 handler 的启用行持续写 failed JobRun | P2 | ops/source | 部署期 | open |
 | R112-13 | newbie-modules | 报告 `latestResultsBySubject` 的 `findMany({distinct})` 无 take，distinct 在引擎侧去重、行仍全量取回 | P3 | live | 报告读取者 | open（inferred，需 `prisma:query` 复核） |
 | R112-14 | newbie-modules | ADR-080 已采纳且用现在时描述删除 matchEvidence/证据只随 finding 删除，但代码仍执行旧契约，无“阶段 1 待实施”状态标注 | P3 | docs | 读者/实现者 | open |
@@ -515,8 +515,8 @@ carry-over 复验：R50-01（definitions 与 producer alertKey 无绑定）仍 o
 | R112-17 | newbie-modules | fencing 是每阶段一次而非“before every write”；finding 循环与逐条 resolve 通知可在 run 被 reap 后继续写入 | P3 | source/live | 并发 reap | open |
 | R112-18 | newbie-modules | 抑制/重开无状态守卫（重复通知）；checkpoint.status 为自由字符串 | P3 | live | 决策面调用者 | open |
 | R112-19 | newbie-modules | 报告聚合静默偏差：未知 severity 使 open ≠ Σ bySeverity；缺失/非法 urgency 记 P4 并参与 topOpen | P3 | live | 报告读取者 | open |
-| R112-20 | newbie-modules | `GET /executions/:auditId` 的 auditId 只做 `@IsString`（列 Uuid，非 UUID 500）；executions offset/limit 反推 page 在 pageSize>200 或负值时错位 | P3 | live | API 调用者 | open |
-| R112-21 | newbie-modules | L1–L3 未知引擎规则兜底到首个允许判据；L1 无 unclassified，未知规则被报成具体高危判据（换引擎即成真） | P3 | source | 换扫描引擎 | open |
+| R112-20 | newbie-modules | `GET /executions/:auditId` 的 auditId 只做 `@IsString`（列 Uuid，非 UUID 500）；executions offset/limit 反推 page 在 pageSize>200 或负值时错位 | P3 | live | API 调用者 | fixed：经 R114-08（`auditId` 改 `@IsUUID()`；分页改为框架 0 基并回显上限后的 pageSize） |
+| R112-21 | newbie-modules | L1–L3 未知引擎规则兜底到首个允许判据；L1 无 unclassified，未知规则被报成具体高危判据（换引擎即成真） | P3 | source | 换扫描引擎 | fixed：经 R114-07（未知规则无 `unclassified` 时拒绝，不再兜底首个允许判据） |
 | R112-22 | newbie-modules | 文档-实现漂移：README 并发验证承诺、Tables/Ports 未收录 asset-verification、决策 DTO 三桶 vs 四桶 | P3 | docs | 读者 | open |
 | R112-23 | newbie-modules | `evaluation-asset-verification.ts` 携带 origin 核验词汇且仅 PT 使用，按准入标准更适合宿主 `src/application/` | P3 | source | 维护期 | open |
 | R112-24 | nightwatch-backend + newbie-modules | ADR-079 未把 ADR-088 D2 标为 superseded；宿主注释仍写 daily scan / scheduler 派发 | P3 | docs | 读者 | open |
@@ -552,3 +552,30 @@ carry-over 复验：R31-03 **fixed**（前端筛选与运行菜单已含 code-sc
 | R113-21 | newbie-modules + nightwatch-backend | ADR-091 未写明授权前提（MEMBER 拥有除 IAM 外全部权限、组织注册属其范围），导致评审把设计误判为提权 | P3 | docs | 评审者/读者 | open |
 
 裁决记录：R113-02 由 P1 降 P2（重复投递被 transport requestId 吸收，泄漏只随管理端写入线性增长）；R113-01 先由 P0 降 P1（`origin/main` 不含 `chat-platform-account.*` 与迁移 20261219090000），随后经用户裁决**撤回**（MEMBER 全权模型，见该行理由）。撤销项见报告 §7。
+
+## round114（2026-12-20，scope=`modules: [penetration-testing]`）
+
+报告：`.trae/documents/reviews/expert-review-2026-12-20-round114-penetration-testing.md`。锚点：newbie-modules `1bd330e3`（0 dirty）、nightwatch-backend `986c93cd` → `9ff2eb5d`（评审期间并行会话提交 chat/notification 域，未触及 PT；两仓 `diff -rq` 收工时仍为空）。**本轮无 executed 证据**：registry 侧模块测试缺 `@generated/prisma/client`、宿主侧 `node_modules` 为 linux-arm64 安装，6 个 PT 测试文件两条路径都跑不起来 → 全部结论为 static，按 §5 不判 P0/P1。
+
+| ID | 仓 | 标题 | severity | 暴露面 | 可达性 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| R114-01 | newbie-modules | L4 清扫恢复门禁用「最新 L4 行的 startedAt」比较 `scopeUpdatedAt`，且在途保存 scope 或后续成功 run 都会遮蔽失败 | P2 | live | L4 操作者（L4 今日不可达：镜像未接） | fixed：门禁输入改为 `l4RecoveryPendingAt`（`outcome=CLEANUP_FAILED` 或 `finishedAt=null` 的最近 L4 行，取 `finishedAt ?? startedAt`），并补时间基准与遮蔽两个用例（ADR-087 D3） |
+| R114-02 | newbie-modules | `stopRun` 与执行审计写回竞态：KILLED 可被 `finish` 覆盖，或把真实 SUCCEEDED 改写成 KILLED；破坏性动作无中止信号 | P2 | live | 持 EvaluationRun:Update | fixed：`stopRun` 只改骨架 run 行，`finish` 是执行 outcome 的唯一写入者；删除 `markKilled`/`linkRun`；旧实现下 run.service 单测因 `updateMany` 被调用而红（ADR-087 D1） |
+| R114-03 | newbie-modules | 并发同级 run 时 `resolveRunId` 取错 run 或触发 `runId` 唯一冲突，执行快照归属错误（根因 R112-01 缺部分唯一索引） | P2 | live | 并发/双次点击 | fixed：`resolveRunId` 改为按 `judgmentConfig.auditId` 精确定位并补单测；根因 R112-01（缺部分唯一索引）仍 open（ADR-087 D2） |
+| R114-04 | newbie-modules + nightwatch-backend | 畸形引擎 finding 被静默丢弃仍计入 evaluated，run SUCCEEDED；宿主 `readFindings` 直接 cast 违规于自述的逐字段读取口径 | P2 | live | 被动（runner payload 漂移） | fixed：判定侧对 `layer=finding` 的畸形 payload 抛错，宿主 `readEngineFindings` 逐字段读取；旧实现下两条判定单测红 |
+| R114-05 | newbie-modules | L3 可验证类别目录（4 类）远大于执行能力（仅 sql-injection/GET），准入通过后运行必失败；能力端口无 attack-class 维度 | P2 | live | L3 操作者（L3 今日不可达） | fixed：能力端口增 `attackClasses()`，门禁增 `L3_ATTACK_CLASS_NOT_SUPPORTED`（就绪要求至少一类），宿主读 `/healthz.capabilities.attackClasses` 并按模块目录校验，runner 由已配置引擎推导（ADR-086） |
+| R114-06 | newbie-modules + nightwatch-backend | R112-02 复验：执行侧会重跑 target/verification/level/environment/window 五项，被绕过的只剩 L4 跨级互斥与清扫恢复；不构成提权 → **建议由 P1 降 P2** | P2 | live | 持 EvaluationRun:Create | open（等级待用户确认） |
+| R114-07 | newbie-modules | R112-21 复验：L1 无 `unclassified`；L3 允许集只有 confirmed-exploit，未匹配 finding 被兜底成 confirmed-exploit 并 E2 提级（今日 runner 只产出该 ruleId，不可达） | P3 | source | L3 引擎扩充后成真 | fixed：未知规则不再兜底到第一个允许判据，无 `unclassified` 时拒绝；旧实现下该用例红 |
+| R114-08 | newbie-modules | R112-20 复验：`executions/:auditId` 只 `@IsString`（列 Uuid → 500）；executions 分页 `pageSize>200` 时 page 与服务端 200 上限错位 | P3 | live | API 调用者 | fixed：`auditId` 改 `@IsUUID()`；executions 分页改为框架 0 基 `page/pageSize`（上限 200 并回显），响应改回 `CommonListResponseDto` 信封 |
+| R114-09 | newbie-modules | R112-10 复验：PT 惰性重验与 `deactivate` 零消费方，30 天重验策略与失败阈值永不生效 | P3 | live/source | 无人调用 | fixed：删除无消费方的 `listActiveVerified`/`deactivate`/`PenetrationTestingActiveTarget` 与惰性重验字段 |
+| R114-10 | newbie-modules | 四个标准键共用同一 `PENETRATION_TESTING_RULE_SET_VERSION`，L2 内容变更连带把 L1/L3/L4 推到 v2；ADR-085 未记录该代价 | P3 | source | 维护期 | fixed：改为每键独立版本（L2=v2，其余=v1），种子与 provider 按键取值（ADR-088） |
+| R114-11 | newbie-modules | L3 落点模块侧只校验 http(s) 形状，不校验落在 target.origin/allowedCidrs 内（宿主 runner `assertInsideSnapshot` 有兜底） | P3 | source | 需同时绕过 runner | fixed：门禁校验冻结落点的 host 等于目标 origin、端口属于声明端口，新增 `L3_FINDING_OUTSIDE_TARGET`（ADR-086 D3） |
+| R114-12 | newbie-modules | ADR-085 D5 写「执行侧不回查当前 finding 行」，代码在 `assertSnapshotForExecution` 按 findingId 重读并可能否决已准入 run | P3 | docs/source | 影响面窄 | fixed：执行侧不再回查 finding 行（`findingProvedAtAdmission`），单测断言 finding 读取次数为 0；旧实现下该用例红（ADR-085 D5） |
+| R114-13 | newbie-modules + 环境 | 6 个 PT 测试文件在 registry（缺 `@generated/prisma/client`）与宿主（esbuild 平台不符）两条路径上都不可执行，本地无法产出红绿证据 | P3 | source | 维护/评审期 | fixed（文档）：README 写明模块测试只能在装配后的宿主跑；本地 registry 缺 `@generated/prisma/client` 的环境约束不变 |
+| R114-14 | newbie-modules | 模块无 README、`authorization/` 为空目录；R112-22 的「README 漂移」已不可复验 | P3 | docs | 读者 | fixed：新增模块 README；删除空目录 `authorization/` |
+| R114-15 | newbie-modules | L4「一次性对象」由调用方自述（`disposable` 布尔、`locator` 自由 JSON），唯一真实约束是 playbook 的 testObjectKind | P3 | source | L4 未启用前不可达 | open（本轮不改：`locator` 的形状由宿主动作端口定义，模块无法校验；补不变量等于发明一份宿主契约，需 ADR 层设计确认/审批流程） |
+| R114-16 | newbie-modules | 骨架 `execute` 在 `collect` 前不校验 run 是否已被停止：停止一个 QUEUED run 后仍会执行一次扫描/破坏性动作，结果随后被 `assertActive` 丢弃 | P2 | live | 持 EvaluationRun:Update 的停止操作者 | open（2026-12-20 修复期间发现；位于 evaluation 骨架，不在本轮 PT 修复面；ADR-087 影响段已记录） |
+
+裁决记录：本轮无 P0/P1（全部 static）；R114-06 建议把 carry-over R112-02 由 P1 降 P2，理由与反证见报告 §6；R114-11 的 SSRF 变体经 runner 侧 `assertInsideSnapshot` 反向证伪后只保留"模块契约缺不变量"的 P3。误报剔除见报告 §7（`_nightwatch-verify` 命名、快照 allowedCidrs、token 出口、`skipVerification` 开关）。
+
+修复记录（2026-12-20，registry `1bd330e3` 之上）：R114-01/02/03/04/05/07/08/09/10/11/12/13/14 已修，新增 ADR-086（L3 能力声明与落点归属）、ADR-087（执行审计与判定只写事实）、ADR-088（每键独立规则集版本）；R114-06 按建议降 P2 且本轮无代码（真闭合需要"PT 只能经自身准入入口发起"的设计），R114-15 与 R114-16 留 open。验证：宿主容器内 `npx tsc --noEmit` 通过、PT 模块与适配器 77 测试全绿、runner 62 测试全绿、两仓 `format:check` 与 PT 域 eslint 通过；判定与执行侧各做过一次"旧实现下测试红"的阴性对照。R112-10/11/20/21 随 R114-09/01/08/07 一并 fixed；R112-01（缺部分唯一索引）与 R112-02 仍 open。

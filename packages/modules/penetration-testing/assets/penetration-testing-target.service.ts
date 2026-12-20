@@ -15,7 +15,6 @@ import {
   buildAssetVerificationFailureUpdate,
   buildAssetVerificationSuccessUpdate,
   parseEvaluationTargetPaths,
-  resolveAssetVerificationStatusForSubmission,
 } from "@modules/evaluation/evaluation-asset-verification";
 
 import {
@@ -27,7 +26,6 @@ import {
   PENETRATION_TESTING_SUBJECT_KIND_WEB_TARGET,
   PENETRATION_TESTING_SUBJECT_TYPE,
   PENETRATION_TESTING_TOKEN_BYTES,
-  PENETRATION_TESTING_VERIFICATION_INTERVAL_DAYS,
   PENETRATION_TESTING_VERIFICATION_METHODS,
   PENETRATION_TESTING_WELL_KNOWN_PATH,
   type PenetrationTestingEnvironment,
@@ -38,7 +36,6 @@ import {
   type PenetrationVerificationAccess,
 } from "../ports/verification.access";
 
-const DAYS_MS = 86_400_000;
 const MAX_DECLARED_PORTS = 64;
 const TARGET_PATH_MAX_LENGTH = 255;
 
@@ -84,15 +81,6 @@ export interface PenetrationTestingTargetMaterial {
   skipVerification: boolean;
 }
 
-export interface PenetrationTestingActiveTarget {
-  subjectId: string;
-  origin: string;
-  label: string;
-  environment: PenetrationTestingEnvironment;
-  ports: number[];
-  targetPaths: Record<string, string>;
-}
-
 export interface PenetrationTestingVerificationCheck {
   subjectId: string;
   origin: string;
@@ -133,13 +121,12 @@ export interface PenetrationTestingVerificationChallenge {
  * Registration is one transaction: the subject and the target material either
  * both exist or neither do. Verification is host-driven: the module mints the
  * token and compares published values through `PenetrationVerificationAccess`,
- * but never performs network I/O itself. Re-verification is lazy because the
- * module registers no scheduler; failures past the policy threshold drop the
- * row to `FAILED` and stop evaluation.
+ * but never performs network I/O itself. Checking is triggered by the operator
+ * (`POST .../verification/check`); the module registers no scheduler and has no
+ * read path that re-verifies as a side effect (ADR-079 D2).
  */
 @Injectable()
 export class PenetrationTestingTargetService {
-  private readonly verificationIntervalMs = PENETRATION_TESTING_VERIFICATION_INTERVAL_DAYS * DAYS_MS;
   private readonly reverifyFailureThreshold = PENETRATION_TESTING_REVERIFY_FAILURE_THRESHOLD;
   private readonly tokenBytes = PENETRATION_TESTING_TOKEN_BYTES;
 
@@ -273,43 +260,6 @@ export class PenetrationTestingTargetService {
     return toVerificationCheck(subjectId, subject.subjectKey, updated);
   }
 
-  /**
-   * The submission gate: active, verified targets, lazily re-verified when the
-   * interval has elapsed. Rows that fail past the threshold are not returned.
-   */
-  async listActiveVerified(): Promise<PenetrationTestingActiveTarget[]> {
-    const rows = await this.prisma.penetrationTestingTarget.findMany({
-      where: { isActive: true, verificationStatus: "VERIFIED" },
-      orderBy: { subjectId: "asc" },
-    });
-    const subjects = rows.length
-      ? await this.prisma.evaluationSubject.findMany({
-          where: { id: { in: rows.map((row) => row.subjectId) } },
-          select: { id: true, subjectKey: true, displayName: true, code: true },
-        })
-      : [];
-    const subjectById = new Map(subjects.map((subject) => [subject.id, subject]));
-
-    const targets: PenetrationTestingActiveTarget[] = [];
-    for (const row of rows) {
-      const subject = subjectById.get(row.subjectId);
-      if (!subject) continue;
-      const status = await resolveAssetVerificationStatusForSubmission(row, this.verificationIntervalMs, () =>
-        this.checkVerification(row.subjectId),
-      );
-      if (status !== "VERIFIED") continue;
-      targets.push({
-        subjectId: row.subjectId,
-        origin: subject.subjectKey,
-        label: subject.displayName,
-        environment: row.environment as PenetrationTestingEnvironment,
-        ports: row.declaredPorts,
-        targetPaths: parseEvaluationTargetPaths(row.targetPaths),
-      });
-    }
-    return targets;
-  }
-
   /** The role → relative-path map the evidence provider resolves targets from. */
   async pathRoles(subjectId: string): Promise<Record<string, string>> {
     const { row } = await this.getTarget(subjectId);
@@ -416,11 +366,6 @@ export class PenetrationTestingTargetService {
       this.prisma.penetrationTestingTarget.deleteMany(scope),
       this.prisma.evaluationSubject.delete({ where: { id: subjectId } }),
     ]);
-  }
-
-  async deactivate(subjectId: string): Promise<void> {
-    await this.getTarget(subjectId);
-    await this.prisma.penetrationTestingTarget.update({ where: { subjectId }, data: { isActive: false } });
   }
 
   /**

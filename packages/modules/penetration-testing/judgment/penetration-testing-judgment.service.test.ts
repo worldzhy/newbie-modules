@@ -148,6 +148,46 @@ describe("PenetrationTestingJudgmentService", () => {
     assert.equal(withoutTarget.findings[0].metadata?.verificationTarget, undefined);
   });
 
+  it("refuses a malformed finding item instead of dropping it", async () => {
+    await assert.rejects(
+      service.judge(input("vulnerability-scan", ["injection", "unclassified"], [findingItem({ engine: "nuclei" })])),
+      /does not match the engine finding contract/,
+    );
+  });
+
+  it("refuses an unknown engine rule when the rule set has no unclassified bucket (ADR-087)", async () => {
+    await assert.rejects(
+      service.judge(
+        input(
+          "exploit-verification",
+          ["confirmed-exploit"],
+          [findingItem({ ...nucleiFinding, engine: "zap", ruleId: "zap-rule", title: "Unmapped" })],
+        ),
+      ),
+      /matches no criterion/,
+    );
+  });
+
+  it("keeps non-finding evidence out of the engine mapping", async () => {
+    const judgment = await service.judge(
+      input(
+        "attack-surface",
+        ["exposed-service"],
+        [
+          {
+            id: "target:material",
+            layer: "target",
+            source: "penetration-testing",
+            summary: "target",
+            observedAt: new Date("2026-11-21T00:00:00.000Z"),
+            payload: { origin: "https://example.com" },
+          },
+        ],
+      ),
+    );
+    assert.deepEqual(judgment.findings, []);
+  });
+
   it("uplifts a confirmed exploit by one severity level (E2)", async () => {
     const judgment = await service.judge(
       input(

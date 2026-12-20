@@ -4,6 +4,7 @@
 日期：2026-12-20
 归属：registry 模块契约；宿主引擎与能力真源见 nightwatch-backend ADR-092
 Supersedes: ADR-082 D2 的 L3 快照形状与 D5 的 L3 就绪语义；ADR-082 D1（执行范围）、D3（每日窗口）、D4（等级能力端口）继续生效
+Superseded by: ADR-086（D4 的 L3 就绪口径与落点归属）、ADR-088（影响段中四个键共用 v2 的部分）；D1–D3、D5 继续生效
 
 ## 背景
 
