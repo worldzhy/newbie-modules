@@ -1,4 +1,11 @@
-import { BadRequestException, Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
 import { isIP } from "node:net";
 import { Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
@@ -8,6 +15,7 @@ import { evaluatePenetrationTestingGate, parseClockMinutes } from "../gate/penet
 import type { PenetrationTestingGateDecision } from "../gate/penetration-testing-gate";
 import {
   findPlaybook,
+  PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING,
   PENETRATION_TESTING_LEVELS,
   type PenetrationTestingLevel,
 } from "../penetration-testing.constants";
@@ -77,6 +85,12 @@ type FindingRow = {
  * object — is supplied by the caller and validated here, then frozen into the
  * run snapshot. Readiness answers "could this level dispatch right now"; it
  * never claims a level is ready because of a value the caller must still pick.
+ *
+ * Every gate here runs twice (ADR-090): at admission, so a dispatch is answered
+ * with 400/409 on the request path, and again at execution, because admission is
+ * not a precondition a run row carries — any caller of the skeleton can open one
+ * for this subject kind, and the gates that read other rows (the cross-level
+ * mutex, the L4 cleanup recovery) are exactly the ones a bypassed entry skips.
  */
 @Injectable()
 export class PenetrationTestingConfigurationService {
@@ -133,7 +147,8 @@ export class PenetrationTestingConfigurationService {
 
   /**
    * The single run admission point: read the scope, validate the caller's level
-   * inputs against it, and freeze both into the run's immutable snapshot.
+   * inputs against it, refuse a run that would collide with an active one, and
+   * freeze both into the run's immutable snapshot.
    */
   async requireForRun(
     subjectId: string,
@@ -160,34 +175,91 @@ export class PenetrationTestingConfigurationService {
     if (!decision.ok) {
       throw new BadRequestException(`${level} cannot start a run: ${formatIssue(decision)}`);
     }
+    await this.assertNoConflictingActiveRun(subjectId, level);
     return { configurationId: scope.id, snapshot };
   }
 
   /**
-   * Revalidate a run's frozen inputs at execution time without reading the
-   * current scope or the finding row: admission proved the finding's origin and
-   * class match, and the snapshot is what runs (ADR-085 D5). Cleanup recovery is
-   * not re-checked either — it gates new runs, and this run was already admitted.
+   * Revalidate a run's frozen inputs at execution time: the values stay the ones
+   * admission froze (ADR-085 D5 — the finding row is not read again, so resolving
+   * or deleting it cannot veto a run), while the gates that read other rows are
+   * re-checked here (ADR-090): the cross-level mutex, with this run's own
+   * `auditId` excluded, and the L4 cleanup recovery.
+   *
+   * The recovery gate compares against the scope's last save, so that one
+   * timestamp is read here — a run admitted against another entry must not act on
+   * unfinished state, and an operator who saved the scope after a failed cleanup
+   * must still be able to dispatch.
    */
   async assertSnapshotForExecution(
     subjectId: string,
     level: PenetrationTestingLevel,
     configurationId: string,
     value: unknown,
+    auditId: string,
   ): Promise<PenetrationTestingConfigurationSnapshot> {
     requireLevel(level);
     const snapshot = normalizeConfigurationSnapshot(level, value);
+    await this.assertNoConflictingActiveRun(subjectId, level, auditId);
+
+    const saved = await this.prisma.penetrationTestingConfiguration.findUnique({
+      where: { id: configurationId },
+      select: { subjectId: true, updatedAt: true },
+    });
+    if (!saved || saved.subjectId !== subjectId) {
+      throw new BadRequestException(
+        `Execution scope ${configurationId} no longer exists for target ${subjectId}; the run cannot proceed.`,
+      );
+    }
+
     const decision = await this.evaluate(
       subjectId,
       level,
-      { id: configurationId, subjectId, allowedCidrs: snapshot.allowedCidrs, updatedAt: new Date(0) },
+      { id: configurationId, subjectId, allowedCidrs: snapshot.allowedCidrs, updatedAt: saved.updatedAt },
       snapshot,
-      { checkCleanupRecovery: false, finding: null, findingProvedAtAdmission: true },
+      { finding: null, findingProvedAtAdmission: true },
     );
     if (!decision.ok) {
       throw new BadRequestException(`Run configuration is no longer executable: ${formatIssue(decision)}`);
     }
     return snapshot;
+  }
+
+  /**
+   * The cross-level mutex: active testing is exclusive per target. L4 requires
+   * every other run to be finished, and no lower level may start while L4 is
+   * active — the one invariant the per-version index cannot express, since two
+   * levels are two versions.
+   *
+   * `auditId` names the run asking, so the execution path can exclude the row it
+   * is executing; admission passes nothing because its row does not exist yet.
+   */
+  private async assertNoConflictingActiveRun(
+    subjectId: string,
+    level: PenetrationTestingLevel,
+    auditId?: string,
+  ): Promise<void> {
+    const standardKeys = await this.activeStandardKeys(subjectId, auditId);
+    const conflict =
+      level === "L4" ? standardKeys.length > 0 : standardKeys.includes(PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING);
+    if (conflict) {
+      throw new ConflictException(`Penetration-testing run refused: ACTIVE_RUN_CONFLICT (${standardKeys.join(", ")})`);
+    }
+  }
+
+  /** The standardKeys of the subject's active runs, minus the one asking. */
+  private async activeStandardKeys(subjectId: string, excludeAuditId?: string): Promise<string[]> {
+    const active = await this.prisma.evaluationRun.findMany({
+      where: { subjectId, status: { in: ["QUEUED", "RUNNING"] } },
+      select: { ruleSetVersionId: true, judgmentConfig: true },
+    });
+    const others = excludeAuditId ? active.filter((run) => readAuditId(run.judgmentConfig) !== excludeAuditId) : active;
+    if (others.length === 0) return [];
+    const versions = await this.prisma.evaluationRuleSetVersion.findMany({
+      where: { id: { in: others.map((run) => run.ruleSetVersionId) } },
+      select: { standardKey: true },
+    });
+    return [...new Set(versions.map((version) => version.standardKey))];
   }
 
   private async evaluate(
@@ -196,13 +268,11 @@ export class PenetrationTestingConfigurationService {
     scope: PenetrationTestingScope | null,
     snapshot: PenetrationTestingConfigurationSnapshot | null,
     options: {
-      checkCleanupRecovery?: boolean;
       scopeOnly?: boolean;
       finding?: FindingRow | null;
       findingProvedAtAdmission?: boolean;
     } = {},
   ): Promise<PenetrationTestingGateDecision> {
-    const checkCleanupRecovery = options.checkCleanupRecovery ?? true;
     const [target, subject] = await Promise.all([
       this.prisma.penetrationTestingTarget.findUnique({
         where: { subjectId },
@@ -229,8 +299,7 @@ export class PenetrationTestingConfigurationService {
       level === "L4" && playbook && snapshot?.testObjectId
         ? await this.testObjects.findUsable(snapshot.testObjectId, subjectId, playbook.testObjectKind, new Date())
         : null;
-    const l4RecoveryPendingAt =
-      checkCleanupRecovery && level === "L4" ? await this.l4RecoveryPendingAt(subjectId) : null;
+    const l4RecoveryPendingAt = level === "L4" ? await this.l4RecoveryPendingAt(subjectId) : null;
 
     return evaluatePenetrationTestingGate({
       subjectId,
@@ -467,6 +536,16 @@ function requireLevel(value: string): void {
       `Level '${value}' is not supported; expected ${PENETRATION_TESTING_LEVELS.join(", ")}.`,
     );
   }
+}
+
+/**
+ * The auditId a run row carries (ADR-087): the identity of one execution, so the
+ * execution-time mutex can tell "another run" from "the run asking".
+ */
+function readAuditId(judgmentConfig: Prisma.JsonValue): string | null {
+  if (!isRecord(judgmentConfig)) return null;
+  const auditId = judgmentConfig.auditId;
+  return typeof auditId === "string" ? auditId : null;
 }
 
 function formatIssue(decision: PenetrationTestingGateDecision): string {

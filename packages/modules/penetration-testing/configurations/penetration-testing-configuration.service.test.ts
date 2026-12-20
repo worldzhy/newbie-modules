@@ -29,6 +29,9 @@ function harness(
     window?: unknown;
     finding?: Record<string, unknown> | null;
     l4RecoveryPending?: { startedAt: Date; finishedAt: Date | null } | null;
+    activeRuns?: { ruleSetVersionId: string; standardKey: string; auditId?: string }[];
+    /** False makes the referenced L4 test object unusable. */
+    testObject?: boolean;
   } = {},
 ) {
   const rows = [...(options.rows ?? [row()])];
@@ -38,8 +41,9 @@ function harness(
   let l4Queries = 0;
   const prisma = {
     penetrationTestingConfiguration: {
-      findUnique: async ({ where }: { where: { subjectId: string } }) => {
+      findUnique: async ({ where }: { where: { subjectId?: string; id?: string } }) => {
         scopeReads += 1;
+        if (where.id !== undefined) return rows.find((candidate) => candidate.id === where.id) ?? null;
         return rows.find((candidate) => candidate.subjectId === where.subjectId) ?? null;
       },
       upsert: async ({ create, update }: { create: Record<string, unknown>; update: Record<string, unknown> }) => {
@@ -83,8 +87,21 @@ function harness(
         return options.l4RecoveryPending ?? null;
       },
     },
+    evaluationRun: {
+      findMany: async () =>
+        (options.activeRuns ?? []).map((active) => ({
+          ruleSetVersionId: active.ruleSetVersionId,
+          judgmentConfig: active.auditId ? { auditId: active.auditId } : null,
+        })),
+    },
+    evaluationRuleSetVersion: {
+      findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
+        (options.activeRuns ?? [])
+          .filter((active) => where.id.in.includes(active.ruleSetVersionId))
+          .map((active) => ({ standardKey: active.standardKey })),
+    },
   };
-  const testObjects = { findUsable: async () => null };
+  const testObjects = { findUsable: async (id: string) => (options.testObject === false ? null : ({ id } as never)) };
   const runner = {
     levels: () => (options.levels ?? ["L1", "L4"]) as never,
     attackClasses: () =>
@@ -221,23 +238,47 @@ describe("penetration-testing execution scope", () => {
     await assert.rejects(service.requireForRun("subject-1", "L1", {}), /CONFIGURATION_MISSING/);
   });
 
-  it("validates an execution snapshot without reading the current scope", async () => {
+  it("validates the frozen snapshot and reads the scope only for its save time", async () => {
     const { service, scopeReads } = harness({ levels: ["L1"] });
-    const snapshot = await service.assertSnapshotForExecution("subject-1", "L1", "configuration-1", {
-      allowedCidrs: ["93.184.216.0/24"],
-    });
+    const snapshot = await service.assertSnapshotForExecution(
+      "subject-1",
+      "L1",
+      "configuration-1",
+      { allowedCidrs: ["93.184.216.0/24"] },
+      "audit-1",
+    );
     assert.deepEqual(snapshot, { allowedCidrs: ["93.184.216.0/24"] });
-    assert.equal(scopeReads(), 0);
+    assert.equal(scopeReads(), 1, "the saved values are not re-read; only its updatedAt is");
+  });
+
+  it("refuses execution once the run's execution scope is gone", async () => {
+    const { service } = harness({ rows: [] });
+    await assert.rejects(
+      service.assertSnapshotForExecution(
+        "subject-1",
+        "L1",
+        "configuration-1",
+        { allowedCidrs: ["93.184.216.0/24"] },
+        "audit-1",
+      ),
+      /no longer exists for target subject-1/,
+    );
   });
 
   it("revalidates a frozen L3 snapshot and keeps the location off other levels", async () => {
     const { service, findingReads } = harness({ levels: ["L1", "L3"] });
-    const snapshot = await service.assertSnapshotForExecution("subject-1", "L3", "configuration-1", {
-      allowedCidrs: ["93.184.216.0/24"],
-      findingId: "finding-1",
-      attackClass: "sql-injection",
-      findingLocation: { url: "https://example.com/login?q=" },
-    });
+    const snapshot = await service.assertSnapshotForExecution(
+      "subject-1",
+      "L3",
+      "configuration-1",
+      {
+        allowedCidrs: ["93.184.216.0/24"],
+        findingId: "finding-1",
+        attackClass: "sql-injection",
+        findingLocation: { url: "https://example.com/login?q=" },
+      },
+      "audit-1",
+    );
     assert.deepEqual(snapshot.findingLocation, { url: "https://example.com/login?q=" });
     // The frozen snapshot is the fact; execution never re-reads the finding row (ADR-085 D5).
     assert.equal(findingReads(), 0);
@@ -290,5 +331,82 @@ describe("penetration-testing execution scope", () => {
     assert.throws(() => normalizeCidrs(["example.com"]), /not a valid IPv4 or IPv6 CIDR/);
     assert.throws(() => normalizeCidrs(["10.0.0.0/33"]), /prefix of 0-32/);
     assert.deepEqual(normalizeConfigurationSnapshot("L1", { allowedCidrs: [] }), { allowedCidrs: [] });
+  });
+});
+
+// --- cross-level mutex and execution-time enforcement (ADR-090) -------------
+
+const L4_WINDOW = { startTime: "00:00", endTime: "23:59", timezone: "UTC" };
+const L4_INPUTS = { playbookId: "sqli-write-proof", testObjectId: "object-1" };
+
+describe("penetration-testing active-run mutex", () => {
+  it("refuses a lower level while L4 is active", async () => {
+    const { service } = harness({
+      levels: ["L1", "L3"],
+      activeRuns: [{ ruleSetVersionId: "version-l4", standardKey: "destructive-testing" }],
+    });
+    await assert.rejects(
+      service.requireForRun("subject-1", "L3", { findingId: "finding-1", attackClass: "sql-injection" }),
+      /ACTIVE_RUN_CONFLICT \(destructive-testing\)/,
+    );
+  });
+
+  it("refuses L4 while any other run is active", async () => {
+    const { service } = harness({
+      rows: [row({ maintenanceWindow: L4_WINDOW })],
+      levels: ["L4"],
+      activeRuns: [{ ruleSetVersionId: "version-l1", standardKey: "attack-surface" }],
+    });
+    await assert.rejects(service.requireForRun("subject-1", "L4", L4_INPUTS), /ACTIVE_RUN_CONFLICT \(attack-surface\)/);
+  });
+
+  it("admits again once no other run is active", async () => {
+    const { service } = harness({ rows: [row({ maintenanceWindow: L4_WINDOW })], levels: ["L4"] });
+    const admitted = await service.requireForRun("subject-1", "L4", L4_INPUTS);
+    assert.equal(admitted.configurationId, "configuration-1");
+  });
+
+  it("re-checks the mutex at execution and ignores the run asking", async () => {
+    const frozen = { allowedCidrs: ["93.184.216.0/24"] };
+    const self = harness({
+      levels: ["L1"],
+      activeRuns: [{ ruleSetVersionId: "version-l1", standardKey: "attack-surface", auditId: "audit-1" }],
+    });
+    assert.deepEqual(
+      await self.service.assertSnapshotForExecution("subject-1", "L1", "configuration-1", frozen, "audit-1"),
+      frozen,
+    );
+
+    const other = harness({
+      levels: ["L1"],
+      activeRuns: [{ ruleSetVersionId: "version-l4", standardKey: "destructive-testing", auditId: "audit-2" }],
+    });
+    await assert.rejects(
+      other.service.assertSnapshotForExecution("subject-1", "L1", "configuration-1", frozen, "audit-1"),
+      /ACTIVE_RUN_CONFLICT \(destructive-testing\)/,
+    );
+  });
+
+  it("re-checks L4 cleanup recovery at execution", async () => {
+    const pending = { startedAt: new Date(now.getTime() + 60_000), finishedAt: null };
+    const { service } = harness({
+      rows: [row({ maintenanceWindow: L4_WINDOW })],
+      levels: ["L4"],
+      l4RecoveryPending: pending,
+    });
+    await assert.rejects(
+      service.assertSnapshotForExecution(
+        "subject-1",
+        "L4",
+        "configuration-1",
+        {
+          allowedCidrs: ["93.184.216.0/24"],
+          maintenanceWindow: L4_WINDOW,
+          ...L4_INPUTS,
+        },
+        "audit-1",
+      ),
+      /L4_CLEANUP_PENDING_RECOVERY/,
+    );
   });
 });

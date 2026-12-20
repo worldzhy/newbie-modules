@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { ConflictException } from "@nestjs/common";
 import { describe, it } from "node:test";
 
 import { PenetrationTestingRunService } from "./penetration-testing-run.service";
 
-function harness(activeStandardKeys: string[] = [], runStatus = "SUCCEEDED") {
+function harness(conflict = false, runStatus = "SUCCEEDED") {
   const opened: Record<string, unknown>[] = [];
   const cancelled: string[] = [];
   const runner = {
@@ -12,19 +13,6 @@ function harness(activeStandardKeys: string[] = [], runStatus = "SUCCEEDED") {
       return { id: "run-1" };
     },
     execute: async () => undefined,
-  };
-  const prisma = {
-    evaluationRun: {
-      findMany: async () => activeStandardKeys.map((_, index) => ({ ruleSetVersionId: `version-${index}` })),
-    },
-    evaluationRuleSetVersion: {
-      findMany: async () => activeStandardKeys.map((standardKey) => ({ standardKey })),
-    },
-    penetrationTestingExecution: {
-      updateMany: async () => {
-        throw new Error("stopRun must not rewrite the execution audit row");
-      },
-    },
   };
   const admitted = {
     configurationId: "configuration-1",
@@ -35,7 +23,12 @@ function harness(activeStandardKeys: string[] = [], runStatus = "SUCCEEDED") {
     },
   };
   const configurations = {
-    requireForRun: async (_subjectId: string, _level: string, _inputs: Record<string, unknown>) => admitted,
+    requireForRun: async (_subjectId: string, _level: string, _inputs: Record<string, unknown>) => {
+      if (conflict) {
+        throw new ConflictException("Penetration-testing run refused: ACTIVE_RUN_CONFLICT (destructive-testing)");
+      }
+      return admitted;
+    },
   };
   const runs = {
     findById: async () => ({
@@ -61,7 +54,6 @@ function harness(activeStandardKeys: string[] = [], runStatus = "SUCCEEDED") {
   const criteria = { getVersion: async () => ({ standardKey: "exploit-verification", version: "v1" }) };
   const service = new PenetrationTestingRunService(
     runner as never,
-    prisma as never,
     configurations as never,
     runs as never,
     criteria as never,
@@ -110,20 +102,26 @@ describe("penetration-testing run snapshots", () => {
   });
 
   it("refuses a scan while an L4 run is active", async () => {
-    const { service, opened } = harness(["destructive-testing"]);
+    const { service, opened } = harness(true);
     await assert.rejects(service.startRun({ subjectId: "subject-1", level: "L3" }), /ACTIVE_RUN_CONFLICT/);
     assert.equal(opened.length, 0);
   });
 
+  it("opens no run when the gate refuses the dispatch", async () => {
+    const { service, opened } = harness(true);
+    await assert.rejects(service.startRun({ subjectId: "subject-1", level: "L1" }), /ACTIVE_RUN_CONFLICT/);
+    assert.equal(opened.length, 0);
+  });
+
   it("stops a running run without rewriting the execution audit row (ADR-087)", async () => {
-    const { service, cancelled } = harness([], "RUNNING");
+    const { service, cancelled } = harness(false, "RUNNING");
     const result = await service.stopRun("run-1", "operator-1", "maintenance");
     assert.deepEqual(result, { runId: "run-1", status: "CANCELLED" });
     assert.deepEqual(cancelled, ["run-1"]);
   });
 
   it("leaves a terminal run alone", async () => {
-    const { service, cancelled } = harness([], "SUCCEEDED");
+    const { service, cancelled } = harness(false, "SUCCEEDED");
     assert.deepEqual(await service.stopRun("run-1", "operator-1"), { runId: "run-1", status: "SUCCEEDED" });
     assert.deepEqual(cancelled, []);
   });

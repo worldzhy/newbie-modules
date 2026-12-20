@@ -97,6 +97,7 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
       level,
       configurationId,
       runConfig?.configurationSnapshot,
+      auditId,
     );
 
     const target: PenetrationTestingTargetDescriptor = {
