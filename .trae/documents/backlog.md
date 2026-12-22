@@ -4,9 +4,15 @@ Unfinished engineering tasks. Completed items are deleted (git history is the ar
 
 来源标记：`[安全评审 round2 2026-10-30]` 指 devbie 仓 `.trae/documents/reviews/expert-review-2026-10-30-round2.md`（已入库）。
 
+## 当前状态（2026-12-22 关闭式审计）
+
+- **已关闭**：L3 落点与来源校验（ADR-085 已落地）、告警域拆分（ADR-065 已实施，`alert-center` 独立成模块）、severity 契约（`defaultSeverity` 已删除、`notify()` 必传 severity）。
+- **等条件**：message-tracker 重构、feature 模块 AWS 资源标准（两者都需先拍板出 ADR）、微信服务端校验（等消费端）。
+- **P3 文档/读模型**：ADR-091 授权前提补段、Copilot 读模型与卡片恢复、三条 web-monitor 测试缺口。
+
 ## 待办补充（2026-12-20，penetration-testing L3 输入与来源校验）
 
-- [ ] **L3 的可验证落点与 finding 来源校验**：现行门控只校验 `findingId` 在本 subject 存在、`attackClass` 属于 playbook 类别，不校验 finding 的 `standardKey`/`criterionKey`（L1 的 `technology-disclosure` 可配 `sql-injection` 通过），`configuration` 快照也没有 URL/参数，runner 无法验证具体对象。ADR-085（已采纳 2026-12-20）定义：引擎 finding 新增 `verificationTarget`、判定映射写入 `EvaluationFinding.metadata`、快照新增 `findingLocation`、新增 L2 criterion `unrestricted-upload`（规则集 v1 → v2）、`criterionKey → attackClass` 固定映射表，并新增 `L3_FINDING_NOT_VERIFIABLE` / `L3_ATTACK_CLASS_MISMATCH` 两个 issue。落地范围 `penetration-testing.constants.ts`、`criteria` 种子、`judgment`（RULE_TABLE 与 metadata 映射）、`configurations`（解析与冻结）、`gate` 与对应单测；宿主侧实现见 nightwatch-backend ADR-092。
+- [x] **L3 的可验证落点与 finding 来源校验** — **done（2026-12-22 审计）**：ADR-085 已落地——门控校验 finding 的 `standardKey`/`criterionKey → attackClass` 固定映射（`L3_ATTACK_CLASS_MISMATCH`）、快照冻结 `findingLocation`（含 URL/参数，缺则 `L3_FINDING_NOT_VERIFIABLE`）、引擎 finding 带 `verificationTarget`、规则集 v1 → v2 新增 `unrestricted-upload`；宿主侧已重装并运行（L3 运行期取证另记在 nightwatch-backend backlog）。
 
 ## P0（未修复）
 
@@ -20,8 +26,8 @@ Unfinished engineering tasks. Completed items are deleted (git history is the ar
 
 - [ ] `[2026-11-05 设计讨论，未拍板]` **message-tracker 重构方向（挂起，待后续讨论拍板）**：现状为 NestJS 模块 + 完整 SST serverless app 混装（`packages/modules/message-tracker/sst/`，Lambda 裸 SQL 直写宿主库、独立 DB_* 配置，registry 根与 `sst/` 各一份 package-lock + 99 条告警均出于此），装配后不可用。已讨论的候选方向：A. worker 折进 backend 进程（发送复用 aws-ses/aws-sms，异步复用 queue 模块，SES/SMS → SNS HTTPS 验签回调写 Prisma；删除 sst/、infrastructure/cloudformation、MESSAGE_TRACKER_SQS_*）；B. 保留 Lambda 但升级为独立 service 产物 + 强制回调宿主 API 写库。关键判据：消息量是否需要独立于 API 扩缩容。附：manifest 当前 `layer: "capability"`，按 2026-11-05 用户定位应为 `feature`，落地时一并订正。配套框架契约见 devbie backlog 同日期条目。
 - [ ] `[R19-08 观察项 2026-11-06]` **js-error-first-seen 每指纹一个 Redis key**：key 形态 `web-monitor:alert-state:<appKey>:js-error-first-seen:<fingerprint>`，指纹基数随错误种类增长，TTL 2h 自然过期。当前规模无风险；高基数应用下的 key 数量与内存占用应在后续"阈值配置化"ADR 中一并审视（届时可评估指纹分桶/采样）。
-- [ ] `[2026-11-14 ADR-065 已采纳，待实施]` **告警域独立成模块并迁出通知 schema**：现状 `notify()` 无条件 `upsertAlert`（`notification-center.service.ts` 第 268 行），告警表住在通知 schema 里；宿主 13 处 `notify()` 调用点只有 4 处在做生命周期，其余 9 处纯事件各留一行永不结束的 `firing` 告警。方向已定为「告警独立产生、告警是通知的调用方、通知是支持多类消息的通用通道」，方案见 `decisions/ADR-065-split-alert-domain-from-notification.md`：新建 `alert-center` 模块持有 `Alert` / `AlertSource` 表（提醒节奏 + 按来源暂停取代静默），通知侧删除 `NotificationAlert`、`NotificationSilence` 与 `alertId` 外键，改用 `sourceType`/`sourceRef` 字符串、声明增加 `kind`，两域通过宿主绑定的端口调用。**下一步**：按 ADR §迁移阶段 P0-P3 实施。同时把 `NotificationDeliveryRule.condition` 的 `phase` 改名 `state`，存量 `{"phase":"firing"}` / `"recovered"` 改写为 `{"state":"firing"}` / `"resolved"`；全链路只保留 `firing | resolved` 一组值。R39-11 依赖本项先落地。四项待定决策已拍板（2026-11-14）：`AlertSource` 取代码注册制（表只存节奏覆盖与暂停）、severity 在 `raise`/`notify` 入口强校验且不设 `unknown-severity` 兜底、`labels` 不参与告警列表筛选、跨来源告警不合并。
-- [ ] `[2026-11-14 severity 契约，待实施]` **移除 per-key 默认严重度兜底**：`NotificationDeclaration` 与 `notification-settings-card.tsx` 的 `defaultSeverity` 允许通知域替调用方定义严重度，与 ADR-062「severity 契约」冲突。改为 `notify()` 必传 severity、缺省抛错；前端删除「默认严重度」下拉；词表固定 `critical|high|medium|low|info`，词表外的值在入口抛错，不设 `unknown-severity` 兜底（生产按空库处理，无存量数据）。
+- [x] `[2026-11-14 ADR-065 已采纳，待实施]` **告警域独立成模块并迁出通知 schema** — **done（2026-12-22 审计）**：`packages/modules/alert-center` 已独立成模块（controller / service / dto / constants 与测试齐备）；`notification-center` 内已无 `NotificationAlert` / `NotificationSilence`，投递规则按 ADR-065 §6 以 `state`（`firing` / `resolved`）判定，`notify()` 每次投递写审计 attempt。
+- [x] `[2026-11-14 severity 契约，待实施]` **移除 per-key 默认严重度兜底** — **done（2026-12-22 审计）**：registry 内已无 `defaultSeverity`；`notify()` 对缺失或未知 severity 直接 `BadRequestException`（「A missing or unknown value is a caller defect; falling back to a default would let the notification domain define severity again」），词表固定 `critical|high|medium|low|info`。
 - [ ] `[2026-11-05 设计讨论，未拍板]` **feature 模块 AWS 资源统一标准（挂起，待后续讨论拍板）**：拟在 manifest 增加 `infrastructure` 字段（CFN 模板路径、参数、outputs、账号级 prerequisites 只检查不创建），模板随模块同仓存放；已拍板的边界：不为此单开新仓库，Lambda/ECS 等外部运行时不进模块（另立 service 产物）。runner 与部署链契约见 devbie backlog 同日期条目。落地前先出 ADR（本仓写 manifest 契约）。
 
 - [ ] `[安全评审 round2 #6]` **（暂不做，待有微信消费端再启动）** account 微信登录无服务端校验：`packages/modules/account/auth/wechat/auth.service.ts` L17-38，`phone`/`openId` 取自请求体，无 code2session/getPhoneNumber 服务端校验；且漏 `UserStatus.INACTIVE` 检查。修复方案（恢复时按此执行）：改收 `code` 服务端换 openId、服务端解密手机号，补 INACTIVE 拒绝。决策：2026-10-31 用户明确在出现首个微信消费端之前不做；风险留痕——若届时已有调用方接入而未修复，属高危未修复项。
