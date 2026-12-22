@@ -57,6 +57,8 @@ const BASE_COVERAGE: EvaluationCoverageStats = {
   unconsumed: { total: 0 },
 };
 
+const MANIFEST_IDS = new Set(EVIDENCE.map((item) => item.id));
+
 describe("manifest content hash (ADR-020 D5.1)", () => {
   it("hashes equal content to the same value regardless of key order", () => {
     const a = [{ id: "e1", layer: "fact", source: "lockfile", summary: "x", observedAt: "2026-10-01T00:00:00.000Z" }];
@@ -185,6 +187,50 @@ describe("coverage composition (ADR-020 D5.2)", () => {
     const problems = validateCoverageStats(stats, new Set(EVIDENCE.map((item) => item.id)));
 
     assert.ok(problems.some((problem) => problem.includes("ghost") && problem.includes("not in the manifest")));
+  });
+
+  it("rejects an evaluated count that names no examined items", () => {
+    // A judgment has no aggregated form (ADR-054's aggregation belongs to host
+    // cut-offs), so a bare count hides which material was judged — and it also
+    // skips the manifest attribution check entirely.
+    const silent = { ...BASE_COVERAGE, evaluated: { total: 2, bySource: { lockfile: 2 } } };
+    const problems = validateCoverageStats(silent, MANIFEST_IDS);
+
+    assert.ok(problems.some((problem) => problem.includes("must list the examined item ids")));
+  });
+
+  it("rejects an evaluated item list that disagrees with its total", () => {
+    const mismatched = {
+      ...BASE_COVERAGE,
+      evaluated: { total: 3, bySource: { lockfile: 3 }, items: ["e1", "e2"] },
+      unconsumed: { total: 1, bySource: { document: 1 }, items: ["e3"] },
+    };
+    const problems = validateCoverageStats(mismatched, MANIFEST_IDS);
+
+    assert.ok(problems.some((problem) => problem.includes("lists 2 ids but total is 3")));
+  });
+
+  it("rejects material counted as both evaluated and skipped", () => {
+    const doubled = {
+      ...BASE_COVERAGE,
+      evaluated: { total: 1, bySource: { lockfile: 1 }, items: ["e1"] },
+      skipped: { total: 1, note: "budget", items: ["e1"] },
+      unconsumed: { total: 2, bySource: { lockfile: 1, document: 1 }, items: ["e2", "e3"] },
+    };
+    const problems = validateCoverageStats(doubled, MANIFEST_IDS);
+
+    assert.ok(problems.some((problem) => problem.includes("e1") && problem.includes("also evaluated")));
+  });
+
+  it("rejects an unconsumed bucket that is not the manifest remainder", () => {
+    const invented = {
+      ...BASE_COVERAGE,
+      evaluated: { total: 1, bySource: { lockfile: 1 }, items: ["e1"] },
+      unconsumed: { total: 0 },
+    };
+    const problems = validateCoverageStats(invented, MANIFEST_IDS);
+
+    assert.ok(problems.some((problem) => problem.includes("coverageStats.unconsumed")));
   });
 
   it("rejects an unexplained declared-unlinked gap and inconsistent source counts", () => {

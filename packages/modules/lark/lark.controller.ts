@@ -4,9 +4,21 @@ import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from "@nestjs/swagg
 import { PermissionAction } from "@generated/prisma/client";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
 import { LarkService } from "./lark.service";
-import { GetChatHistoryRequestDto, LarkWebhookDto, SendTextDto } from "./lark.dto";
+import { LarkChatHistoryDto, LarkSendTextDto, LarkWebhookDto } from "./lark.dto";
 import { NoGuard } from "@modules/security/authentication/public/public.decorator";
 
+/**
+ * Outbound admin surface.
+ *
+ * Authorization is platform-scoped, not per app: the caller holds
+ * `LarkMessage:List` / `LarkMessage:Create` and may name any app registered in
+ * this deployment. There is deliberately no per-account grant — chat accounts
+ * are platform-level, and the platform's role model gives its operator role the
+ * whole platform surface (ADR-043), so a narrower grant would claim a boundary
+ * the host does not model. What *is* enforced: `appId` must name a registered
+ * app (unknown ids answer 404 through `LarkService.getClient`), and history
+ * reads are limited to chats the bot has actually joined.
+ */
 @ApiTags("Lark")
 @Controller("lark")
 export class LarkController {
@@ -18,8 +30,8 @@ export class LarkController {
   @ApiBearerAuth()
   @ApiResponse({ type: Object })
   @UseGuards(AuthGuard("jwt"))
-  async getChatHistory(@Query() dto: GetChatHistoryRequestDto) {
-    return await this.larkService.getChatHistory(dto);
+  async getChatHistory(@Query() dto: LarkChatHistoryDto) {
+    return await this.larkService.getClient(dto.appId).getChatHistory(dto);
   }
 
   @Post("send-text")
@@ -28,15 +40,16 @@ export class LarkController {
   @ApiBearerAuth()
   @ApiResponse({ type: Object })
   @UseGuards(AuthGuard("jwt"))
-  async sendText(@Body() dto: SendTextDto) {
-    return await this.larkService.sendText(dto);
+  async sendText(@Body() dto: LarkSendTextDto) {
+    return await this.larkService.getClient(dto.appId).sendText(dto);
   }
 
   /**
    * Lark pushes message events to this callback. There is no human user
    * session to attach a JWT to; Lark is the caller and authenticates itself
    * via the Verification Token carried in every plain callback (and via the
-   * encrypt key for encrypted callbacks) — see LarkService.handleWebhook.
+   * encrypt key for encrypted callbacks) — see LarkService.handleWebhook,
+   * which also resolves which configured app the callback belongs to.
    * @NoGuard() opens the endpoint so the global default JWT guard does not
    * reject these callbacks with 401.
    */

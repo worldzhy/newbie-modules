@@ -496,18 +496,18 @@ carry-over 复验：R50-01（definitions 与 producer alertKey 无绑定）仍 o
 
 | ID | 仓 | 标题 | severity | 暴露面 | 可达性 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| R112-01 | newbie-modules + nightwatch-backend | evaluation 并发不变量无数据库约束：消费仓迁移不存在部分唯一索引 `EvaluationRun_one_active_per_subject_version`（只活在注释与测试 fake 里），`startRun` 的 409 防线与 `isUniqueViolation` 均为死路径 | P1 | live | 任一可触发 run 的登录用户 | open |
-| R112-02 | newbie-modules + nightwatch-backend | PT 门禁可被 `POST /security-evaluation/runs` 绕过：任意 subjectId + ruleSetVersionId + judgmentConfig 可注入 PT 快照，跳过 `requireForRun`、L4 清理失败暂停与跨级互斥 | P1 | live | 持 `EvaluationRun.Create`（MEMBER 继承）；不构成提权 | open（反驳轮建议 P2，主会话裁决维持 P1） |
-| R112-03 | newbie-modules | INTEL 零实体/零候选返回空判定，run SUCCEEDED 且关闭该 subject 全部 threat-intel OPEN finding（R31-01 同类 fail-open，剩空集分支） | P2 | live | 持 `EvaluationRun.Create` 手动触发 | open |
-| R112-04 | newbie-modules | OSV querybatch 不校验 results 长度，缺项包被当作无漏洞，coverage 仍声称已判定 | P2 | live | 被动 | open |
-| R112-05 | newbie-modules | knowledge 抓取无响应体上限；RSS 正则对未闭合 `<item>` 二次方回溯（400KB 实测 7.1s，API 进程事件循环阻塞） | P2 | live | 被动（daily intel job） | open |
-| R112-06 | newbie-modules + nightwatch-backend | `markCancelled` 后 runner catch 无差别广播 FAILED：行是 CANCELLED、事件与 PT 告警是“运行失败” | P2 | live | PT 停止操作者 | open |
-| R112-07 | newbie-modules | `lastSeenAt` 非单调 + CAS 失败后无守卫 updateMany，可让同 standardKey 双版本并发时被另一 run 观测的 finding 被解析为 RESOLVED | P2 | live | 双版本并发 | open |
-| R112-08 | newbie-modules | coverage 校验可绕过：evaluated 省略 items 即跳过 manifest 归属校验；skipped.items 不校验归属；同一 id 可同计两桶（探针返回 `[]`） | P2 | source | 直接调用 `createResult` 的 feature 代码 | open |
-| R112-09 | nightwatch-backend + newbie-modules | web-origin 重验只剩读模型副作用：项目读请求触发外部 I/O 与写库（GET 有副作用），ADR-079 后无周期触发 | P2 | live | 任一项目读路径 | open |
-| R112-10 | newbie-modules | ADR-079 删 weekly 派发后 PT 惰性重验与 deactivate 无消费方，`VERIFIED` 目标不再过期 | P2 | live/source | 无人调用即永不重验 | open |
-| R112-11 | newbie-modules | L4 执行审计以占位 `outcome=FAILED` 建行，runner 超时/崩溃时清理门禁读不到 `CLEANUP_FAILED`，下次 L4 直接放行 | P2 | live | L4 触发者（时序） | open |
-| R112-12 | nightwatch-backend | ADR-079 要求删除的两个 JobSchedule 行只有 spec 散文，无迁移/脚本；缺 handler 的启用行持续写 failed JobRun | P2 | ops/source | 部署期 | open |
+| R112-01 | newbie-modules + nightwatch-backend | evaluation 并发不变量无数据库约束：消费仓迁移不存在部分唯一索引 `EvaluationRun_one_active_per_subject_version`（只活在注释与测试 fake 里），`startRun` 的 409 防线与 `isUniqueViolation` 均为死路径 | P1 | live | 任一可触发 run 的登录用户 | fixed：宿主新增 raw-SQL 迁移 `20261221090000_evaluation_run_single_active`（先收敛竞态产生的重复活跃行——保留最早一行、其余置 FAILED 并写明原因，再建部分唯一索引），本地 `migrate deploy` 已应用；回滚事务内实测第二条活跃行被拒（`duplicate key ... EvaluationRun_one_active_per_subject_version`）、终态行释放名额、重复行收敛后索引可建（ADR-089 D3） |
+| R112-02 | newbie-modules + nightwatch-backend | PT 门禁可被 `POST /security-evaluation/runs` 绕过：任意 subjectId + ruleSetVersionId + judgmentConfig 可注入 PT 快照，跳过 `requireForRun`、L4 清理失败暂停与跨级互斥 | P1 | live | 持 `EvaluationRun.Create`（MEMBER 继承）；不构成提权 | fixed：经 R114-06/ADR-090——执行侧复验被绕过的两处行读取类门禁（跨级互斥按 `auditId` 排除自己、L4 清扫恢复按范围行保存时间判定），不再依赖"曾准入门禁"这一前提 |
+| R112-03 | newbie-modules | INTEL 零实体/零候选返回空判定，run SUCCEEDED 且关闭该 subject 全部 threat-intel OPEN finding（R31-01 同类 fail-open，剩空集分支） | P2 | live | 持 `EvaluationRun.Create` 手动触发 | fixed：ADR-091 D1/D2——采集零 scope 实体改抛 400（`emptyCollection` 删除）；判定在零候选、re-rank 预算截断、模型 unavailable 时 `conclusive=false`，采集被证据预算截断同样 `false`，runner 据此不解析缺席 finding；旧实现下新用例红（`security-evaluation-intel.test.ts` 5 例、`evaluation-runner-events.test.ts` 1 例） |
+| R112-04 | newbie-modules | OSV querybatch 不校验 results 长度，缺项包被当作无漏洞，coverage 仍声称已判定 | P2 | live | 被动 | fixed：ADR-091 D5——`results` 必须与查询等长且逐项为对象，短/缺/畸形整块按失败记账（`failedPackageKeys` + note）并因此进 skipped、judgment `conclusive=false`；新增 `security-evaluation-osv-client.test.ts` 3 例 |
+| R112-05 | newbie-modules | knowledge 抓取无响应体上限；RSS 正则对未闭合 `<item>` 二次方回溯（400KB 实测 7.1s，API 进程事件循环阻塞） | P2 | live | 被动（daily intel job） | fixed：ADR-092——`fetchText` 改流式读取并在 8 MiB 处 `cancel` + 抛错（`fetchJson` 复用同一路径），`parseRssItems` 改单次前向扫描器（item 边界与字段均 O(n)，行为与旧实现逐字段一致，四个线上 feed 对照无差异）；新增 `security-evaluation-knowledge-fetch.test.ts` 7 例，旧实现下响应体上限两例不拒绝、400KB 未闭合 flood 容器内 13.9s 超时，新实现 26ms |
+| R112-06 | newbie-modules + nightwatch-backend | `markCancelled` 后 runner catch 无差别广播 FAILED：行是 CANCELLED、事件与 PT 告警是“运行失败” | P2 | live | PT 停止操作者 | fixed：失败分支改为 `settleFailure`——终态发布读行不读代码路径，`CANCELLED` 行不发布任何终态事件也不通知 observer，`FAILED` 行仍以行内 reason 为准；旧实现下新用例红（ADR-089 D2） |
+| R112-07 | newbie-modules | `lastSeenAt` 非单调 + CAS 失败后无守卫 updateMany，可让同 standardKey 双版本并发时被另一 run 观测的 finding 被解析为 RESOLVED | P2 | live | 双版本并发 | fixed：ADR-091 D4——观测写入取 `max(现有, 本次)`，CAS 键扩为 `(id,status,lastSeenAt)`，落败即重读重试（并发抑制仍胜出、被并发解析的行会被重开），重试有界；`evaluation-finding-lifecycle.test.ts` 两条新用例旧实现下红 |
+| R112-08 | newbie-modules | coverage 校验可绕过：evaluated 省略 items 即跳过 manifest 归属校验；skipped.items 不校验归属；同一 id 可同计两桶（探针返回 `[]`） | P2 | source | 直接调用 `createResult` 的 feature 代码 | fixed：ADR-091 D3——evaluated 必须有 ids 且与 total 一致、同桶 id 唯一、evaluated∩skipped=∅、给出 manifest 时 unconsumed 必须等于 manifest−evaluated−skipped；`evaluation-invariants.test.ts` 4 条新用例旧实现下红 |
+| R112-09 | nightwatch-backend + newbie-modules | web-origin 重验只剩读模型副作用：项目读请求触发外部 I/O 与写库（GET 有副作用），ADR-079 后无周期触发 | P2 | live | 任一项目读路径 | fixed（前提更正后）：ADR-093——复核确认“读路径触发外部 I/O”当前**不成立**（`listActiveVerified` 的唯一调用方 `ProjectSubjectProvider.listSubjects` 自 ADR-079 后已无生产调用方，读路径只读宿主行）；真实缺口是惰性重验无调用方、`VERIFIED` 永不衰减。修法：模块新增 `reverifyDue()` 由宿主每日 `security-evaluation.verification` 任务驱动（单行失败不中断、阈值语义不变），删除 `listActiveVerified` 与惰性 helper、删除宿主死枚举器；新增 4 例重验测试 + 2 例归属读模型测试 |
+| R112-10 | newbie-modules | ADR-079 删 weekly 派发后 PT 惰性重验与 deactivate 无消费方，`VERIFIED` 目标不再过期 | P2 | live/source | 无人调用即永不重验 | fixed：经 R114-09（删除无消费方的惰性重验与 `deactivate`；目标不再声称会过期） |
+| R112-11 | newbie-modules | L4 执行审计以占位 `outcome=FAILED` 建行，runner 超时/崩溃时清理门禁读不到 `CLEANUP_FAILED`，下次 L4 直接放行 | P2 | live | L4 触发者（时序） | fixed：经 R114-01/ADR-087（L4 在动作前写占位行，门禁把 `outcome=CLEANUP_FAILED` 或 `finishedAt=null` 都算未确认完成；执行器抛错与进程被硬杀两种情况都留痕） |
+| R112-12 | nightwatch-backend | ADR-079 要求删除的两个 JobSchedule 行只有 spec 散文，无迁移/脚本；缺 handler 的启用行持续写 failed JobRun | P2 | ops/source | 部署期 | fixed：宿主迁移 `20261221150000_drop_retired_scan_job_schedules` 删除 `security-evaluation.scan` / `penetration-testing.scan` 两行（`JobRun` 按 `scheduleId` 级联，运行历史一并退役）；本地实测：先插入两行 + 各一条 failed 运行，`migrate deploy` 后 0 行、0 孤立运行，`migrate diff --exit-code` 无差异；schedule 行由声明在启动时补齐，故不会重建 |
 | R112-13 | newbie-modules | 报告 `latestResultsBySubject` 的 `findMany({distinct})` 无 take，distinct 在引擎侧去重、行仍全量取回 | P3 | live | 报告读取者 | open（inferred，需 `prisma:query` 复核） |
 | R112-14 | newbie-modules | ADR-080 已采纳且用现在时描述删除 matchEvidence/证据只随 finding 删除，但代码仍执行旧契约，无“阶段 1 待实施”状态标注 | P3 | docs | 读者/实现者 | open |
 | R112-15 | newbie-modules | finding 详情 `observedAt` 被伪造成请求时刻（JsonB 读回 ISO 字符串，`instanceof Date` 恒 false） | P3 | live | 详情读取者 | open |
@@ -515,10 +515,75 @@ carry-over 复验：R50-01（definitions 与 producer alertKey 无绑定）仍 o
 | R112-17 | newbie-modules | fencing 是每阶段一次而非“before every write”；finding 循环与逐条 resolve 通知可在 run 被 reap 后继续写入 | P3 | source/live | 并发 reap | open |
 | R112-18 | newbie-modules | 抑制/重开无状态守卫（重复通知）；checkpoint.status 为自由字符串 | P3 | live | 决策面调用者 | open |
 | R112-19 | newbie-modules | 报告聚合静默偏差：未知 severity 使 open ≠ Σ bySeverity；缺失/非法 urgency 记 P4 并参与 topOpen | P3 | live | 报告读取者 | open |
-| R112-20 | newbie-modules | `GET /executions/:auditId` 的 auditId 只做 `@IsString`（列 Uuid，非 UUID 500）；executions offset/limit 反推 page 在 pageSize>200 或负值时错位 | P3 | live | API 调用者 | open |
-| R112-21 | newbie-modules | L1–L3 未知引擎规则兜底到首个允许判据；L1 无 unclassified，未知规则被报成具体高危判据（换引擎即成真） | P3 | source | 换扫描引擎 | open |
+| R112-20 | newbie-modules | `GET /executions/:auditId` 的 auditId 只做 `@IsString`（列 Uuid，非 UUID 500）；executions offset/limit 反推 page 在 pageSize>200 或负值时错位 | P3 | live | API 调用者 | fixed：经 R114-08（`auditId` 改 `@IsUUID()`；分页改为框架 0 基并回显上限后的 pageSize） |
+| R112-21 | newbie-modules | L1–L3 未知引擎规则兜底到首个允许判据；L1 无 unclassified，未知规则被报成具体高危判据（换引擎即成真） | P3 | source | 换扫描引擎 | fixed：经 R114-07（未知规则无 `unclassified` 时拒绝，不再兜底首个允许判据） |
 | R112-22 | newbie-modules | 文档-实现漂移：README 并发验证承诺、Tables/Ports 未收录 asset-verification、决策 DTO 三桶 vs 四桶 | P3 | docs | 读者 | open |
 | R112-23 | newbie-modules | `evaluation-asset-verification.ts` 携带 origin 核验词汇且仅 PT 使用，按准入标准更适合宿主 `src/application/` | P3 | source | 维护期 | open |
 | R112-24 | nightwatch-backend + newbie-modules | ADR-079 未把 ADR-088 D2 标为 superseded；宿主注释仍写 daily scan / scheduler 派发 | P3 | docs | 读者 | open |
 
+收尾（2026-12-21）：R112-03/04/07/08 同批收口，见 `ADR-091-examination-facts.md`。四条共享同一根因——"没检查过"被写成"不存在"——因此修复落在两个契约事实（`conclusive` 由采集与判定各声明一次、覆盖由 manifest 派生）而不是四处补丁；R112-07 的并发正确性另由 `lastSeenAt` 单调 + CAS 重试保证。
+
+收尾（2026-12-21，第二批）：R112-05 单独收口，见 `ADR-092-bounded-knowledge-fetch-and-linear-rss-parse.md`。两条子缺陷同属"采集边界无界"（字节无上限、扫描可能二次方），因此收敛到 `http.util` 一条读取路径 + `rss.util` 一个前向扫描器，而不是给每个 adapter 各加一层守卫；计时证据：旧正则 400KB 未闭合 `<item>` 宿主机 6.8s / 容器 13.9s，新扫描器 26ms。
+
+收尾（2026-12-21，第三批）：R112-09 收口，见 `ADR-093-scheduled-web-origin-reverification.md`。报告前提经复核不成立（读路径不触发外部 I/O，惰性重验的唯一调用方是 ADR-079 已删任务留下的死代码），真实缺口是“验证永不衰减”；修复把重验立为平台级每日任务（`reverifyDue`），并删除惰性实现与宿主死枚举器，使读路径在结构上不再持有模块依赖。
+
 carry-over 复验：R31-03 **fixed**（前端筛选与运行菜单已含 code-scan）；R34-11 **fixed**（excerpt 读侧 cutoff）；R46-01 **fixed**（导出 `SECURITY_EVALUATION_WEB_ORIGIN_PATH_ROLES` 且 ingest 校验）；R46-02 **resolved**（占位值改为占位账号名/口令，OTP 规则停止）；R51-02 **仍 open**（前端绕过子句失效，剩直连 API 未知 kind）；R51-03 **仍 open，降 P3**（scan job 删除后无自动重放路径）；R51-04 **仍 open，范围扩大**（http 与非 443 https 均恒失败）；R51-05/R51-06 未复验（需连库）；R111-01 **仍 open（P1）**，本轮 lint 在 CLI 1.23.0 与 CI pin 1.20.0 上均报错。
+
+## round113 — chat 通道多组织化（2026-12-19）
+
+报告：`.trae/documents/reviews/expert-review-2026-12-19-round113-chat-channel-accounts.md`（scope=`modules: [lark, slack]` + 宿主 chat 通道）。锚点：newbie-modules `5a8dc50`、nightwatch-backend `4b5e54a3`。
+
+| ID | 仓 | 标题 | 严重度 | 暴露面 | 可达性 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| R113-01 | nightwatch-backend | MEMBER 可注册自控 chat 组织并把任意项目通知改道 | P1 | source | MEMBER（除 All/IAM 外全组） | **withdrawn（2026-12-19，用户裁决）**：MEMBER 按 ADR-043 拥有除 IAM 外全部平台权限，组织注册与绑定写入均在其授权范围内；同一主体本就能读取被投递的项目数据，故不构成提权或跨组织外泄。误判根因记 R113-21 |
+| R113-02 | newbie-modules | LarkWebSocketService socket 台账自毁：每次 configure 新开连接、旧连接永不关闭、onModuleDestroy 空转；卡片回调重复处理 | P2 | source | 管理员每次账号写 | fixed：socket 按「appId + appSecret 指纹」登记，只在移除账号、轮换密钥或模块销毁时关闭；`start()` resolve 不再删表项（SDK 立刻 resolve 是常态）；卡片重复点击由 pending 状态机与二次点击提示吸收（registry 071ed09） |
+| R113-03 | newbie-modules | 加密回调解密后仍强制 verificationToken，encryptKey-only 配置全部回调 503 | P2 | source | 管理员只填 Encrypt Key | fixed：解密成功即视为已认证，密文回调不再要求 token；类型与 README 写清两条独立通道（registry 071ed09） |
+| R113-04 | newbie-modules | 多 app 共用 verification token 时静默取首个匹配，明文卡片回调可归属错 app | P2 | source | token 相同的多 app 部署 | fixed：token 命中多个 app 时记 error 列出 appId 并丢弃回调，不再静默取首个（registry 071ed09） |
+| R113-05 | nightwatch-backend | chat_type 非 "group" 时绕过 @ 门禁并按群查绑定（群内成员不 @ 也触发模型运行） | P2 | source | 群内任意成员 | fixed：门禁改为「非 p2p 即需 @」，未知 chat_type 同样过门禁；transport 注释同步（registry 071ed09，宿主 a9813999） |
+| R113-06 | nightwatch-backend | 通知绑定 upsert 无唯一约束，P2002 分支为死代码；并发双击产生永久重复行 | P2 | source | 持 NotificationChatBinding:Create | fixed：新增 dedupeKey 唯一列（迁移回填并折叠历史重复行，系统行以 `system` 代替 null），upsert 改为单条键控语句（宿主 a9813999） |
+| R113-07 | nightwatch-backend | reload() 快照整体替换导致并发写丢更新；启动期 reload 失败后镜像永久为空 | P2 | source | 并发管理写 / DB 未就绪 | fixed：reload 串行化（失败也不堵队列），启动失败按 60s 退避重试直到成功（宿主 a9813999） |
+| R113-08 | nightwatch-backend | 解密失败把 crypto/JSON 原始错误拼进 503；缺密钥异常被包装成「解密失败」 | P2 | source | 持 List 原子的调用方 | fixed：缺密钥报配置错误；解密密文、JSON 反序列化各自固定文案，不再引用库错误（避免回显明文） （宿主 a9813999） |
+| R113-09 | nightwatch-backend | recipientKey 缺 accountId，跨组织同 id 的推送失败记录互相自愈 | P2 | source | 同名 recipient id 的两组织 | fixed：recipientKey 改为 `platform:accountId:recipientType:recipientId`（宿主 a9813999） |
+| R113-10 | nightwatch-backend | chat-recipients/users 可枚举所有已连接组织的员工姓名与邮箱（ChatDirectory:List） | P2 | source | MEMBER | fixed：目录读取（groups/users）写审计事件 `chat-directory.read`（含 accountId、查询与结果数），并在控制器注明「平台级授权 + 可追责」的口径（宿主 a9813999） |
+| R113-11 | nightwatch-backend | identity.datasource 仍按两段切 lark: 键，多 app 下身份映射恒 unmapped（该 datasource 当前未注入技能） | P2 | source | 接上该 datasource 后 | fixed：actor 键取最后一段 open_id，兼容旧的 `lark:<openId>`；注释写明跨 app open_id 不可命中的 fail-closed 语义（宿主 a9813999） |
+| R113-12 | nightwatch-backend | 确认卡落库失败后二次点击把已执行渲染成「操作未执行」；卡片 store 无 accountId、无 TTL | P2 | source | 卡片 store 写失败 | fixed：卡片行加 accountId（迁移，随组织 CASCADE 删除）、7 天保留期清理；落库失败时进程内记住决策，二次点击回放已决卡（宿主 a9813999） |
+| R113-13 | newbie-modules | v2 卡片回调（header.event_type=card.action.trigger）在 webhook 路径被静默丢弃 | P2 | source | 使用 v2 卡片回调的 app | fixed：识别 v2 信封并从 event.operator / event.context 取点击者与卡片 id，与 legacy 根级 action 一并分派（registry 071ed09） |
+| R113-14 | newbie-modules | 处理失败被吞 + dedupe 前置导致消息永久丢失；WS 路径无去重 | P2 | source | handler 抛错 | fixed：去重下沉到 dispatchMessage（按 message_id，覆盖两条投递路径）；handler 失败释放去重项并让 webhook 返回非 2xx，Lark 重投可真正重试（registry 071ed09） |
+| R113-15 | newbie-modules | README 漂移：Slack 限流语义、Lark 长连接 reconcile 与「只用 webhook 的宿主不开连接」 | P2 | docs | 读者 | fixed：Slack 限流改为「SDK 等待 Retry-After 后重试」；Lark 长连接改为「每个已配置 app 都建连接，随账号集 reconcile」，并补去重/歧义/加密回调语义（registry 071ed09） |
+| R113-16 | newbie-modules | 缺 botOpenId 时任意 @ 都算 bot @，群聊门禁失效；docstring 承诺的告警不存在 | P2 | source | 未配 botOpenId 的 app | fixed：无 mention.id 不再算 bot @（无法归因即排除），缺 botOpenId 时首次告警一次并说明启发式边界（registry 071ed09） |
+| R113-17 | newbie-modules | /lark/send-text 与 /lark/history 只校验平台级 LarkMessage 原子，appId 来自请求体 | P2 | source | 持 LarkMessage 权限者 | fixed（口径收敛）：确认平台没有 app 级授权维度（chat 账号为平台级，ADR-043 下运营角色持全量平台面），因此在控制器与 README 明确写出契约：仅要求「appId 属于已注册 app」+ 历史读取限 bot 已入群；不引入虚假的按 app 授权（registry 3c7df44） |
+| R113-18 | nightwatch-backend | chat 通道域零单测（27 文件 0 个 test/spec） | P2 | source | 维护期 | fixed：新增 22 个单测，覆盖凭证加解密与错误脱敏、绑定键控 upsert、推送按账号 fan-out 与 recipientKey、actor 键解析、卡片 store 保留与兜底、lark 入站分派（门禁/去重/v2 卡片/token）（宿主 a9813999） |
+| R113-19 | nightwatch-backend | Copilot lark-bindings 读模型合并各组织且无 accountId 过滤 | P3 | source | 技能读取者 | open |
+| R113-20 | nightwatch-backend | 处理中卡片无重启恢复；run 冲突静默无反馈 | P3 | source | 并发/重启 | open |
+| R113-21 | newbie-modules + nightwatch-backend | ADR-091 未写明授权前提（MEMBER 拥有除 IAM 外全部权限、组织注册属其范围），导致评审把设计误判为提权 | P3 | docs | 评审者/读者 | open |
+
+裁决记录：R113-02 由 P1 降 P2（重复投递被 transport requestId 吸收，泄漏只随管理端写入线性增长）；R113-01 先由 P0 降 P1（`origin/main` 不含 `chat-platform-account.*` 与迁移 20261219090000），随后经用户裁决**撤回**（MEMBER 全权模型，见该行理由）。撤销项见报告 §7。
+
+## round114（2026-12-20，scope=`modules: [penetration-testing]`）
+
+报告：`.trae/documents/reviews/expert-review-2026-12-20-round114-penetration-testing.md`。锚点：newbie-modules `1bd330e3`（0 dirty）、nightwatch-backend `986c93cd` → `9ff2eb5d`（评审期间并行会话提交 chat/notification 域，未触及 PT；两仓 `diff -rq` 收工时仍为空）。**本轮无 executed 证据**：registry 侧模块测试缺 `@generated/prisma/client`、宿主侧 `node_modules` 为 linux-arm64 安装，6 个 PT 测试文件两条路径都跑不起来 → 全部结论为 static，按 §5 不判 P0/P1。
+
+| ID | 仓 | 标题 | severity | 暴露面 | 可达性 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| R114-01 | newbie-modules | L4 清扫恢复门禁用「最新 L4 行的 startedAt」比较 `scopeUpdatedAt`，且在途保存 scope 或后续成功 run 都会遮蔽失败 | P2 | live | L4 操作者（L4 今日不可达：镜像未接） | fixed：门禁输入改为 `l4RecoveryPendingAt`（`outcome=CLEANUP_FAILED` 或 `finishedAt=null` 的最近 L4 行，取 `finishedAt ?? startedAt`），并补时间基准与遮蔽两个用例（ADR-087 D3） |
+| R114-02 | newbie-modules | `stopRun` 与执行审计写回竞态：KILLED 可被 `finish` 覆盖，或把真实 SUCCEEDED 改写成 KILLED；破坏性动作无中止信号 | P2 | live | 持 EvaluationRun:Update | fixed：`stopRun` 只改骨架 run 行，`finish` 是执行 outcome 的唯一写入者；删除 `markKilled`/`linkRun`；旧实现下 run.service 单测因 `updateMany` 被调用而红（ADR-087 D1） |
+| R114-03 | newbie-modules | 并发同级 run 时 `resolveRunId` 取错 run 或触发 `runId` 唯一冲突，执行快照归属错误（根因 R112-01 缺部分唯一索引） | P2 | live | 并发/双次点击 | fixed：`resolveRunId` 改为按 `judgmentConfig.auditId` 精确定位并补单测；根因 R112-01（缺部分唯一索引）仍 open（ADR-087 D2） |
+| R114-04 | newbie-modules + nightwatch-backend | 畸形引擎 finding 被静默丢弃仍计入 evaluated，run SUCCEEDED；宿主 `readFindings` 直接 cast 违规于自述的逐字段读取口径 | P2 | live | 被动（runner payload 漂移） | fixed：判定侧对 `layer=finding` 的畸形 payload 抛错，宿主 `readEngineFindings` 逐字段读取；旧实现下两条判定单测红 |
+| R114-05 | newbie-modules | L3 可验证类别目录（4 类）远大于执行能力（仅 sql-injection/GET），准入通过后运行必失败；能力端口无 attack-class 维度 | P2 | live | L3 操作者（L3 今日不可达） | fixed：能力端口增 `attackClasses()`，门禁增 `L3_ATTACK_CLASS_NOT_SUPPORTED`（就绪要求至少一类），宿主读 `/healthz.capabilities.attackClasses` 并按模块目录校验，runner 由已配置引擎推导（ADR-086） |
+| R114-06 | newbie-modules + nightwatch-backend | R112-02 复验：执行侧会重跑 target/verification/level/environment/window 五项，被绕过的只剩 L4 跨级互斥与清扫恢复；不构成提权 → **建议由 P1 降 P2** | P2 | live | 持 EvaluationRun:Create | fixed：两处行读取类门禁进执行侧（`assertSnapshotForExecution` 增 `auditId`、复验互斥并排除自己、读范围行 `updatedAt` 为清扫恢复基线、不再有调用方能关掉恢复检查）；互斥收敛到 `requireForRun` 一处，run service 去掉 prisma 依赖；旧实现下两条新用例红（ADR-090） |
+| R114-07 | newbie-modules | R112-21 复验：L1 无 `unclassified`；L3 允许集只有 confirmed-exploit，未匹配 finding 被兜底成 confirmed-exploit 并 E2 提级（今日 runner 只产出该 ruleId，不可达） | P3 | source | L3 引擎扩充后成真 | fixed：未知规则不再兜底到第一个允许判据，无 `unclassified` 时拒绝；旧实现下该用例红 |
+| R114-08 | newbie-modules | R112-20 复验：`executions/:auditId` 只 `@IsString`（列 Uuid → 500）；executions 分页 `pageSize>200` 时 page 与服务端 200 上限错位 | P3 | live | API 调用者 | fixed：`auditId` 改 `@IsUUID()`；executions 分页改为框架 0 基 `page/pageSize`（上限 200 并回显），响应改回 `CommonListResponseDto` 信封 |
+| R114-09 | newbie-modules | R112-10 复验：PT 惰性重验与 `deactivate` 零消费方，30 天重验策略与失败阈值永不生效 | P3 | live/source | 无人调用 | fixed：删除无消费方的 `listActiveVerified`/`deactivate`/`PenetrationTestingActiveTarget` 与惰性重验字段 |
+| R114-10 | newbie-modules | 四个标准键共用同一 `PENETRATION_TESTING_RULE_SET_VERSION`，L2 内容变更连带把 L1/L3/L4 推到 v2；ADR-085 未记录该代价 | P3 | source | 维护期 | fixed：改为每键独立版本（L2=v2，其余=v1），种子与 provider 按键取值（ADR-088） |
+| R114-11 | newbie-modules | L3 落点模块侧只校验 http(s) 形状，不校验落在 target.origin/allowedCidrs 内（宿主 runner `assertInsideSnapshot` 有兜底） | P3 | source | 需同时绕过 runner | fixed：门禁校验冻结落点的 host 等于目标 origin、端口属于声明端口，新增 `L3_FINDING_OUTSIDE_TARGET`（ADR-086 D3） |
+| R114-12 | newbie-modules | ADR-085 D5 写「执行侧不回查当前 finding 行」，代码在 `assertSnapshotForExecution` 按 findingId 重读并可能否决已准入 run | P3 | docs/source | 影响面窄 | fixed：执行侧不再回查 finding 行（`findingProvedAtAdmission`），单测断言 finding 读取次数为 0；旧实现下该用例红（ADR-085 D5） |
+| R114-13 | newbie-modules + 环境 | 6 个 PT 测试文件在 registry（缺 `@generated/prisma/client`）与宿主（esbuild 平台不符）两条路径上都不可执行，本地无法产出红绿证据 | P3 | source | 维护/评审期 | fixed（文档）：README 写明模块测试只能在装配后的宿主跑；本地 registry 缺 `@generated/prisma/client` 的环境约束不变 |
+| R114-14 | newbie-modules | 模块无 README、`authorization/` 为空目录；R112-22 的「README 漂移」已不可复验 | P3 | docs | 读者 | fixed：新增模块 README；删除空目录 `authorization/` |
+| R114-15 | newbie-modules | L4「一次性对象」由调用方自述（`disposable` 布尔、`locator` 自由 JSON），唯一真实约束是 playbook 的 testObjectKind | P3 | source | L4 未启用前不可达 | withdrawn（2026-12-21 复核：`findUsable` 已强制"属于该目标 + kind 匹配 playbook + `disposable=true` + 未过期"四项，描述低估了现状；`locator` 形状只有宿主动作端口懂，模块校验等于发明宿主契约，"操作者给自己的真实记录打 disposable"不是软件不变量。作为登记即信任的边界写入 ADR-090「非目标」段） |
+| R114-16 | newbie-modules | 骨架 `execute` 在 `collect` 前不校验 run 是否已被停止：停止一个 QUEUED run 后仍会执行一次扫描/破坏性动作，结果随后被 `assertActive` 丢弃 | P2 | live | 持 EvaluationRun:Update 的停止操作者 | fixed：`execute` 在 `try` 首行、任何 provider 调用之前 fence；旧实现下新用例红（collect 计数 1、并发布 FAILED）。同批修掉 R112-06（ADR-089 D1） |
+
+裁决记录：本轮无 P0/P1（全部 static）；R114-06 建议把 carry-over R112-02 由 P1 降 P2，理由与反证见报告 §6；R114-11 的 SSRF 变体经 runner 侧 `assertInsideSnapshot` 反向证伪后只保留"模块契约缺不变量"的 P3。误报剔除见报告 §7（`_nightwatch-verify` 命名、快照 allowedCidrs、token 出口、`skipVerification` 开关）。
+
+修复记录（2026-12-20，registry `1bd330e3` 之上）：R114-01/02/03/04/05/07/08/09/10/11/12/13/14 已修，新增 ADR-086（L3 能力声明与落点归属）、ADR-087（执行审计与判定只写事实）、ADR-088（每键独立规则集版本）；R114-06 按建议降 P2 且本轮无代码（真闭合需要"PT 只能经自身准入入口发起"的设计），R114-15 与 R114-16 留 open。验证：宿主容器内 `npx tsc --noEmit` 通过、PT 模块与适配器 77 测试全绿、runner 62 测试全绿、两仓 `format:check` 与 PT 域 eslint 通过；判定与执行侧各做过一次"旧实现下测试红"的阴性对照。R112-10/11/20/21 随 R114-09/01/08/07 一并 fixed；R112-01（缺部分唯一索引）与 R112-02 仍 open。
+
+收口记录（2026-12-21，registry `4e558357` 之上）：四条 open 全部落定——R114-16 与 R112-06 按 ADR-089 修（前置 fence + 终态读行）；R112-01 按 ADR-089 D3 由宿主迁移补上部分唯一索引并验过约束行为；R114-06 与 R112-02 按 ADR-090 修（行读取类门禁进执行侧）；R114-15 复核后 **withdrawn**（现有 `findUsable` 已强制四项约束，剩余部分是登记即信任的边界，写进 ADR-090「非目标」段）。验证：宿主容器 `npx tsc --noEmit` 通过、PT 77 测试全绿、evaluation 骨架 13 用例全绿、迁移 `migrate deploy` 应用成功且"约束拒绝第二条活跃行 / 终态行释放名额 / 重复行收敛后索引可建"各有一次回滚事务实测；R114-16+R112-06 与 R114-06 各做过一次"旧实现下新用例红"的阴性对照（分别 2 红、2 红）。

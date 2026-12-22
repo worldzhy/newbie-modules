@@ -1,5 +1,7 @@
 import {
   findPlaybook,
+  l3AttackClassesForCriterion,
+  PENETRATION_TESTING_KEY_VULNERABILITY_SCAN,
   PENETRATION_TESTING_PLAYBOOKS,
   type PenetrationTestingLevel,
 } from "../penetration-testing.constants";
@@ -18,6 +20,18 @@ export interface PenetrationTestingRunGateRecord extends PenetrationTestingConfi
   scopeUpdatedAt: Date;
 }
 
+/** The target facts the gate reads; `origin` and `ports` bound the frozen L3 location (ADR-086). */
+export interface PenetrationTestingGateTarget {
+  environment: string;
+  verificationStatus: string;
+  isActive: boolean;
+  skipVerification: boolean;
+  /** Canonical origin (`scheme://host[:port]`) the target was registered with. */
+  origin: string;
+  /** Declared ports; empty means the scheme default. */
+  ports: number[];
+}
+
 export type PenetrationTestingGateReason =
   | "TARGET_NOT_ACTIVE"
   | "TARGET_NOT_VERIFIED"
@@ -26,8 +40,12 @@ export type PenetrationTestingGateReason =
   | "LEVEL_NOT_SUPPORTED"
   | "L3_FINDING_REQUIRED"
   | "L3_FINDING_NOT_FOUND"
+  | "L3_FINDING_NOT_VERIFIABLE"
+  | "L3_FINDING_OUTSIDE_TARGET"
   | "L3_ATTACK_CLASS_REQUIRED"
   | "L3_ATTACK_CLASS_UNKNOWN"
+  | "L3_ATTACK_CLASS_NOT_SUPPORTED"
+  | "L3_ATTACK_CLASS_MISMATCH"
   | "L4_ENVIRONMENT_NOT_ALLOWED"
   | "L4_MAINTENANCE_WINDOW_MISSING"
   | "L4_OUTSIDE_MAINTENANCE_WINDOW"
@@ -38,14 +56,22 @@ export type PenetrationTestingGateReason =
 export interface PenetrationTestingGateInput {
   subjectId: string;
   level: PenetrationTestingLevel;
-  target: { environment: string; verificationStatus: string; isActive: boolean; skipVerification: boolean };
+  target: PenetrationTestingGateTarget;
   /** Null when the target has no saved execution scope. */
   configuration: PenetrationTestingRunGateRecord | null;
   /** Levels the deployment's runner can execute; an empty list blocks every level. */
   runnerLevels: readonly PenetrationTestingLevel[];
-  findingExists: boolean;
+  /** L3 attack classes the deployment's runner can verify; empty makes L3 unusable. */
+  runnerAttackClasses: readonly string[];
+  /** The referenced L3 finding's origin (ADR-085 D3); null when it does not exist on this subject. */
+  finding: { standardKey: string; criterionKey: string } | null;
+  /**
+   * When the last L4 execution that has no verified completion started or
+   * ended: a failed cleanup, or a row that never finished because the process
+   * died (ADR-087). Null when every L4 execution is accounted for.
+   */
+  l4RecoveryPendingAt: Date | null;
   testObject: PenetrationTestingTestObjectRecord | null;
-  lastL4CleanupFailedAt: Date | null;
   now: Date;
   /**
    * Readiness projection: checks that depend on the dispatch's own inputs (the
@@ -53,6 +79,12 @@ export interface PenetrationTestingGateInput {
    * because they are chosen per dispatch and not part of the saved scope.
    */
   scopeOnly?: boolean;
+  /**
+   * Execution revalidation: admission already proved the finding's origin and
+   * class match, and the frozen snapshot is what runs (ADR-085 D5). The finding
+   * row is not read again, so resolving or deleting it cannot veto a run.
+   */
+  findingProvedAtAdmission?: boolean;
 }
 
 export type PenetrationTestingGateDecision =
@@ -84,12 +116,53 @@ export function evaluatePenetrationTestingGate(input: PenetrationTestingGateInpu
     return { ok: false, reason: "LEVEL_NOT_SUPPORTED", detail: input.level };
   }
 
-  if (input.level === "L3" && !input.scopeOnly) {
-    if (!configuration.findingId) return { ok: false, reason: "L3_FINDING_REQUIRED" };
-    if (!input.findingExists) return { ok: false, reason: "L3_FINDING_NOT_FOUND" };
-    if (!configuration.attackClass) return { ok: false, reason: "L3_ATTACK_CLASS_REQUIRED" };
-    if (!PENETRATION_TESTING_PLAYBOOKS.some((playbook) => playbook.attackClass === configuration.attackClass)) {
-      return { ok: false, reason: "L3_ATTACK_CLASS_UNKNOWN", detail: configuration.attackClass };
+  if (input.level === "L3") {
+    if (input.scopeOnly) {
+      // A level whose declaration carries no attack class cannot be dispatched
+      // at all, so readiness must say so instead of offering a doomed run.
+      if (input.runnerAttackClasses.length === 0) {
+        return { ok: false, reason: "L3_ATTACK_CLASS_NOT_SUPPORTED", detail: "no executable attack class" };
+      }
+    } else {
+      if (!configuration.findingId) return { ok: false, reason: "L3_FINDING_REQUIRED" };
+      if (!configuration.attackClass) return { ok: false, reason: "L3_ATTACK_CLASS_REQUIRED" };
+      if (!PENETRATION_TESTING_PLAYBOOKS.some((playbook) => playbook.attackClass === configuration.attackClass)) {
+        return { ok: false, reason: "L3_ATTACK_CLASS_UNKNOWN", detail: configuration.attackClass };
+      }
+      // The module may ask for a class its own catalogue knows, but this
+      // deployment's runner has to implement one (ADR-086).
+      if (!input.runnerAttackClasses.includes(configuration.attackClass)) {
+        return { ok: false, reason: "L3_ATTACK_CLASS_NOT_SUPPORTED", detail: configuration.attackClass };
+      }
+      if (!input.findingProvedAtAdmission) {
+        if (!input.finding) return { ok: false, reason: "L3_FINDING_NOT_FOUND" };
+        // Only a scan finding can be verified, and only as the classes its
+        // criterion maps to (ADR-085 D3): an L1 finding has no verifiable class.
+        const verifiableAs =
+          input.finding.standardKey === PENETRATION_TESTING_KEY_VULNERABILITY_SCAN
+            ? l3AttackClassesForCriterion(input.finding.criterionKey)
+            : [];
+        if (!verifiableAs.includes(configuration.attackClass)) {
+          return {
+            ok: false,
+            reason: "L3_ATTACK_CLASS_MISMATCH",
+            detail: `${input.finding.criterionKey}/${configuration.attackClass}`,
+          };
+        }
+      }
+      // The location is frozen from the finding's own metadata; no coordinate
+      // means the module refuses instead of guessing one (ADR-085 D2). It also
+      // has to sit on the target the run was admitted for (ADR-086).
+      if (!configuration.findingLocation) {
+        return { ok: false, reason: "L3_FINDING_NOT_VERIFIABLE", detail: input.finding?.criterionKey ?? "snapshot" };
+      }
+      if (!locationInsideTarget(configuration.findingLocation.url, input.target)) {
+        return {
+          ok: false,
+          reason: "L3_FINDING_OUTSIDE_TARGET",
+          detail: configuration.findingLocation.url,
+        };
+      }
     }
   }
 
@@ -105,11 +178,11 @@ export function evaluatePenetrationTestingGate(input: PenetrationTestingGateInpu
   if (!insideMaintenanceWindow(window, input.now)) {
     return { ok: false, reason: "L4_OUTSIDE_MAINTENANCE_WINDOW" };
   }
-  if (input.lastL4CleanupFailedAt && input.lastL4CleanupFailedAt.getTime() >= configuration.scopeUpdatedAt.getTime()) {
+  if (input.l4RecoveryPendingAt && input.l4RecoveryPendingAt.getTime() >= configuration.scopeUpdatedAt.getTime()) {
     return {
       ok: false,
       reason: "L4_CLEANUP_PENDING_RECOVERY",
-      detail: input.lastL4CleanupFailedAt.toISOString(),
+      detail: input.l4RecoveryPendingAt.toISOString(),
     };
   }
 
@@ -122,6 +195,30 @@ export function evaluatePenetrationTestingGate(input: PenetrationTestingGateInpu
   if (!configuration.testObjectId || !input.testObject) return { ok: false, reason: "TEST_OBJECT_MISSING" };
 
   return { ok: true, configuration, testObject: input.testObject, playbookId: playbook.id };
+}
+
+/**
+ * Whether a frozen L3 coordinate sits on the target the run was admitted for
+ * (ADR-086). Only the URL's own host and port are compared — the module performs
+ * no DNS — so the hostname must equal the registered origin's and the port must
+ * be declared (or the scheme default when none are declared).
+ */
+export function locationInsideTarget(
+  url: string,
+  target: Pick<PenetrationTestingGateTarget, "origin" | "ports">,
+): boolean {
+  let location: URL;
+  let origin: URL;
+  try {
+    location = new URL(url);
+    origin = new URL(target.origin);
+  } catch {
+    return false;
+  }
+  if (location.hostname !== origin.hostname) return false;
+  const defaultPort = (candidate: URL) => Number(candidate.port || (candidate.protocol === "https:" ? 443 : 80));
+  const declared = target.ports.length > 0 ? target.ports : [defaultPort(origin)];
+  return declared.includes(defaultPort(location));
 }
 
 /** `HH:mm` window start and `HH:mm` window end, exclusive of the end instant. */

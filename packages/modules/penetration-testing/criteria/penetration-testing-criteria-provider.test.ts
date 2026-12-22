@@ -15,10 +15,16 @@ const subject = {
 };
 
 describe("PenetrationTestingCriteriaProvider", () => {
-  it("selects a rule set from the run config key", async () => {
-    for (const standardKey of ["attack-surface", "vulnerability-scan", "exploit-verification", "destructive-testing"]) {
+  it("selects a rule set from the run config key with that key's own version (ADR-088)", async () => {
+    const expected = {
+      "attack-surface": "v1",
+      "vulnerability-scan": "v2",
+      "exploit-verification": "v1",
+      "destructive-testing": "v1",
+    } as const;
+    for (const [standardKey, version] of Object.entries(expected)) {
       const selection = await provider.selectVersion(subject, { standardKey });
-      assert.deepEqual(selection, { standardKey, version: "v1" });
+      assert.deepEqual(selection, { standardKey, version });
     }
   });
 

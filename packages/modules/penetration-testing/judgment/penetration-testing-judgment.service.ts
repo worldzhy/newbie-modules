@@ -64,9 +64,22 @@ export class PenetrationTestingJudgmentService implements JudgmentPort {
   private judgeEngineFindings(input: JudgmentInput, allowed: ReadonlySet<string>): EvaluationFindingCandidate[] {
     const findings: EvaluationFindingCandidate[] = [];
     for (const item of input.evidence) {
+      if (item.layer !== "finding") continue;
+      // A finding item whose payload cannot be read is a broken contract, not an
+      // item to skip: dropping it would keep the run green and claim coverage
+      // over data the judgment never saw (ADR-087).
       const finding = readEngineFinding(item.payload);
-      if (!finding) continue;
+      if (!finding) {
+        throw new BadRequestException(
+          `Evidence item '${item.id}' is a finding whose payload does not match the engine finding contract; refusing to judge.`,
+        );
+      }
       const criterionKey = mapEngineFindingCriterion(finding, allowed);
+      if (!criterionKey) {
+        throw new BadRequestException(
+          `Engine rule '${finding.engine}/${finding.ruleId}' matches no criterion of this rule set and the rule set has no unclassified bucket; refusing to judge.`,
+        );
+      }
       let severity = normalizeSeverity(finding.severityRaw, finding.cvssScore);
       if (isConfirmedExploitCriterion(criterionKey)) {
         severity = upliftSeverity(severity, 1);
@@ -92,6 +105,8 @@ export class PenetrationTestingJudgmentService implements JudgmentPort {
           cvssScore: finding.cvssScore,
           location: finding.location,
           tags: finding.tags,
+          // The coordinate an L3 dispatch can verify this finding at (ADR-085 D2).
+          ...(finding.verificationTarget ? { verificationTarget: finding.verificationTarget } : {}),
         },
       });
     }

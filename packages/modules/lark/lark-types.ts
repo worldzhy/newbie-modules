@@ -62,6 +62,18 @@ export interface LarkCardAction {
 }
 
 /**
+ * `card.action.trigger` event body (v2 schema). The clicker and the card
+ * message live in the envelope (`operator` / `context`), never in the button
+ * value.
+ */
+export interface LarkCardActionEvent {
+  operator?: { open_id?: string };
+  action?: LarkCardAction;
+  context?: { open_message_id?: string; open_chat_id?: string };
+  token?: string;
+}
+
+/**
  * Callback metadata for a card action. Button `value` is card-author-controlled
  * and must never carry identity; these fields come from the webhook envelope.
  */
@@ -105,18 +117,72 @@ export interface LarkWebhookHeader {
 export interface LarkWebhookBody {
   schema?: string;
   header?: LarkWebhookHeader;
-  event?: LarkMessageEvent;
+  /**
+   * Message event body, or a `card.action.trigger` body for v2 card
+   * callbacks; the header's `event_type` says which.
+   */
+  event?: LarkMessageEvent | LarkCardActionEvent;
   challenge?: string;
   type?: string;
   /** Root verification token on legacy (v1) url_verification requests. */
   token?: string;
   encrypt?: string;
-  /** Present on card-action callbacks (no header.event_type). */
+  /**
+   * Card action on the legacy callback shape (action at the root, no
+   * `header.event_type`). Newer apps deliver {@link LarkCardActionEvent}.
+   */
   action?: LarkCardAction;
   open_id?: string;
   user_id?: string;
   tenant_key?: string;
   open_message_id?: string;
+}
+
+/**
+ * One Lark app's credential set. A deployment may connect several apps (one
+ * per organisation), so credentials are supplied by the host per app instead
+ * of being read from Nest config. Every field except the id/secret pair is
+ * optional and controls one capability:
+ * - `botOpenId` — exact bot recognition in group chats (without it the group
+ *   @-mention gate falls back to a heuristic and logs a warning);
+ * - `encryptKey` — encrypted callbacks (a decrypted callback is already
+ *   authenticated by the key, so no token is required for it);
+ * - `verificationToken` — plain callbacks (fails closed when absent).
+ *
+ * Encrypt key and verification token are independent: an app that only
+ * configures the encrypt key keeps working, and an app that only configures the
+ * token keeps working.
+ */
+export interface LarkCredentials {
+  appId: string;
+  appSecret: string;
+  botOpenId?: string;
+  encryptKey?: string;
+  verificationToken?: string;
+}
+
+/**
+ * One inbound message, tagged with the app it arrived on so the host can map
+ * it back to the account that owns the credentials.
+ */
+export interface LarkInboundMessage {
+  appId: string;
+  chatId: string;
+  text: string;
+  senderOpenId?: string;
+  parentId?: string;
+  messageId?: string;
+  /** "p2p" for a user's direct chat with the bot, "group" for a group chat. */
+  chatType?: string;
+}
+
+/** One card action, tagged with the app it arrived on. */
+export interface LarkInboundCardAction {
+  appId: string;
+  action: LarkCardAction;
+  /** Real clicker, from the webhook envelope (never from the button value). */
+  openId?: string;
+  openMessageId?: string;
 }
 
 /** Result of parsing a Lark message into a clean text + mention metadata. */

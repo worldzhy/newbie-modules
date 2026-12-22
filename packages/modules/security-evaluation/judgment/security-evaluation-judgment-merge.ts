@@ -52,6 +52,8 @@ function mergeMetadata(
  *   items.length === total holds (evaluation-invariants D5.2); notes prefixed
  *   by mechanism name.
  * - metadata: namespaced by mechanism name so comparability (ADR-023) survives.
+ * - conclusive: AND across mechanisms — one mechanism that could not examine
+ *   its material makes the run unable to establish absence (ADR-091 D2).
  * - summary: non-empty summaries joined in mechanism order.
  */
 export function mergeJudgments(parts: readonly SecurityEvaluationJudgmentPart[]): EvaluationJudgment {
@@ -64,6 +66,7 @@ export function mergeJudgments(parts: readonly SecurityEvaluationJudgmentPart[])
   const metadata: Record<string, unknown> = {};
   const summaries: string[] = [];
   let hasSkipped = false;
+  let conclusive = true;
 
   for (const part of parts) {
     for (const verdict of part.judgment.verdicts) {
@@ -103,6 +106,7 @@ export function mergeJudgments(parts: readonly SecurityEvaluationJudgmentPart[])
     }
 
     if (part.judgment.metadata !== undefined) metadata[part.mechanismName] = part.judgment.metadata;
+    if (part.judgment.conclusive === false) conclusive = false;
     if (part.judgment.summary) summaries.push(part.judgment.summary);
   }
 
@@ -111,6 +115,8 @@ export function mergeJudgments(parts: readonly SecurityEvaluationJudgmentPart[])
     findings: [...findings.values()],
     evaluatedRefs: [...evaluatedRefs],
   };
+
+  if (!conclusive) merged.conclusive = false;
 
   if (hasSkipped) {
     merged.skipped = buildSkippedBucket(skippedItems, skippedNotes);

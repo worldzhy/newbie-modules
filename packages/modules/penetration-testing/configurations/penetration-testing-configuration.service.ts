@@ -1,4 +1,11 @@
-import { BadRequestException, Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
 import { isIP } from "node:net";
 import { Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
@@ -8,6 +15,7 @@ import { evaluatePenetrationTestingGate, parseClockMinutes } from "../gate/penet
 import type { PenetrationTestingGateDecision } from "../gate/penetration-testing-gate";
 import {
   findPlaybook,
+  PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING,
   PENETRATION_TESTING_LEVELS,
   type PenetrationTestingLevel,
 } from "../penetration-testing.constants";
@@ -17,6 +25,7 @@ import {
 } from "../ports/runner-capability.access";
 import type {
   PenetrationTestingConfigurationSnapshot,
+  PenetrationTestingFindingLocation,
   PenetrationTestingMaintenanceWindow,
   PenetrationTestingRunInputs,
 } from "../ports/penetration-testing.contracts";
@@ -59,6 +68,14 @@ type ScopeRow = {
   updatedAt: Date;
 };
 
+/** The finding an L3 dispatch names, read for its origin and its frozen location (ADR-085). */
+type FindingRow = {
+  id: string;
+  standardKey: string;
+  criterionKey: string;
+  metadata: Prisma.JsonValue;
+};
+
 /**
  * The target's execution scope and its per-level readiness projection
  * (ADR-082).
@@ -68,6 +85,12 @@ type ScopeRow = {
  * object — is supplied by the caller and validated here, then frozen into the
  * run snapshot. Readiness answers "could this level dispatch right now"; it
  * never claims a level is ready because of a value the caller must still pick.
+ *
+ * Every gate here runs twice (ADR-090): at admission, so a dispatch is answered
+ * with 400/409 on the request path, and again at execution, because admission is
+ * not a precondition a run row carries — any caller of the skeleton can open one
+ * for this subject kind, and the gates that read other rows (the cross-level
+ * mutex, the L4 cleanup recovery) are exactly the ones a bypassed entry skips.
  */
 @Injectable()
 export class PenetrationTestingConfigurationService {
@@ -124,7 +147,8 @@ export class PenetrationTestingConfigurationService {
 
   /**
    * The single run admission point: read the scope, validate the caller's level
-   * inputs against it, and freeze both into the run's immutable snapshot.
+   * inputs against it, refuse a run that would collide with an active one, and
+   * freeze both into the run's immutable snapshot.
    */
   async requireForRun(
     subjectId: string,
@@ -140,37 +164,60 @@ export class PenetrationTestingConfigurationService {
       );
     }
 
+    const finding = level === "L3" ? await this.findFinding(subjectId, inputs.findingId) : null;
     const snapshot = normalizeConfigurationSnapshot(level, {
       allowedCidrs: scope.allowedCidrs,
       ...(level === "L4" ? { maintenanceWindow: scope.maintenanceWindow } : {}),
       ...inputs,
+      ...(level === "L3" ? { findingLocation: readVerificationTarget(finding) } : {}),
     });
-    const decision = await this.evaluate(subjectId, level, scope, snapshot);
+    const decision = await this.evaluate(subjectId, level, scope, snapshot, { finding });
     if (!decision.ok) {
       throw new BadRequestException(`${level} cannot start a run: ${formatIssue(decision)}`);
     }
+    await this.assertNoConflictingActiveRun(subjectId, level);
     return { configurationId: scope.id, snapshot };
   }
 
   /**
-   * Revalidate a run's frozen inputs at execution time without reading the
-   * current scope. Cleanup recovery is not re-checked: it gates new runs, and
-   * this run was already admitted.
+   * Revalidate a run's frozen inputs at execution time: the values stay the ones
+   * admission froze (ADR-085 D5 — the finding row is not read again, so resolving
+   * or deleting it cannot veto a run), while the gates that read other rows are
+   * re-checked here (ADR-090): the cross-level mutex, with this run's own
+   * `auditId` excluded, and the L4 cleanup recovery.
+   *
+   * The recovery gate compares against the scope's last save, so that one
+   * timestamp is read here — a run admitted against another entry must not act on
+   * unfinished state, and an operator who saved the scope after a failed cleanup
+   * must still be able to dispatch.
    */
   async assertSnapshotForExecution(
     subjectId: string,
     level: PenetrationTestingLevel,
     configurationId: string,
     value: unknown,
+    auditId: string,
   ): Promise<PenetrationTestingConfigurationSnapshot> {
     requireLevel(level);
     const snapshot = normalizeConfigurationSnapshot(level, value);
+    await this.assertNoConflictingActiveRun(subjectId, level, auditId);
+
+    const saved = await this.prisma.penetrationTestingConfiguration.findUnique({
+      where: { id: configurationId },
+      select: { subjectId: true, updatedAt: true },
+    });
+    if (!saved || saved.subjectId !== subjectId) {
+      throw new BadRequestException(
+        `Execution scope ${configurationId} no longer exists for target ${subjectId}; the run cannot proceed.`,
+      );
+    }
+
     const decision = await this.evaluate(
       subjectId,
       level,
-      { id: configurationId, subjectId, allowedCidrs: snapshot.allowedCidrs, updatedAt: new Date(0) },
+      { id: configurationId, subjectId, allowedCidrs: snapshot.allowedCidrs, updatedAt: saved.updatedAt },
       snapshot,
-      { checkCleanupRecovery: false },
+      { finding: null, findingProvedAtAdmission: true },
     );
     if (!decision.ok) {
       throw new BadRequestException(`Run configuration is no longer executable: ${formatIssue(decision)}`);
@@ -178,39 +225,93 @@ export class PenetrationTestingConfigurationService {
     return snapshot;
   }
 
+  /**
+   * The cross-level mutex: active testing is exclusive per target. L4 requires
+   * every other run to be finished, and no lower level may start while L4 is
+   * active — the one invariant the per-version index cannot express, since two
+   * levels are two versions.
+   *
+   * `auditId` names the run asking, so the execution path can exclude the row it
+   * is executing; admission passes nothing because its row does not exist yet.
+   */
+  private async assertNoConflictingActiveRun(
+    subjectId: string,
+    level: PenetrationTestingLevel,
+    auditId?: string,
+  ): Promise<void> {
+    const standardKeys = await this.activeStandardKeys(subjectId, auditId);
+    const conflict =
+      level === "L4" ? standardKeys.length > 0 : standardKeys.includes(PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING);
+    if (conflict) {
+      throw new ConflictException(`Penetration-testing run refused: ACTIVE_RUN_CONFLICT (${standardKeys.join(", ")})`);
+    }
+  }
+
+  /** The standardKeys of the subject's active runs, minus the one asking. */
+  private async activeStandardKeys(subjectId: string, excludeAuditId?: string): Promise<string[]> {
+    const active = await this.prisma.evaluationRun.findMany({
+      where: { subjectId, status: { in: ["QUEUED", "RUNNING"] } },
+      select: { ruleSetVersionId: true, judgmentConfig: true },
+    });
+    const others = excludeAuditId ? active.filter((run) => readAuditId(run.judgmentConfig) !== excludeAuditId) : active;
+    if (others.length === 0) return [];
+    const versions = await this.prisma.evaluationRuleSetVersion.findMany({
+      where: { id: { in: others.map((run) => run.ruleSetVersionId) } },
+      select: { standardKey: true },
+    });
+    return [...new Set(versions.map((version) => version.standardKey))];
+  }
+
   private async evaluate(
     subjectId: string,
     level: PenetrationTestingLevel,
     scope: PenetrationTestingScope | null,
     snapshot: PenetrationTestingConfigurationSnapshot | null,
-    options: { checkCleanupRecovery?: boolean; scopeOnly?: boolean } = {},
+    options: {
+      scopeOnly?: boolean;
+      finding?: FindingRow | null;
+      findingProvedAtAdmission?: boolean;
+    } = {},
   ): Promise<PenetrationTestingGateDecision> {
-    const checkCleanupRecovery = options.checkCleanupRecovery ?? true;
-    const target = await this.prisma.penetrationTestingTarget.findUnique({
-      where: { subjectId },
-      select: { environment: true, verificationStatus: true, isActive: true, skipVerification: true },
-    });
+    const [target, subject] = await Promise.all([
+      this.prisma.penetrationTestingTarget.findUnique({
+        where: { subjectId },
+        select: {
+          environment: true,
+          verificationStatus: true,
+          isActive: true,
+          skipVerification: true,
+          declaredPorts: true,
+        },
+      }),
+      this.prisma.evaluationSubject.findUnique({
+        where: { id: subjectId },
+        select: { subjectKey: true },
+      }),
+    ]);
     if (!target) throw new NotFoundException(`Penetration testing target ${subjectId} not found`);
+    if (!subject) throw new NotFoundException(`Evaluation subject ${subjectId} not found`);
 
     const finding =
-      snapshot?.findingId != null
-        ? await this.prisma.evaluationFinding.findFirst({
-            where: { id: snapshot.findingId, subjectId },
-            select: { id: true },
-          })
-        : null;
+      options.finding !== undefined ? options.finding : await this.findFinding(subjectId, snapshot?.findingId);
     const playbook = findPlaybook(snapshot?.playbookId);
     const testObject =
       level === "L4" && playbook && snapshot?.testObjectId
         ? await this.testObjects.findUsable(snapshot.testObjectId, subjectId, playbook.testObjectKind, new Date())
         : null;
-    const lastL4CleanupFailedAt =
-      checkCleanupRecovery && level === "L4" ? await this.lastL4CleanupFailedAt(subjectId) : null;
+    const l4RecoveryPendingAt = level === "L4" ? await this.l4RecoveryPendingAt(subjectId) : null;
 
     return evaluatePenetrationTestingGate({
       subjectId,
       level,
-      target,
+      target: {
+        environment: target.environment,
+        verificationStatus: target.verificationStatus,
+        isActive: target.isActive,
+        skipVerification: target.skipVerification,
+        origin: subject.subjectKey,
+        ports: target.declaredPorts,
+      },
       configuration:
         scope && snapshot
           ? {
@@ -222,21 +323,40 @@ export class PenetrationTestingConfigurationService {
             }
           : null,
       runnerLevels: this.runner?.levels() ?? [],
-      findingExists: Boolean(finding),
+      runnerAttackClasses: this.runner?.attackClasses() ?? [],
+      finding: finding ? { standardKey: finding.standardKey, criterionKey: finding.criterionKey } : null,
       testObject,
-      lastL4CleanupFailedAt,
+      l4RecoveryPendingAt,
       now: new Date(),
       scopeOnly: options.scopeOnly,
+      findingProvedAtAdmission: options.findingProvedAtAdmission,
     });
   }
 
-  private async lastL4CleanupFailedAt(subjectId: string): Promise<Date | null> {
-    const latest = await this.prisma.penetrationTestingExecution.findFirst({
-      where: { subjectId, level: "L4" },
-      orderBy: { startedAt: "desc" },
-      select: { outcome: true, startedAt: true },
+  private findFinding(subjectId: string, findingId: string | undefined): Promise<FindingRow | null> {
+    if (!findingId) return Promise.resolve(null);
+    return this.prisma.evaluationFinding.findFirst({
+      where: { id: findingId, subjectId },
+      select: { id: true, standardKey: true, criterionKey: true, metadata: true },
     });
-    return latest?.outcome === "CLEANUP_FAILED" ? latest.startedAt : null;
+  }
+
+  /**
+   * When the last L4 execution that has no verified completion began or ended
+   * (ADR-087). Two shapes count: a cleanup that failed, and a row that never
+   * reached a terminal write because the process died mid-action. The mark is
+   * the row's completion, falling back to its start, so saving the scope during
+   * the run no longer hides either one; a later successful L4 no longer shadows
+   * an earlier failure.
+   */
+  private async l4RecoveryPendingAt(subjectId: string): Promise<Date | null> {
+    const latest = await this.prisma.penetrationTestingExecution.findFirst({
+      where: { subjectId, level: "L4", OR: [{ outcome: "CLEANUP_FAILED" }, { finishedAt: null }] },
+      orderBy: { startedAt: "desc" },
+      select: { startedAt: true, finishedAt: true },
+    });
+    if (!latest) return null;
+    return latest.finishedAt ?? latest.startedAt;
   }
 }
 
@@ -292,7 +412,54 @@ export function normalizeConfigurationSnapshot(
   value: unknown,
 ): PenetrationTestingConfigurationSnapshot {
   const scope = normalizeScopeInput(value);
-  return { ...scope, ...normalizeRunInputs(level, value) };
+  return { ...scope, ...normalizeRunInputs(level, value), ...normalizeSnapshotFindingLocation(level, value) };
+}
+
+/**
+ * The frozen L3 location (ADR-085 D1). The module writes this field itself, so a
+ * stored value that does not parse means the snapshot was tampered with.
+ */
+function normalizeSnapshotFindingLocation(
+  level: PenetrationTestingLevel,
+  value: unknown,
+): { findingLocation?: PenetrationTestingFindingLocation } {
+  const raw = isRecord(value) ? value.findingLocation : undefined;
+  if (raw == null) return {};
+  if (level !== "L3") throw new BadRequestException("findingLocation is only valid for L3.");
+  const location = readFindingLocation(raw);
+  if (!location) {
+    throw new BadRequestException("findingLocation must be an http(s) url with optional method and parameter.");
+  }
+  return { findingLocation: location };
+}
+
+/**
+ * The engine finding's own coordinate (ADR-085 D2). Absent or malformed means
+ * the finding is not verifiable: the module never guesses a location.
+ */
+function readVerificationTarget(finding: FindingRow | null): PenetrationTestingFindingLocation | undefined {
+  const metadata = finding?.metadata;
+  if (!isRecord(metadata)) return undefined;
+  return readFindingLocation(metadata.verificationTarget);
+}
+
+function readFindingLocation(value: unknown): PenetrationTestingFindingLocation | undefined {
+  if (!isRecord(value)) return undefined;
+  const url = typeof value.url === "string" ? value.url.trim() : "";
+  if (!isAbsoluteHttpUrl(url)) return undefined;
+  const method = typeof value.method === "string" ? value.method.trim().toUpperCase() : "";
+  if (method && !/^[A-Z]+$/.test(method)) return undefined;
+  const parameter = typeof value.parameter === "string" ? value.parameter.trim() : "";
+  return { url, ...(method ? { method } : {}), ...(parameter ? { parameter } : {}) };
+}
+
+function isAbsoluteHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.hostname !== "";
+  } catch {
+    return false;
+  }
 }
 
 export function normalizeCidrs(input: string[]): string[] {
@@ -369,6 +536,16 @@ function requireLevel(value: string): void {
       `Level '${value}' is not supported; expected ${PENETRATION_TESTING_LEVELS.join(", ")}.`,
     );
   }
+}
+
+/**
+ * The auditId a run row carries (ADR-087): the identity of one execution, so the
+ * execution-time mutex can tell "another run" from "the run asking".
+ */
+function readAuditId(judgmentConfig: Prisma.JsonValue): string | null {
+  if (!isRecord(judgmentConfig)) return null;
+  const auditId = judgmentConfig.auditId;
+  return typeof auditId === "string" ? auditId : null;
 }
 
 function formatIssue(decision: PenetrationTestingGateDecision): string {

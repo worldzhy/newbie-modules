@@ -1,7 +1,6 @@
-import { ConflictException, Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import type { EvaluationRun } from "@generated/prisma/client";
-import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { EvaluationCriteriaService } from "@modules/evaluation/evaluation-criteria.service";
 import { EvaluationFindingService } from "@modules/evaluation/evaluation-finding.service";
 import type { ListEvaluationFindingsInput } from "@modules/evaluation/evaluation-finding.service";
@@ -15,7 +14,6 @@ import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
 import { PenetrationTestingConfigurationService } from "../configurations/penetration-testing-configuration.service";
 import {
   PENETRATION_TESTING_KEY_BY_LEVEL,
-  PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING,
   PENETRATION_TESTING_SUBJECT_KIND_WEB_TARGET,
   type PenetrationTestingLevel,
 } from "../penetration-testing.constants";
@@ -27,14 +25,18 @@ export interface StartPenetrationTestingRunInput extends PenetrationTestingRunIn
   requestedBy?: string;
 }
 
-/** The only run entry point for manual and scheduled dispatch (ADR-078). */
+/**
+ * The penetration-testing dispatch entry for manual and scheduled runs
+ * (ADR-078). It is not the only way a run row for this subject kind can be
+ * opened — any feature may call the skeleton's `open` — so the gates this
+ * service leans on are re-checked on the execution path (ADR-090).
+ */
 @Injectable()
 export class PenetrationTestingRunService {
   private readonly logger = new Logger(PenetrationTestingRunService.name);
 
   constructor(
     private readonly runner: EvaluationRunnerService,
-    private readonly prisma: PrismaService,
     private readonly configurations: PenetrationTestingConfigurationService,
     private readonly runs: EvaluationRunService,
     private readonly criteria: EvaluationCriteriaService,
@@ -44,17 +46,10 @@ export class PenetrationTestingRunService {
 
   async startRun(input: StartPenetrationTestingRunInput): Promise<{ runId: string }> {
     const standardKey = PENETRATION_TESTING_KEY_BY_LEVEL[input.level];
+    // Admission is one call: scope, level inputs, cleanup recovery and the
+    // cross-level mutex are all decided by the gate service (ADR-090), which
+    // re-checks the row-reading gates at execution time as well.
     const { configurationId, snapshot } = await this.configurations.requireForRun(input.subjectId, input.level, input);
-    const activeStandardKeys = await this.activeStandardKeys(input.subjectId);
-    const conflict =
-      input.level === "L4"
-        ? activeStandardKeys.length > 0
-        : activeStandardKeys.includes(PENETRATION_TESTING_KEY_DESTRUCTIVE_TESTING);
-    if (conflict) {
-      throw new ConflictException(
-        `Penetration-testing run refused: ACTIVE_RUN_CONFLICT (${activeStandardKeys.join(", ")})`,
-      );
-    }
 
     const run = await this.runner.open({
       subjectId: input.subjectId,
@@ -109,7 +104,14 @@ export class PenetrationTestingRunService {
     return this.findings.listFindings(query);
   }
 
-  /** Stop a QUEUED or RUNNING run and fence subsequent runner writes. */
+  /**
+   * Stop a QUEUED or RUNNING run and fence subsequent skeleton writes (ADR-087).
+   *
+   * The run row is the record of the operator's action. The execution audit row
+   * is not touched: this module cannot terminate a scan already inside the
+   * runner, so writing `KILLED` here would either be overwritten by the real
+   * outcome or erase a completed execution's facts.
+   */
   async stopRun(runId: string, operatorId: string, reason?: string): Promise<{ runId: string; status: string }> {
     const run = await this.runs.findById(runId, PENETRATION_TESTING_SUBJECT_KIND_WEB_TARGET);
     if (!run) return { runId, status: "NOT_FOUND" };
@@ -117,32 +119,8 @@ export class PenetrationTestingRunService {
     if (terminal.includes(run.status)) {
       return { runId, status: run.status };
     }
-    const cancelReason = reason ?? `Cancelled by ${operatorId}`;
-    await this.runs.markCancelled(runId, cancelReason);
-    const auditId =
-      typeof run.judgmentConfig === "object" && run.judgmentConfig
-        ? String((run.judgmentConfig as Record<string, unknown>).auditId ?? "")
-        : "";
-    if (auditId) {
-      await this.prisma.penetrationTestingExecution.updateMany({
-        where: { auditId },
-        data: { outcome: "KILLED", killedAt: new Date(), killReason: cancelReason, finishedAt: new Date() },
-      });
-    }
+    await this.runs.markCancelled(runId, reason ?? `Cancelled by ${operatorId}`);
     return { runId, status: "CANCELLED" };
-  }
-
-  private async activeStandardKeys(subjectId: string): Promise<string[]> {
-    const active = await this.prisma.evaluationRun.findMany({
-      where: { subjectId, status: { in: ["QUEUED", "RUNNING"] } },
-      select: { ruleSetVersionId: true },
-    });
-    if (active.length === 0) return [];
-    const versions = await this.prisma.evaluationRuleSetVersion.findMany({
-      where: { id: { in: active.map((run) => run.ruleSetVersionId) } },
-      select: { standardKey: true },
-    });
-    return [...new Set(versions.map((version) => version.standardKey))];
   }
 }
 

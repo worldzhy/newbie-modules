@@ -4,6 +4,7 @@
 日期：2026-12-14
 归属：registry 模块契约；宿主迁移与 runner 能力见 nightwatch-backend ADR-089
 Supersedes: ADR-078 的 D1（配置表形状与按等级行）、D2（`POST /runs` 只接收 `subjectId` 与 `level`）以及 D5 中按等级读取配置的路由；ADR-078 的目标身份、criteria、预算、互斥、清理门禁与审计契约继续生效
+Superseded by: ADR-086（D4 的能力端口形状与 L3 就绪口径）；D1–D3、D5、D6 继续生效
 
 ## 背景
 

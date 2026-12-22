@@ -29,7 +29,7 @@ import {
 /**
  * Composition contract tests (ADR-046): the registry makes "which mechanisms
  * judge this key" a readable structure, and the merge function enforces the
- * five rules that make multi-mechanism results defined behavior.
+ * rules that make multi-mechanism results defined behavior.
  */
 
 const EMPTY: EvaluationJudgment = { verdicts: [], findings: [], evaluatedRefs: [] };
@@ -197,6 +197,20 @@ test("merge: an evidence id skipped by two mechanisms is counted once so items.l
   assert.equal(merged.skipped?.total, 1);
   assert.deepEqual(merged.skipped?.items, ["e-1"]);
   assert.equal(merged.skipped?.note, "a: budget exhausted b: negative cache");
+});
+
+test("merge: one inconclusive mechanism makes the merged judgment inconclusive (ADR-091 D2)", () => {
+  const bothConclusive = mergeJudgments([
+    { mechanismName: "a", judgment: judgment({ conclusive: true }) },
+    { mechanismName: "b", judgment: judgment({}) },
+  ]);
+  assert.notEqual(bothConclusive.conclusive, false);
+
+  const oneInconclusive = mergeJudgments([
+    { mechanismName: "a", judgment: judgment({ conclusive: true }) },
+    { mechanismName: "b", judgment: judgment({ conclusive: false }) },
+  ]);
+  assert.equal(oneInconclusive.conclusive, false);
 });
 
 test("dispatcher: unknown standardKey is a contract error, known keys run their mechanisms", async () => {

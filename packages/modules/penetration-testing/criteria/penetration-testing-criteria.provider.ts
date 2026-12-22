@@ -4,7 +4,7 @@ import type { EvaluationSubjectRef } from "@modules/evaluation/ports/evaluation.
 
 import {
   isPenetrationTestingKey,
-  PENETRATION_TESTING_RULE_SET_VERSION,
+  PENETRATION_TESTING_RULE_SET_VERSIONS,
   PENETRATION_TESTING_SUBJECT_KIND_WEB_TARGET,
 } from "../penetration-testing.constants";
 import { PenetrationTestingCriteriaSeed } from "./penetration-testing-criteria.seed";
@@ -30,6 +30,6 @@ export class PenetrationTestingCriteriaProvider implements CriteriaProvider {
     const standardKey = runConfig?.standardKey;
     if (!isPenetrationTestingKey(standardKey)) return null;
     await this.seed.seedAll();
-    return { standardKey, version: PENETRATION_TESTING_RULE_SET_VERSION };
+    return { standardKey, version: PENETRATION_TESTING_RULE_SET_VERSIONS[standardKey] };
   }
 }

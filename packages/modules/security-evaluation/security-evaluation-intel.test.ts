@@ -232,6 +232,7 @@ test("the judgment maps examined candidates to manifest ids and budget cut-offs 
   assert.equal(result.findings[0].metadata?.knowledgeItemId, "hard");
   assert.deepEqual(result.evaluatedRefs, ["threat-knowledge:hard", "threat-knowledge:not-relevant"]);
   assert.equal(result.skipped, undefined);
+  assert.notEqual(result.conclusive, false);
   assert.deepEqual(result.metadata, { matchedCount: 1, scopeEntities: 2 });
   assert.deepEqual(
     recorded.map((entry) => entry.knowledgeItemId),
@@ -260,10 +261,11 @@ test("the re-rank budget leaves overflow candidates in the judgment skipped buck
   assert.equal(result.skipped?.total, 2);
   assert.deepEqual(result.skipped?.items, ["threat-knowledge:rerank-100", "threat-knowledge:rerank-101"]);
   assert.match(result.skipped?.note ?? "", new RegExp(`budget of ${SECURITY_EVALUATION_INTEL_RE_RANK_BUDGET}`));
+  assert.equal(result.conclusive, false);
   assert.equal(recorded.length, SECURITY_EVALUATION_INTEL_RE_RANK_BUDGET);
 });
 
-test("INTEL collection fails closed on an unknown subject and short-circuits a subject with no entities", async () => {
+test("INTEL collection fails closed on an unknown subject and on a subject with no entity", async () => {
   const { port } = stubNegativeCache();
   const build = (scope: SecurityEvaluationScopeEntitiesProvider | undefined) =>
     new SecurityEvaluationEvidenceProvider(
@@ -280,8 +282,51 @@ test("INTEL collection fails closed on an unknown subject and short-circuits a s
     () => build({ listScopeEntities: async () => null }),
     (error: unknown) => error instanceof BadRequestException,
   );
-  const empty = await build({ listScopeEntities: async () => [] });
-  assert.deepEqual(empty.items, []);
+  // Nothing to match against is not a clean result (ADR-091 D1).
+  await assert.rejects(
+    () => build({ listScopeEntities: async () => [] }),
+    (error: unknown) => error instanceof BadRequestException,
+  );
+});
+
+test("a collection cut by the evidence budget is inconclusive (ADR-091 D2)", async () => {
+  const rows = Array.from({ length: SECURITY_EVALUATION_INTEL_EVIDENCE_BUDGET + 1 }, (_, index) => row(`cut-${index}`));
+  const evidence = await buildEvidence(stubPrisma(rows), stubNegativeCache(rows).port);
+
+  assert.equal(evidence.conclusive, false);
+});
+
+test("a judgment with no candidates is inconclusive instead of closing every finding", async () => {
+  // The scope resolves, but the match window holds no knowledge item at all.
+  const evidence = await buildEvidence(stubPrisma([]), stubNegativeCache().port);
+  const matchService = new SecurityEvaluationIntelMatchService(
+    stubNegativeCache().port,
+    stubReRanker({ kind: "not-relevant", finalRelevant: false, reason: "No entity impact." }),
+  );
+
+  const result = await new SecurityEvaluationIntelJudgment(matchService).judge(judgmentInput(evidence.items));
+
+  assert.deepEqual(result.findings, []);
+  assert.deepEqual(result.evaluatedRefs, []);
+  assert.equal(result.conclusive, false);
+  assert.match(result.summary ?? "", /no threat-intelligence material/i);
+});
+
+test("candidates the model could not judge are skipped and leave the run inconclusive", async () => {
+  const rows = [row("kn-unavailable", { severity: "high" })];
+  const { port } = stubNegativeCache(rows);
+  const evidence = await buildEvidence(stubPrisma(rows), port);
+  const matchService = new SecurityEvaluationIntelMatchService(
+    port,
+    stubReRanker({ kind: "unavailable", finalRelevant: false, reason: "model is down" }),
+  );
+
+  const result = await new SecurityEvaluationIntelJudgment(matchService).judge(judgmentInput(evidence.items));
+
+  assert.equal(result.conclusive, false);
+  assert.deepEqual(result.skipped?.items, ["threat-knowledge:kn-unavailable"]);
+  assert.equal(result.skipped?.total, 1);
+  assert.match(result.skipped?.note ?? "", /could not be judged/);
 });
 
 function reRankerReturning(payload: unknown): SecurityEvaluationIntelReRanker {
@@ -330,6 +375,7 @@ test("unavailable verdicts are never cached and leave the candidate unexamined",
 
   assert.equal(recorded.length, 0);
   assert.deepEqual(outcome.examinedRefs, []);
+  assert.deepEqual(outcome.unavailableRefs, ["kn-1"]);
 });
 
 test("the re-rank request signature is content-addressed over the exact model input", () => {

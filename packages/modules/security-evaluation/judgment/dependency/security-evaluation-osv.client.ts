@@ -63,7 +63,23 @@ export class SecurityEvaluationOsvClient {
           }),
         });
         const rawResults = payload.results;
-        const results = (Array.isArray(rawResults) ? rawResults : []) as { vulns?: unknown }[];
+        const results = Array.isArray(rawResults) ? (rawResults as { vulns?: unknown }[]) : null;
+        // OSV answers one entry per query, and an entry without `vulns` is the
+        // normal "no known vulnerability" shape. A short, missing or malformed
+        // answer is not that: the packages it leaves out were never judged, so
+        // the whole chunk is reported as failed instead of counted clean
+        // (ADR-091 D5).
+        if (
+          !results ||
+          results.length !== chunk.length ||
+          results.some((entry) => typeof entry !== "object" || entry === null)
+        ) {
+          throw new Error(
+            `OSV querybatch answered ${
+              results ? `${results.length} result(s)` : "no result array"
+            } for ${chunk.length} queried package(s).`,
+          );
+        }
         chunk.forEach((pkg, resultIndex) => {
           const rawVulns = results[resultIndex]?.vulns;
           const vulns = Array.isArray(rawVulns)

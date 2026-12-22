@@ -21,6 +21,16 @@ export interface EvidenceCollection {
   declaredUnlinked: EvaluationCoverageBucket;
   /** Material the collector could not gather, with the reason in `note`. */
   skipped: EvaluationCoverageBucket;
+  /**
+   * Whether the collection gathered everything a judgment needs to re-observe
+   * an existing finding (ADR-091 D2). Defaults to `true`. A collector that
+   * dropped material — an evidence budget, a truncated source — must set
+   * `false`: the runner then does not resolve absent findings on this run's
+   * behalf, because material it never registered could not be looked at.
+   * Cut-offs that can never carry a finding (a host listing that only drops
+   * paths no earlier run ever registered) stay `true`.
+   */
+  conclusive?: boolean;
 }
 
 export interface EvidenceProvider {

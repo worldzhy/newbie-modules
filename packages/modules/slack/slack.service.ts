@@ -1,82 +1,22 @@
-import { Injectable, Logger, NotFoundException } from "@nestjs/common";
-import { ConfigService } from "@nestjs/config";
-import { ChatPostMessageArguments, WebAPICallResult, WebClient } from "@slack/web-api";
-import PQueue from "p-queue";
-import pRetry from "p-retry";
+import { Injectable } from "@nestjs/common";
+import { SlackClient } from "./slack.client";
 
-/// Fixed delivery behaviour (ADR-033: a tuning knob nobody tuned stays code,
-/// not environment surface). Rate-limit rejections are accepted silently and
-/// failed sends are retried three times before being dropped.
-const REJECT_RATE_LIMITED_CALLS = false;
-const SEND_RETRIES = 3;
-
+/**
+ * Factory for per-workspace Slack clients.
+ *
+ * A deployment may talk to several Slack workspaces, so the bot token is a
+ * parameter, not configuration: the host owns where tokens live.
+ *
+ * There is no deployment-wide setting. The API base URL is not environment
+ * surface (ADR-053): every deployment talks to Slack's own endpoint, so it
+ * stays a code-level injection point (`SlackClientConfig.slackApiUrl`) for
+ * tests, or for a gateway if one ever becomes real, instead of a key every
+ * host would have to declare empty.
+ */
 @Injectable()
 export class SlackService {
-  private config: {
-    token: any;
-    slackApiUrl: any;
-  };
-  private client: WebClient;
-  private logger = new Logger(SlackService.name);
-  private queue = new PQueue({ concurrency: 1 });
-
-  constructor(private configService: ConfigService) {
-    this.config = this.configService.getOrThrow("modules.slack");
-
-    if (this.config.token)
-      this.client = new WebClient(this.config.token, {
-        slackApiUrl: this.config.slackApiUrl,
-        rejectRateLimitedCalls: REJECT_RATE_LIMITED_CALLS,
-      });
-  }
-
-  send(options: ChatPostMessageArguments) {
-    this.queue
-      .add(() =>
-        pRetry(() => this.sendMessage(options), {
-          retries: SEND_RETRIES,
-          onFailedAttempt: (error) => {
-            this.logger.error(
-              `Message to ${options.channel} failed, retrying (${error.retriesLeft} attempts left)`,
-              error.error.name,
-            );
-          },
-        }),
-      )
-      .then(() => {})
-      .catch(() => {});
-  }
-
-  sendToChannel(channelName: string, text: string) {
-    this.queue
-      .add(() =>
-        pRetry(() => this.sendMessageToChannel(channelName, text), {
-          retries: SEND_RETRIES,
-          onFailedAttempt: (error) => {
-            this.logger.error(
-              `Message to ${channelName} failed, retrying (${error.retriesLeft} attempts left)`,
-              error.error.name,
-            );
-          },
-        }),
-      )
-      .then(() => {})
-      .catch(() => {});
-  }
-
-  private async sendMessageToChannel(channelName: string, text: string) {
-    const conversations = (await this.client.conversations.list()) as WebAPICallResult & {
-      channels: { name: string; id: string }[];
-    };
-    const channel = conversations.channels.find((channel) => channel.name === channelName);
-    if (channel) {
-      const options: ChatPostMessageArguments = { text, channel: channel.id };
-      return this.client.chat.postMessage(options);
-    } else {
-      throw new NotFoundException("Your channel does not exist.");
-    }
-  }
-  private async sendMessage(options: ChatPostMessageArguments) {
-    return this.client.chat.postMessage(options);
+  /** Build the client for one bot token. */
+  createClient(token: string): SlackClient {
+    return new SlackClient({ token });
   }
 }

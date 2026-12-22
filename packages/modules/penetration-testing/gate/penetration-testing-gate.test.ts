@@ -9,6 +9,7 @@ import {
   type PenetrationTestingRunGateRecord,
 } from "./penetration-testing-gate";
 import type { PenetrationTestingTestObjectRecord } from "../assets/penetration-testing-test-object.service";
+import { PENETRATION_TESTING_L3_ATTACK_CLASSES, PENETRATION_TESTING_PLAYBOOKS } from "../penetration-testing.constants";
 
 const now = new Date("2026-11-21T10:00:00.000Z"); // 18:00 in Asia/Shanghai
 const target = {
@@ -16,9 +17,12 @@ const target = {
   verificationStatus: "VERIFIED",
   isActive: true,
   skipVerification: false,
+  origin: "https://example.com",
+  ports: [],
 };
 const maintenanceWindow = { startTime: "17:00", endTime: "19:00", timezone: "Asia/Shanghai" };
 const allLevels = ["L1", "L2", "L3", "L4"] as const;
+const allAttackClasses = ["sql-injection", "stored-xss", "command-injection", "unrestricted-file-upload"] as const;
 
 function configuration(overrides: Partial<PenetrationTestingRunGateRecord> = {}): PenetrationTestingRunGateRecord {
   return {
@@ -55,15 +59,27 @@ function input(overrides: Partial<PenetrationTestingGateInput> = {}): Penetratio
     target,
     configuration: configuration(),
     runnerLevels: allLevels,
-    findingExists: false,
+    runnerAttackClasses: allAttackClasses,
+    finding: null,
     testObject: testObject(),
-    lastL4CleanupFailedAt: null,
+    l4RecoveryPendingAt: null,
     now,
     ...overrides,
   };
 }
 
 describe("penetration-testing gate", () => {
+  it("maps every verifiable attack class to a playbook", () => {
+    for (const [criterionKey, classes] of Object.entries(PENETRATION_TESTING_L3_ATTACK_CLASSES)) {
+      assert.ok(classes.length > 0, `${criterionKey} must map to at least one class`);
+      for (const attackClass of classes) {
+        assert.ok(
+          PENETRATION_TESTING_PLAYBOOKS.some((playbook) => playbook.attackClass === attackClass),
+          `${attackClass} has no playbook`,
+        );
+      }
+    }
+  });
   it("fails closed for inactive, unverified, revoked or missing target scope", () => {
     for (const [candidate, reason] of [
       [input({ target: { ...target, isActive: false } }), "TARGET_NOT_ACTIVE"],
@@ -122,9 +138,15 @@ describe("penetration-testing gate", () => {
   });
 
   it("requires an L3 finding on the subject and a known attack class", () => {
-    const l3 = configuration({ level: "L3", findingId: "finding-1", attackClass: "sql-injection" });
+    const l3 = configuration({
+      level: "L3",
+      findingId: "finding-1",
+      attackClass: "sql-injection",
+      findingLocation: { url: "https://example.com/login", method: "POST", parameter: "q" },
+    });
+    const scanFinding = { standardKey: "vulnerability-scan", criterionKey: "injection" };
     const missingFinding = evaluatePenetrationTestingGate(
-      input({ level: "L3", configuration: l3, testObject: null, findingExists: false }),
+      input({ level: "L3", configuration: l3, testObject: null, finding: null }),
     );
     assert.equal(missingFinding.ok, false);
     if (!missingFinding.ok) assert.equal(missingFinding.reason, "L3_FINDING_NOT_FOUND");
@@ -134,16 +156,80 @@ describe("penetration-testing gate", () => {
         level: "L3",
         configuration: configuration({ ...l3, attackClass: "unknown" }),
         testObject: null,
-        findingExists: true,
+        finding: scanFinding,
       }),
     );
     assert.equal(unknownClass.ok, false);
     if (!unknownClass.ok) assert.equal(unknownClass.reason, "L3_ATTACK_CLASS_UNKNOWN");
 
     const valid = evaluatePenetrationTestingGate(
-      input({ level: "L3", configuration: l3, testObject: null, findingExists: true }),
+      input({ level: "L3", configuration: l3, testObject: null, finding: scanFinding }),
     );
     assert.equal(valid.ok, true);
+  });
+
+  it("refuses an L3 finding that is not a scan finding or not mapped to the chosen class", () => {
+    const l3 = configuration({
+      level: "L3",
+      findingId: "finding-1",
+      attackClass: "sql-injection",
+      findingLocation: { url: "https://example.com/login" },
+    });
+
+    const l1Finding = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: l3,
+        testObject: null,
+        finding: { standardKey: "attack-surface", criterionKey: "technology-disclosure" },
+      }),
+    );
+    assert.equal(l1Finding.ok, false);
+    if (!l1Finding.ok) {
+      assert.equal(l1Finding.reason, "L3_ATTACK_CLASS_MISMATCH");
+      assert.equal(l1Finding.detail, "technology-disclosure/sql-injection");
+    }
+
+    const unmappedClass = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: configuration({ ...l3, attackClass: "unrestricted-file-upload" }),
+        testObject: null,
+        finding: { standardKey: "vulnerability-scan", criterionKey: "injection" },
+      }),
+    );
+    assert.equal(unmappedClass.ok, false);
+    if (!unmappedClass.ok) assert.equal(unmappedClass.reason, "L3_ATTACK_CLASS_MISMATCH");
+
+    const uploadFinding = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: configuration({
+          ...l3,
+          attackClass: "unrestricted-file-upload",
+          findingLocation: { url: "https://example.com/upload", method: "PUT", parameter: "file" },
+        }),
+        testObject: null,
+        finding: { standardKey: "vulnerability-scan", criterionKey: "unrestricted-upload" },
+      }),
+    );
+    assert.equal(uploadFinding.ok, true);
+  });
+
+  it("refuses an L3 finding without a frozen location", () => {
+    const decision = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: configuration({ level: "L3", findingId: "finding-1", attackClass: "sql-injection" }),
+        testObject: null,
+        finding: { standardKey: "vulnerability-scan", criterionKey: "injection" },
+      }),
+    );
+    assert.equal(decision.ok, false);
+    if (!decision.ok) {
+      assert.equal(decision.reason, "L3_FINDING_NOT_VERIFIABLE");
+      assert.equal(decision.detail, "injection");
+    }
   });
 
   it("skips dispatch inputs in the readiness projection", () => {
@@ -213,11 +299,11 @@ describe("penetration-testing gate", () => {
   });
 
   it("keeps L4 paused after failed cleanup until the scope is saved again", () => {
-    const failedAt = new Date("2026-11-21T09:30:00.000Z");
+    const pendingSince = new Date("2026-11-21T09:30:00.000Z");
     const paused = evaluatePenetrationTestingGate(
       input({
         configuration: configuration({ scopeUpdatedAt: new Date("2026-11-21T09:00:00.000Z") }),
-        lastL4CleanupFailedAt: failedAt,
+        l4RecoveryPendingAt: pendingSince,
       }),
     );
     assert.equal(paused.ok, false);
@@ -226,10 +312,129 @@ describe("penetration-testing gate", () => {
     const recovered = evaluatePenetrationTestingGate(
       input({
         configuration: configuration({ scopeUpdatedAt: new Date("2026-11-21T09:45:00.000Z") }),
-        lastL4CleanupFailedAt: failedAt,
+        l4RecoveryPendingAt: pendingSince,
       }),
     );
     assert.equal(recovered.ok, true);
+  });
+
+  it("keeps L4 paused when the scope was saved while the L4 run was still in flight", () => {
+    // The cleanup failure is marked by its completion, so a scope save that
+    // happened after the run started no longer counts as a recovery (ADR-087).
+    const decision = evaluatePenetrationTestingGate(
+      input({
+        configuration: configuration({ scopeUpdatedAt: new Date("2026-11-21T09:40:00.000Z") }),
+        l4RecoveryPendingAt: new Date("2026-11-21T09:45:00.000Z"),
+      }),
+    );
+    assert.equal(decision.ok, false);
+    if (!decision.ok) assert.equal(decision.reason, "L4_CLEANUP_PENDING_RECOVERY");
+  });
+
+  it("refuses an L3 attack class this deployment's runner does not implement", () => {
+    const configurationWithFinding = configuration({
+      level: "L3",
+      findingId: "finding-1",
+      attackClass: "stored-xss",
+      findingLocation: { url: "https://example.com/login" },
+    });
+    const decision = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: configurationWithFinding,
+        testObject: null,
+        runnerAttackClasses: ["sql-injection"],
+        finding: { standardKey: "vulnerability-scan", criterionKey: "injection" },
+      }),
+    );
+    assert.equal(decision.ok, false);
+    if (!decision.ok) {
+      assert.equal(decision.reason, "L3_ATTACK_CLASS_NOT_SUPPORTED");
+      assert.equal(decision.detail, "stored-xss");
+    }
+  });
+
+  it("reports L3 unready when the deployment declares no attack class at all", () => {
+    const decision = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: configuration({ level: "L3" }),
+        testObject: null,
+        runnerAttackClasses: [],
+        scopeOnly: true,
+      }),
+    );
+    assert.equal(decision.ok, false);
+    if (!decision.ok) {
+      assert.equal(decision.reason, "L3_ATTACK_CLASS_NOT_SUPPORTED");
+      assert.equal(decision.detail, "no executable attack class");
+    }
+  });
+
+  it("refuses an L3 location that does not sit on the target (ADR-086)", () => {
+    const configurationWithFinding = configuration({
+      level: "L3",
+      findingId: "finding-1",
+      attackClass: "sql-injection",
+      findingLocation: { url: "https://elsewhere.example.net/login" },
+    });
+    const decision = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: configurationWithFinding,
+        testObject: null,
+        finding: { standardKey: "vulnerability-scan", criterionKey: "injection" },
+      }),
+    );
+    assert.equal(decision.ok, false);
+    if (!decision.ok) assert.equal(decision.reason, "L3_FINDING_OUTSIDE_TARGET");
+
+    const undeclaredPort = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: configuration({
+          ...configurationWithFinding,
+          findingLocation: { url: "https://example.com:8443/login" },
+        }),
+        testObject: null,
+        finding: { standardKey: "vulnerability-scan", criterionKey: "injection" },
+      }),
+    );
+    assert.equal(undeclaredPort.ok, false);
+    if (!undeclaredPort.ok) assert.equal(undeclaredPort.reason, "L3_FINDING_OUTSIDE_TARGET");
+  });
+
+  it("revalidates an admitted L3 snapshot without reading the finding row (ADR-085 D5)", () => {
+    const decision = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: configuration({
+          level: "L3",
+          findingId: "finding-1",
+          attackClass: "sql-injection",
+          findingLocation: { url: "https://example.com/login" },
+        }),
+        testObject: null,
+        finding: null,
+        findingProvedAtAdmission: true,
+      }),
+    );
+    assert.equal(decision.ok, true);
+
+    const withoutLocation = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: configuration({ level: "L3", findingId: "finding-1", attackClass: "sql-injection" }),
+        testObject: null,
+        finding: null,
+        findingProvedAtAdmission: true,
+      }),
+    );
+    assert.equal(withoutLocation.ok, false);
+    if (!withoutLocation.ok) {
+      assert.equal(withoutLocation.reason, "L3_FINDING_NOT_VERIFIABLE");
+      assert.equal(withoutLocation.detail, "snapshot");
+    }
   });
 
   it("evaluates daily windows in their own time zone, including windows crossing midnight", () => {

@@ -56,13 +56,26 @@ interface BuildOptions {
   /** When set, the run row cannot be read back after the markFailed conflict. */
   rowLookupFails?: boolean;
   /** When set, assertActive throws — the runner must stop writing on a dead run. */
-  assertActiveFailure?: { kind: "stale" | "restarted" };
+  assertActiveFailure?: { kind: "stale" | "restarted" | "cancelled" };
+  /** When set, the operator cancels the run while evidence is being collected. */
+  cancelAfterCollect?: boolean;
+  /** When set, the row is CANCELLED: markFailed conflicts and the read-back says so. */
+  cancelledRow?: boolean;
+  /** Conclusiveness facts of the collection and the judgment (ADR-091 D2). */
+  conclusive?: { evidence?: boolean; judgment?: boolean };
 }
+
+const EMPTY_COLLECTION: EvidenceCollectionStub = {
+  items: [{ id: EVIDENCE_ID, layer: "fact", source: "lockfile", summary: "lodash 4.17.20", observedAt: new Date() }],
+  declaredUnlinked: { total: 0 },
+  skipped: { total: 0 },
+};
 
 function buildRunner(options: BuildOptions = {}) {
   const terminal: TerminalRow[] = [];
   const emitted: { key: string; payload: Record<string, unknown> }[] = [];
   const observed: EvaluationRunFinishedEvent[] = [];
+  const resolveCalls = { count: 0 };
 
   const running = {
     id: "run-1",
@@ -73,20 +86,25 @@ function buildRunner(options: BuildOptions = {}) {
     status: "RUNNING",
   } as unknown as EvaluationRun;
 
+  const state = { cancelled: false };
+
   const providers = {
     getEvidenceProvider: () => ({
-      collect:
-        options.collect ??
-        (async () => ({
-          items: [
-            { id: EVIDENCE_ID, layer: "fact", source: "lockfile", summary: "lodash 4.17.20", observedAt: new Date() },
-          ],
-          declaredUnlinked: { total: 0 },
-          skipped: { total: 0 },
-        })),
+      collect: async () => {
+        const collection = options.collect ? await options.collect() : EMPTY_COLLECTION;
+        if (options.cancelAfterCollect) state.cancelled = true;
+        return options.conclusive?.evidence === undefined
+          ? collection
+          : { ...collection, conclusive: options.conclusive.evidence };
+      },
     }),
     getJudgmentPort: () => ({
-      judge: async () => ({ verdicts: [], findings: [], evaluatedRefs: [EVIDENCE_ID] }),
+      judge: async () => ({
+        verdicts: [],
+        findings: [],
+        evaluatedRefs: [EVIDENCE_ID],
+        conclusive: options.conclusive?.judgment,
+      }),
     }),
     getObserver: () => ({
       onRunFinished: async (event: EvaluationRunFinishedEvent) => {
@@ -116,6 +134,9 @@ function buildRunner(options: BuildOptions = {}) {
       if (options.assertActiveFailure?.kind === "restarted") {
         throw new Error("Evaluation run run-1 was restarted while this execution was in flight");
       }
+      if (options.assertActiveFailure?.kind === "cancelled" || state.cancelled) {
+        throw new Error("Evaluation run run-1 is no longer active (status CANCELLED) — superseded or reaped as stale");
+      }
     },
     markSucceeded: async () => {
       terminal.push({ status: "SUCCEEDED" });
@@ -124,10 +145,16 @@ function buildRunner(options: BuildOptions = {}) {
       if (options.reapedError !== undefined) {
         throw new Error("Evaluation run run-1 cannot be marked failed: it is already FAILED (reaped as stale)");
       }
+      if (options.cancelledRow) {
+        throw new Error("Evaluation run run-1 cannot be marked failed: it is already CANCELLED");
+      }
       terminal.push({ status: "FAILED", error: formatRunError(error) });
     },
     findById: async () => {
       if (options.rowLookupFails) throw new Error("Evaluation run run-1 not found");
+      if (options.cancelledRow) {
+        return { ...running, status: "CANCELLED", failureReason: "Run cancelled by operator" };
+      }
       return { ...running, status: "FAILED", failureReason: options.reapedError ?? null };
     },
   };
@@ -138,7 +165,10 @@ function buildRunner(options: BuildOptions = {}) {
 
   const findings = {
     recordFindings: async () => [],
-    resolveAbsentFindings: async () => 0,
+    resolveAbsentFindings: async () => {
+      resolveCalls.count += 1;
+      return 0;
+    },
   };
 
   const events = {
@@ -160,7 +190,7 @@ function buildRunner(options: BuildOptions = {}) {
     { heartbeatIntervalMs: 60_000 },
   );
 
-  return { runner, running, terminal, emitted, observed };
+  return { runner, running, terminal, emitted, observed, resolveCalls };
 }
 
 const EXPECTED_IDENTITY = {
@@ -172,7 +202,7 @@ const EXPECTED_IDENTITY = {
 };
 
 test("a successful run publishes evaluation.run-succeeded once with its identity", async () => {
-  const { runner, running, terminal, emitted } = buildRunner();
+  const { runner, running, terminal, emitted, resolveCalls } = buildRunner();
 
   const outcome = await runner.execute(running);
 
@@ -181,6 +211,19 @@ test("a successful run publishes evaluation.run-succeeded once with its identity
   assert.equal(emitted.length, 1);
   assert.equal(emitted[0].key, EVALUATION_RUN_SUCCEEDED_EVENT);
   assert.deepEqual(emitted[0].payload, { ...EXPECTED_IDENTITY, status: "SUCCEEDED" });
+  assert.equal(resolveCalls.count, 1, "a conclusive run resolves the findings it did not observe");
+});
+
+test("a run that did not examine all material leaves absent findings open (ADR-091 D2)", async () => {
+  const inconclusiveEvidence = buildRunner({ conclusive: { evidence: false } });
+  await inconclusiveEvidence.runner.execute(inconclusiveEvidence.running);
+  assert.equal(inconclusiveEvidence.resolveCalls.count, 0, "collection cut material the run would need to re-observe");
+  assert.deepEqual(inconclusiveEvidence.terminal, [{ status: "SUCCEEDED" }]);
+
+  const inconclusiveJudgment = buildRunner({ conclusive: { judgment: false } });
+  await inconclusiveJudgment.runner.execute(inconclusiveJudgment.running);
+  assert.equal(inconclusiveJudgment.resolveCalls.count, 0, "the judgment could not examine every candidate");
+  assert.deepEqual(inconclusiveJudgment.terminal, [{ status: "SUCCEEDED" }]);
 });
 
 test("a failed run publishes evaluation.run-failed once with the run row's error", async () => {
@@ -344,4 +387,38 @@ test("assertActive stops a run that was restarted mid-flight; the restart's fenc
   assert.deepEqual(emitted[0].payload, { ...EXPECTED_IDENTITY, status: "FAILED", error: terminal[0].error });
   assert.equal(observed.length, 1);
   assert.equal(observed[0].error, terminal[0].error);
+});
+
+// --- operator cancellation (ADR-089) --------------------------------------
+
+test("a run stopped before it starts collects nothing and reports no failure", async () => {
+  let collections = 0;
+  const { runner, running, terminal, emitted, observed } = buildRunner({
+    assertActiveFailure: { kind: "cancelled" },
+    cancelledRow: true,
+    collect: async () => {
+      collections += 1;
+      return EMPTY_COLLECTION;
+    },
+  });
+
+  await assert.rejects(() => runner.execute(running), /is no longer active \(status CANCELLED\)/);
+
+  assert.equal(collections, 0, "a stopped run must not collect evidence, let alone reach the subject");
+  assert.equal(terminal.length, 0);
+  assert.equal(emitted.length, 0, "a cancellation is not a run failure; no terminal event may be published");
+  assert.equal(observed.length, 0);
+});
+
+test("a run cancelled while collecting settles as CANCELLED, not as a failed run", async () => {
+  const { runner, running, terminal, emitted, observed } = buildRunner({
+    cancelAfterCollect: true,
+    cancelledRow: true,
+  });
+
+  await assert.rejects(() => runner.execute(running), /is no longer active \(status CANCELLED\)/);
+
+  assert.equal(terminal.length, 0, "the cancel already closed the row; markFailed must not overwrite it");
+  assert.equal(emitted.length, 0);
+  assert.equal(observed.length, 0);
 });

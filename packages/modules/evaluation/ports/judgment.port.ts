@@ -46,6 +46,15 @@ export interface EvaluationJudgment {
   evaluatedRefs: string[];
   /** Material a judgment budget cut off; merged into the run's skipped bucket. */
   skipped?: EvaluationCoverageBucket;
+  /**
+   * Whether this judgment settles absence for the run (ADR-091 D2). Defaults to
+   * `true`; a judgment that could not examine material a previous run may have
+   * found a finding in must set `false`, because then "not observed" is not
+   * evidence. The runner leaves absent findings open when either the judgment
+   * or its evidence collection says `false` — the run itself still succeeds and
+   * archives its result.
+   */
+  conclusive?: boolean;
   summary?: string;
   /**
    * Execution facts of this judgment (ADR-023 D2) — the model, scope and

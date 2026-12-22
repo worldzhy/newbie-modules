@@ -162,9 +162,18 @@ function mergeBuckets(buckets: readonly (EvaluationCoverageBucket | undefined)[]
 }
 
 /**
- * Problems that make a coverage snapshot unacceptable (ADR-020 D5.2). When
- * `manifestIds` is given, every evaluated item must be part of the archived
- * manifest — an evaluated ref that is not cannot be attributed to a source.
+ * Problems that make a coverage snapshot unacceptable (ADR-020 D5.2, ADR-091
+ * D3). The buckets describe what a run examined, so the checks derive the facts
+ * from the archived manifest instead of trusting the caller: with
+ * `manifestIds`, evaluated items are attributed to collected material,
+ * `unconsumed` must be exactly the manifest minus evaluated minus skipped, and
+ * no id may be counted twice. Without `manifestIds` only the self-describing
+ * rules apply (counts versus listed ids, uniqueness, overlap).
+ *
+ * `skipped` keeps ADR-054's aggregate form — a host cut-off may count files it
+ * never listed, so `total` may exceed `items.length`. `evaluated` has no such
+ * form: an examined item always has an id, and a bare count would also skip the
+ * manifest attribution below.
  */
 export function validateCoverageStats(stats: EvaluationCoverageStats, manifestIds?: ReadonlySet<string>): string[] {
   const problems: string[] = [];
@@ -176,14 +185,68 @@ export function validateCoverageStats(stats: EvaluationCoverageStats, manifestId
     }
     problems.push(...validateBucket(name, bucket));
   }
-  if (stats?.evaluated?.items && manifestIds) {
-    for (const ref of stats.evaluated.items) {
+
+  const evaluatedIds = stats?.evaluated?.items ?? [];
+  if (stats?.evaluated) {
+    if (stats.evaluated.total > 0 && evaluatedIds.length === 0) {
+      problems.push("coverageStats.evaluated must list the examined item ids");
+    }
+    if (evaluatedIds.length > 0 && evaluatedIds.length !== stats.evaluated.total) {
+      problems.push(`coverageStats.evaluated lists ${evaluatedIds.length} ids but total is ${stats.evaluated.total}`);
+    }
+    problems.push(...duplicateIds("evaluated", evaluatedIds));
+  }
+
+  const skippedIds = [...new Set(stats?.skipped?.items ?? [])];
+  problems.push(...duplicateIds("skipped", stats?.skipped?.items ?? []));
+  const evaluatedSet = new Set(evaluatedIds);
+  for (const id of skippedIds) {
+    if (evaluatedSet.has(id)) problems.push(`coverageStats.skipped lists ${id} which the judgment also evaluated`);
+  }
+
+  if (manifestIds) {
+    for (const ref of evaluatedIds) {
       if (!manifestIds.has(ref)) {
         problems.push(`coverageStats.evaluated references ${ref} which is not in the manifest`);
       }
     }
+    problems.push(...validateUnconsumed(stats?.unconsumed, manifestIds, evaluatedSet, new Set(skippedIds)));
   }
   return problems;
+}
+
+function duplicateIds(name: string, ids: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const problems: string[] = [];
+  for (const id of ids) {
+    if (seen.has(id)) problems.push(`coverageStats.${name} lists ${id} more than once`);
+    seen.add(id);
+  }
+  return problems;
+}
+
+/**
+ * Unconsumed is derived, not declared: exactly the manifest material neither
+ * examined nor dropped. A caller cannot hide material by asserting a smaller
+ * remainder than the other two buckets leave over.
+ */
+function validateUnconsumed(
+  bucket: EvaluationCoverageBucket | undefined,
+  manifestIds: ReadonlySet<string>,
+  evaluated: ReadonlySet<string>,
+  skipped: ReadonlySet<string>,
+): string[] {
+  if (!bucket) return []; // the required-bucket loop already reported it
+  const expected = [...manifestIds].filter((id) => !evaluated.has(id) && !skipped.has(id)).sort();
+  const declared = [...(bucket.items ?? [])].sort();
+  const matches =
+    bucket.total === expected.length &&
+    declared.length === expected.length &&
+    expected.every((id, index) => id === declared[index]);
+  if (matches) return [];
+  return [
+    `coverageStats.unconsumed must be exactly the ${expected.length} manifest item(s) neither evaluated nor skipped; got total ${bucket.total} with ${declared.length} listed`,
+  ];
 }
 
 function validateBucket(name: string, bucket: EvaluationCoverageBucket): string[] {

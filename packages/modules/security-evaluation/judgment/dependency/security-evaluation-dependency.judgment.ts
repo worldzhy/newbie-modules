@@ -100,6 +100,9 @@ export class SecurityEvaluationDependencyJudgment implements SecurityEvaluationJ
       findings: [...findings.values()],
       evaluatedRefs: evaluated.map((pkg) => pkg.itemId),
       skipped,
+      // Packages OSV never answered for could carry findings from an earlier
+      // run, so this run cannot establish their absence (ADR-091 D2).
+      conclusive: skippedIds.length === 0,
       summary: `Judged ${evaluated.length} ${SECURITY_EVALUATION_ECOSYSTEM_NPM} packages against OSV: ${vulnerablePackages.size} vulnerable packages, ${findings.size} findings${
         skippedIds.length > 0 ? `, ${skippedIds.length} skipped after query failures` : ""
       }.`,

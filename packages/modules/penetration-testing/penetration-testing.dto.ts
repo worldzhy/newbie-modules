@@ -559,9 +559,8 @@ export class ListPenetrationTestingResultsResponseDto extends CommonListResponse
 // --- Executions (audit trail, ADR-075 §3) --------------------------------
 
 export class PenetrationTestingExecutionParamsDto {
-  @ApiProperty({ description: "The execution's auditId (correlation id)", type: String })
-  @IsString()
-  @IsNotEmpty()
+  @ApiProperty({ description: "The execution's auditId (correlation id)", type: String, format: "uuid" })
+  @IsUUID()
   auditId!: string;
 }
 

@@ -60,6 +60,26 @@ describe("penetration-testing mapping", () => {
     );
   });
 
+  it("maps upload evidence to unrestricted-upload before the catch-all", () => {
+    assert.equal(
+      mapEngineFindingCriterion(
+        { ...nucleiFinding, ruleId: "file-upload", title: "Unrestricted file upload" },
+        new Set(["unrestricted-upload", "unclassified"]),
+      ),
+      "unrestricted-upload",
+    );
+  });
+
+  it("maps a verification finding to confirmed-exploit explicitly", () => {
+    assert.equal(
+      mapEngineFindingCriterion(
+        { ...nucleiFinding, engine: "sqlmap", ruleId: "confirmed-exploit", title: "SQL injection confirmed" },
+        new Set(["confirmed-exploit"]),
+      ),
+      "confirmed-exploit",
+    );
+  });
+
   it("normalizes engine severities and CVSS scores", () => {
     assert.equal(normalizeSeverity("High"), "HIGH");
     assert.equal(normalizeSeverity("4"), "CRITICAL");
@@ -106,6 +126,68 @@ describe("PenetrationTestingJudgmentService", () => {
     assert.deepEqual(judgment.evaluatedRefs, ["finding:0"]);
   });
 
+  it("keeps the engine verification target in the finding metadata (ADR-085 D2)", async () => {
+    const verificationTarget = { url: "https://example.com/login?q=", method: "GET", parameter: "q" };
+    const judgment = await service.judge(
+      input(
+        "vulnerability-scan",
+        ["injection", "unclassified"],
+        [findingItem({ ...nucleiFinding, ruleId: "sql-injection", title: "SQL injection", verificationTarget })],
+      ),
+    );
+    assert.equal(judgment.findings.length, 1);
+    assert.deepEqual(judgment.findings[0].metadata?.verificationTarget, verificationTarget);
+
+    const withoutTarget = await service.judge(
+      input(
+        "vulnerability-scan",
+        ["injection", "unclassified"],
+        [findingItem({ ...nucleiFinding, ruleId: "sql-injection", title: "SQL injection" })],
+      ),
+    );
+    assert.equal(withoutTarget.findings[0].metadata?.verificationTarget, undefined);
+  });
+
+  it("refuses a malformed finding item instead of dropping it", async () => {
+    await assert.rejects(
+      service.judge(input("vulnerability-scan", ["injection", "unclassified"], [findingItem({ engine: "nuclei" })])),
+      /does not match the engine finding contract/,
+    );
+  });
+
+  it("refuses an unknown engine rule when the rule set has no unclassified bucket (ADR-087)", async () => {
+    await assert.rejects(
+      service.judge(
+        input(
+          "exploit-verification",
+          ["confirmed-exploit"],
+          [findingItem({ ...nucleiFinding, engine: "zap", ruleId: "zap-rule", title: "Unmapped" })],
+        ),
+      ),
+      /matches no criterion/,
+    );
+  });
+
+  it("keeps non-finding evidence out of the engine mapping", async () => {
+    const judgment = await service.judge(
+      input(
+        "attack-surface",
+        ["exposed-service"],
+        [
+          {
+            id: "target:material",
+            layer: "target",
+            source: "penetration-testing",
+            summary: "target",
+            observedAt: new Date("2026-11-21T00:00:00.000Z"),
+            payload: { origin: "https://example.com" },
+          },
+        ],
+      ),
+    );
+    assert.deepEqual(judgment.findings, []);
+  });
+
   it("uplifts a confirmed exploit by one severity level (E2)", async () => {
     const judgment = await service.judge(
       input(
@@ -114,7 +196,8 @@ describe("PenetrationTestingJudgmentService", () => {
         [
           findingItem({
             ...nucleiFinding,
-            ruleId: "sqlmap-confirmed",
+            engine: "sqlmap",
+            ruleId: "confirmed-exploit",
             title: "SQL injection confirmed",
             severityRaw: "medium",
           }),

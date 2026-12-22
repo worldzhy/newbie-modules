@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Inject, Param, Post, Put, Query, Req } f
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { CommonGetByStringIdRequestDto } from "@devbie/newbie/common.dto";
 import { PermissionAction, Prisma } from "@generated/prisma/client";
+import { NoAuditNeeded } from "@modules/audit/no-audit-needed.decorator";
 import { RequireOwner } from "@modules/security/authorization/require-owner.decorator";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
 import { NotificationCenterService, NotifyResult } from "./notification-center.service";
@@ -144,10 +145,15 @@ export class NotificationCenterController {
   @ApiOperation({ summary: "Update runtime settings for a notification" })
   @ApiResponse({ status: 200, type: NotificationSettingDto })
   updateSetting(
+    @Req() req: AuthenticatedRequest,
     @Param("key") key: string,
     @Body() body: UpdateNotificationSettingDto,
   ): Promise<NotificationSettingDto> {
-    return this.notificationSettings.updateSetting(key, body ?? {}) as unknown as Promise<NotificationSettingDto>;
+    return this.notificationSettings.updateSetting(
+      key,
+      body ?? {},
+      req.user.userId,
+    ) as unknown as Promise<NotificationSettingDto>;
   }
 
   // --- Center settings -----------------------------------------------------
@@ -164,12 +170,16 @@ export class NotificationCenterController {
   @RequirePermission(PermissionAction.Update, Prisma.ModelName.NotificationCenterSetting)
   @ApiOperation({ summary: "Update notification-center settings" })
   @ApiResponse({ status: 200, type: NotificationCenterSettingDto })
-  updateCenterSettings(@Body() body: UpdateNotificationCenterSettingDto): Promise<NotificationCenterSettingDto> {
-    return this.notificationCenter.updateCenterSettings(body ?? {});
+  updateCenterSettings(
+    @Req() req: AuthenticatedRequest,
+    @Body() body: UpdateNotificationCenterSettingDto,
+  ): Promise<NotificationCenterSettingDto> {
+    return this.notificationCenter.updateCenterSettings(body ?? {}, req.user.userId);
   }
 
   @Post("notification-center-setting/test-push")
   @RequirePermission(PermissionAction.Create, Prisma.ModelName.NotificationCenterSetting)
+  @NoAuditNeeded("diagnostic message to already-bound chats; no persisted state")
   @ApiOperation({ summary: "Send a test message to the host-configured system chats" })
   @ApiResponse({ status: 200, type: TestPushResultDto })
   testPush(): Promise<TestPushResultDto> {
@@ -190,8 +200,8 @@ export class NotificationCenterController {
   @RequirePermission(PermissionAction.Create, Prisma.ModelName.NotificationDeliveryRule)
   @ApiOperation({ summary: "Append a delivery rule" })
   @ApiResponse({ status: 201, type: DeliveryRuleDto })
-  createDeliveryRule(@Body() body: CreateDeliveryRuleDto): Promise<DeliveryRuleDto> {
-    return this.deliveryRules.create(body);
+  createDeliveryRule(@Req() req: AuthenticatedRequest, @Body() body: CreateDeliveryRuleDto): Promise<DeliveryRuleDto> {
+    return this.deliveryRules.create(body, req.user.userId);
   }
 
   @Post("notification-delivery-rules/simulate")
@@ -213,24 +223,31 @@ export class NotificationCenterController {
   @RequirePermission(PermissionAction.Update, Prisma.ModelName.NotificationDeliveryRule)
   @ApiOperation({ summary: "Rewrite the evaluation order from a complete id list" })
   @ApiResponse({ status: 200, type: [DeliveryRuleDto] })
-  reorderDeliveryRules(@Body() body: ReorderDeliveryRulesDto): Promise<DeliveryRuleDto[]> {
-    return this.deliveryRules.reorder(body.ids);
+  reorderDeliveryRules(
+    @Req() req: AuthenticatedRequest,
+    @Body() body: ReorderDeliveryRulesDto,
+  ): Promise<DeliveryRuleDto[]> {
+    return this.deliveryRules.reorder(body.ids, req.user.userId);
   }
 
   @Put("notification-delivery-rules/:id")
   @RequirePermission(PermissionAction.Update, Prisma.ModelName.NotificationDeliveryRule)
   @ApiOperation({ summary: "Update one delivery rule" })
   @ApiResponse({ status: 200, type: DeliveryRuleDto })
-  updateDeliveryRule(@Param("id") id: string, @Body() body: UpdateDeliveryRuleDto): Promise<DeliveryRuleDto> {
-    return this.deliveryRules.update(id, body ?? {});
+  updateDeliveryRule(
+    @Req() req: AuthenticatedRequest,
+    @Param("id") id: string,
+    @Body() body: UpdateDeliveryRuleDto,
+  ): Promise<DeliveryRuleDto> {
+    return this.deliveryRules.update(id, body ?? {}, req.user.userId);
   }
 
   @Delete("notification-delivery-rules/:id")
   @RequirePermission(PermissionAction.Delete, Prisma.ModelName.NotificationDeliveryRule)
   @ApiOperation({ summary: "Delete one delivery rule (the last rule cannot be deleted)" })
   @ApiResponse({ status: 200, description: "The deleted rule id" })
-  deleteDeliveryRule(@Param("id") id: string): Promise<{ id: string }> {
-    return this.deliveryRules.remove(id);
+  deleteDeliveryRule(@Req() req: AuthenticatedRequest, @Param("id") id: string): Promise<{ id: string }> {
+    return this.deliveryRules.remove(id, req.user.userId);
   }
 
   // --- Push failures --------------------------------------------------------

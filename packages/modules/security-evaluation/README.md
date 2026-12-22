@@ -43,9 +43,11 @@ lands in a later slice on the same run and finding lifecycle.
   admitted when `verificationStatus = VERIFIED`, or when
   `SECURITY_EVALUATION_WEB_ORIGIN_REQUIRE_VERIFICATION=false` is set explicitly.
   The switch has no default — a missing or non-boolean value fails the run.
-  `listActiveVerified` still lazily re-verifies project-scoped targets after the
-  configured interval (ADR-044). Verification reads go through the optional
-  host-bound `SECURITY_EVALUATION_VERIFICATION_FETCH_ACCESS` port.
+  `reverifyDue` re-verifies every active `VERIFIED` origin whose proof is older
+  than the configured interval; the host calls it from a daily platform job
+  (ADR-093), so no read path performs network I/O. Verification reads go
+  through the optional host-bound `SECURITY_EVALUATION_VERIFICATION_FETCH_ACCESS`
+  port.
 
 Hosts declare subjects by calling `POST /security-evaluation/subjects/sync` with
 one subject (`kind`, `displayName`). `repository` submissions carry their
@@ -155,7 +157,9 @@ Every run records the skeleton's three buckets:
 - `skipped` — packages whose OSV batch query failed, or cloud criteria whose
   knowledge could not be collected. Cloud entries name the control
   (`cis-1-13`) or the specific resource (`cis-2-1-1:<bucket>`). Skipped always
-  carries a note and the item ids, never just a number.
+  carries a note and the item ids, never just a number. OSV answers one result
+  entry per queried package, so a short or malformed answer fails that chunk
+  instead of counting the missing packages clean.
 
 Dependency evidence reads `package-lock.json` (lockfileVersion 2+),
 `pnpm-lock.yaml`, or a yarn classic (`yarn.lock`, v1) lockfile, in that order.
@@ -168,6 +172,12 @@ dependency stays production — that overstates exposure instead of hiding it.
 An unreadable lockfile, an unsupported lockfile format, a lockfile resolving
 zero packages, or a cloud account whose knowledge all failed to collect fails the
 run. An empty evaluated set must never surface as a clean result.
+
+The same discipline covers the boundaries of a run (ADR-091): a subject with no
+scope entity fails the intel run, and material a budget cut off, a model could
+not judge, or OSV never answered for makes the run inconclusive — it still
+archives its result, but absent findings stay open, because the run could not
+have re-observed them.
 
 The report adds one subject-level bucket beside the per-result buckets:
 

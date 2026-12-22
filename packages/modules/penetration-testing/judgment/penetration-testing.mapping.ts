@@ -12,6 +12,7 @@ import {
   PENETRATION_TESTING_CRITERION_TECHNOLOGY_DISCLOSURE,
   PENETRATION_TESTING_CRITERION_TLS_WEAKNESS,
   PENETRATION_TESTING_CRITERION_UNCLASSIFIED,
+  PENETRATION_TESTING_CRITERION_UNRESTRICTED_UPLOAD,
   PENETRATION_TESTING_CRITERION_VULNERABLE_COMPONENT,
 } from "../penetration-testing.constants";
 import type { PenetrationTestingEngineFinding } from "../ports/penetration-testing.contracts";
@@ -22,6 +23,14 @@ import type { PenetrationTestingEngineFinding } from "../ports/penetration-testi
  * nothing is dropped (ADR-020 D5.2).
  */
 const RULE_TABLE: readonly { engine?: string; pattern: RegExp; criterion: string }[] = [
+  {
+    // L3 verifies one finding and produces one proof: the finding names the
+    // criterion it proves. Listed first and without an engine, because the
+    // proof may come from any verification engine, and a rule set that does not
+    // allow `confirmed-exploit` falls through to its own mapping.
+    pattern: /(confirmed[\s-]?exploit|exploit[\s-]?confirmed)/i,
+    criterion: PENETRATION_TESTING_CRITERION_CONFIRMED_EXPLOIT,
+  },
   { engine: "connect-probe", pattern: /.*/, criterion: PENETRATION_TESTING_CRITERION_EXPOSED_SERVICE },
   { engine: "sslyze", pattern: /.*/, criterion: PENETRATION_TESTING_CRITERION_TLS_WEAKNESS },
   {
@@ -38,6 +47,10 @@ const RULE_TABLE: readonly { engine?: string; pattern: RegExp; criterion: string
   {
     pattern: /(sql[\s-]?injection|sqli|sqlmap|command[\s-]?injection|ssti|template[\s-]?injection)/i,
     criterion: PENETRATION_TESTING_CRITERION_INJECTION,
+  },
+  {
+    pattern: /(unrestricted[\s-]?upload|arbitrary[\s-]?file|file[\s-]?upload|upload[\s-]?endpoint)/i,
+    criterion: PENETRATION_TESTING_CRITERION_UNRESTRICTED_UPLOAD,
   },
   {
     pattern: /(access[\s-]?control|auth[\s-]?bypass|idor|broken[\s-]?auth|privilege[\s-]?escalation)/i,
@@ -60,7 +73,7 @@ const RULE_TABLE: readonly { engine?: string; pattern: RegExp; criterion: string
 export function mapEngineFindingCriterion(
   finding: PenetrationTestingEngineFinding,
   allowedCriteria: ReadonlySet<string>,
-): string {
+): string | null {
   const haystack = [finding.ruleId, finding.ruleName ?? "", finding.title, ...(finding.tags ?? [])].join(" ");
   const engine = finding.engine.toLowerCase();
   for (const rule of RULE_TABLE) {
@@ -71,9 +84,11 @@ export function mapEngineFindingCriterion(
   if (allowedCriteria.has(PENETRATION_TESTING_CRITERION_UNCLASSIFIED)) {
     return PENETRATION_TESTING_CRITERION_UNCLASSIFIED;
   }
-  // A rule set without the catch-all can still receive foreign engine output;
-  // the first allowed criterion is the only honest sink left.
-  return [...allowedCriteria][0] ?? PENETRATION_TESTING_CRITERION_UNCLASSIFIED;
+  // A rule set without the catch-all cannot express this finding. Falling back to
+  // "the first allowed criterion" would report an unknown rule as whatever
+  // happens to come first — for L3 that is `confirmed-exploit` (ADR-087) — so the
+  // judgment refuses instead of inventing a criterion.
+  return null;
 }
 
 export function normalizeSeverity(raw: string, cvssScore?: number): EvaluationFindingSeverity {

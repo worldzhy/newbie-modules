@@ -24,7 +24,6 @@ import {
   type PenetrationDestructiveActionAccess,
 } from "../ports/destructive-action.access";
 import type {
-  PenetrationTestingDestructiveActionResult,
   PenetrationTestingEngineFinding,
   PenetrationTestingExecutionSnapshot,
   PenetrationTestingScanResult,
@@ -98,6 +97,7 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
       level,
       configurationId,
       runConfig?.configurationSnapshot,
+      auditId,
     );
 
     const target: PenetrationTestingTargetDescriptor = {
@@ -108,7 +108,7 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
     };
     const budget = PENETRATION_TESTING_BUDGET_BY_KEY[standardKey];
     const startedAt = new Date();
-    const runId = await this.resolveRunId(subject.id, ruleSetVersion.id);
+    const runId = await this.resolveRunId(subject.id, auditId);
 
     const items: EvaluationEvidenceItem[] = [
       {
@@ -163,14 +163,17 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
     return { items, declaredUnlinked: { total: 0 }, skipped: { total: 0 } };
   }
 
-  private async resolveRunId(subjectId: string, ruleSetVersionId: string): Promise<string> {
+  private async resolveRunId(subjectId: string, auditId: string): Promise<string> {
+    // The run carries this collection's auditId in its own judgmentConfig, so the
+    // binding is exact: no "newest RUNNING run for this version" guess that a
+    // concurrent dispatch could steal (ADR-087).
     const run = await this.prisma.evaluationRun.findFirst({
-      where: { subjectId, ruleSetVersionId, status: "RUNNING" },
+      where: { subjectId, judgmentConfig: { path: ["auditId"], equals: auditId } },
       select: { id: true },
     });
     if (!run) {
       throw new InternalServerErrorException(
-        "No RUNNING evaluation run found for this collection; refusing to write an unattributed execution snapshot.",
+        "No evaluation run carries this collection's auditId; refusing to write an unattributed execution snapshot.",
       );
     }
     return run.id;
@@ -281,35 +284,36 @@ export class PenetrationTestingEvidenceProvider implements EvidenceProvider {
       throw new BadRequestException("L4 test object is missing, expired, mismatched or not disposable.");
     }
 
-    let result: PenetrationTestingDestructiveActionResult;
-    try {
-      result = await destructive.execute({
-        target: input.target,
-        playbookId: playbook.id,
-        playbookVersion: playbook.version,
-        testObject: {
-          kind: testObject.kind,
-          locator: testObject.locator,
-          cleanupLocator: testObject.cleanupLocator,
-        },
-        configurationId: input.configurationId,
-        configuration: input.configuration,
-        marker: `nw-${input.auditId}`,
-        budget: input.budget,
-      });
-    } catch (error) {
-      await this.executions.record({
-        auditId: input.auditId,
-        runId: input.runId,
-        subjectId: input.subjectId,
-        level: input.level,
-        standardKey: input.standardKey,
-        configurationId: input.configurationId,
-        snapshot: unresolvedSnapshot(input.target, input.now),
-        startedAt: input.startedAt,
-      });
-      throw error;
-    }
+    // Register the attempt before the action runs: if this process dies mid-action,
+    // the unfinished row is the only evidence that the target may be dirty, and the
+    // L4 recovery gate keeps L4 blocked until the scope is saved again (ADR-087 D3).
+    // The row's start is the action's start, not the run's, so a scope save made
+    // while the action was in flight cannot read as a recovery.
+    await this.executions.record({
+      auditId: input.auditId,
+      runId: input.runId,
+      subjectId: input.subjectId,
+      level: input.level,
+      standardKey: input.standardKey,
+      configurationId: input.configurationId,
+      snapshot: unresolvedSnapshot(input.target, input.now),
+      startedAt: input.now,
+    });
+
+    const result = await destructive.execute({
+      target: input.target,
+      playbookId: playbook.id,
+      playbookVersion: playbook.version,
+      testObject: {
+        kind: testObject.kind,
+        locator: testObject.locator,
+        cleanupLocator: testObject.cleanupLocator,
+      },
+      configurationId: input.configurationId,
+      configuration: input.configuration,
+      marker: `nw-${input.auditId}`,
+      budget: input.budget,
+    });
 
     await this.executions.record({
       auditId: input.auditId,

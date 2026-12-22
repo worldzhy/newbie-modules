@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { IsNotEmpty, IsObject, IsOptional, IsString, IsNumber } from "class-validator";
-import type { LarkCardAction, LarkMessageEvent, LarkWebhookHeader } from "./lark-types";
+import type { LarkCardAction, LarkCardActionEvent, LarkMessageEvent, LarkWebhookHeader } from "./lark-types";
 
 export class GetChatHistoryRequestDto {
   @ApiProperty({ description: "The ID of the chat group" })
@@ -46,6 +46,25 @@ export class SendTextDto {
   text!: string;
 }
 
+/**
+ * HTTP shape for the send endpoint: a deployment may connect several Lark
+ * apps, so the caller names the app whose credentials and bot identity apply.
+ */
+export class LarkSendTextDto extends SendTextDto {
+  @ApiProperty({ description: "Lark app id (the account's external id) that sends the message" })
+  @IsString()
+  @IsNotEmpty()
+  appId!: string;
+}
+
+/** HTTP shape for the history endpoint; see {@link LarkSendTextDto} for `appId`. */
+export class LarkChatHistoryDto extends GetChatHistoryRequestDto {
+  @ApiProperty({ description: "Lark app id (the account's external id) that owns the bot" })
+  @IsString()
+  @IsNotEmpty()
+  appId!: string;
+}
+
 export class SendCardDto {
   @ApiProperty({ description: "The ID of the chat group or user" })
   @IsString()
@@ -85,10 +104,11 @@ export class LarkWebhookDto {
   @IsObject()
   header?: LarkWebhookHeader;
 
+  /** Message event body, or a `card.action.trigger` body for v2 card callbacks. */
   @ApiPropertyOptional()
   @IsOptional()
   @IsObject()
-  event?: LarkMessageEvent;
+  event?: LarkMessageEvent | LarkCardActionEvent;
 
   @ApiPropertyOptional()
   @IsOptional()

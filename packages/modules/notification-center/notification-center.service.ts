@@ -23,6 +23,7 @@ import type {
   DeliveryDecisionReason,
   DeliveryRuleAction,
   DeliveryRuntimeReason,
+  NotificationSeverity,
   NotificationState,
 } from "./notification-center.constants";
 import {
@@ -43,6 +44,7 @@ import { NotificationRegistryService } from "./notification-registry.service";
 import type { RegisteredNotification } from "./notification-registry.service";
 import { NotificationDeliveryRuleService } from "./notification-delivery-rule.service";
 import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
+import { AuditAction, AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
 
 // Upper bound for the unresolved push-failure admin listing (R5-P2-07).
 const MAX_UNRESOLVED_PUSH_FAILURES = 200;
@@ -93,8 +95,13 @@ export interface NotificationPushPort {
    * Push a system-scope text message to the host-configured system chats.
    * Returns per-recipient delivery results so the center can record failures
    * and auto-resolve them on later successes.
+   *
+   * `severity` is the delivery's own severity. The port stays text-only for
+   * content, but a host that renders a platform card needs the severity to
+   * paint it — without it every pushed card would look equally urgent.
+   * Diagnostic pushes (the center's own test) carry no severity.
    */
-  pushSystemText(text: string): Promise<PushDeliveryResult[]>;
+  pushSystemText(text: string, severity?: NotificationSeverity): Promise<PushDeliveryResult[]>;
 }
 
 export interface NotifyInput {
@@ -188,6 +195,10 @@ export class NotificationCenterService {
     @Optional()
     @Inject(NOTIFICATION_PUSH_PORT)
     private readonly pushPort?: NotificationPushPort,
+    // Optional so the module stays copy-assemblable without the audit module;
+    // an assembled host declares "audit" in newbie.module.json's `requires`.
+    @Optional()
+    private readonly auditLogService?: AuditLogService,
   ) {}
 
   /**
@@ -379,7 +390,7 @@ export class NotificationCenterService {
           runtimeReason,
         },
       });
-      await this.dispatchPush(setting.scope, verdict.action, runtimeReason, title, detail, recordId);
+      await this.dispatchPush(setting.scope, verdict.action, runtimeReason, title, detail, recordId, input.severity);
     }
 
     return {
@@ -430,6 +441,7 @@ export class NotificationCenterService {
     title: string,
     detail: string | null,
     recordId: string,
+    severity: NotificationSeverity,
   ): Promise<void> {
     if (decision !== "deliver" || runtimeReason !== null) {
       return;
@@ -442,9 +454,9 @@ export class NotificationCenterService {
     const text = detail ? `${title}\n${detail}` : title;
     let results: PushDeliveryResult[];
     try {
-      results = await this.pushPort.pushSystemText(text);
+      results = await this.pushPort.pushSystemText(text, severity);
     } catch (error) {
-      // Adapter-level failure (DB down while enumerating bindings, Lark client
+      // Adapter-level failure (DB down while enumerating bindings, chat client
       // crash, etc.). The NotificationRecord is already persisted at this
       // point; record a generic failure row so the orphan is visible instead
       // of silently disappearing.
@@ -472,7 +484,10 @@ export class NotificationCenterService {
     return { isPushEnabled: setting.isPushEnabled };
   }
 
-  async updateCenterSettings(body: UpdateNotificationCenterSettingDto): Promise<NotificationCenterSettingDto> {
+  async updateCenterSettings(
+    body: UpdateNotificationCenterSettingDto,
+    actorId?: string,
+  ): Promise<NotificationCenterSettingDto> {
     const setting = await this.getOrCreateCenterSetting();
 
     const updated = await this.prisma.notificationCenterSetting.update({
@@ -480,6 +495,17 @@ export class NotificationCenterService {
       data: {
         ...(body.isPushEnabled !== undefined ? { isPushEnabled: body.isPushEnabled } : {}),
       },
+    });
+
+    // The master switch decides whether any push leaves the platform, so the
+    // audit row carries both sides of the flip (ADR-084).
+    void this.auditLogService?.record(AuditEvent.NOTIFICATION_CENTER_SETTING_UPDATED, {
+      actorType: actorId ? AuditActorType.USER : AuditActorType.SYSTEM,
+      actorId: actorId ?? null,
+      action: AuditAction.UPDATE,
+      resourceType: Prisma.ModelName.NotificationCenterSetting,
+      resourceId: String(updated.id),
+      detail: { isPushEnabled: updated.isPushEnabled, previousIsPushEnabled: setting.isPushEnabled },
     });
 
     return { isPushEnabled: updated.isPushEnabled };
@@ -497,7 +523,7 @@ export class NotificationCenterService {
     try {
       results = await this.pushPort.pushSystemText("Notification center test: push delivery is working.");
     } catch (error) {
-      // Adapter-level failure (DB down enumerating bindings, Lark client crash, etc.).
+      // Adapter-level failure (DB down enumerating bindings, chat client crash, etc.).
       // Surface it as a single synthetic failure so the diagnostic toast shows
       // something actionable instead of a generic 500. Do NOT persist this row —
       // testPush is a diagnostic tool and its results must not mix with real delivery records.

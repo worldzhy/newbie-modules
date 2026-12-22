@@ -74,6 +74,13 @@ export const AuditEvent = {
   MFA_ENABLED: "mfa.enabled",
   MFA_REBOUND: "mfa.rebound",
   MFA_DISABLED: "mfa.disabled",
+  // Notification center configuration surface (ADR-084)
+  NOTIFICATION_CENTER_SETTING_UPDATED: "notification-center-setting.updated",
+  NOTIFICATION_SETTING_UPDATED: "notification-setting.updated",
+  NOTIFICATION_DELIVERY_RULE_CREATED: "notification-delivery-rule.created",
+  NOTIFICATION_DELIVERY_RULE_UPDATED: "notification-delivery-rule.updated",
+  NOTIFICATION_DELIVERY_RULE_DELETED: "notification-delivery-rule.deleted",
+  NOTIFICATION_DELIVERY_RULE_REORDERED: "notification-delivery-rule.reordered",
   // OAuth Authorization Server (ADR-081)
   OAUTH_CLIENT_CREATED: "oauth-client.created",
   OAUTH_CLIENT_REVOKED: "oauth-client.revoked",

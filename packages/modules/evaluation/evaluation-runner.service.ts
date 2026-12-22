@@ -9,6 +9,7 @@ import {
 } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { EvaluationRun } from "@generated/prisma/client";
+import { EvaluationRunStatus } from "@generated/prisma/client";
 
 import { EvaluationCriteriaService } from "./evaluation-criteria.service";
 import {
@@ -54,8 +55,10 @@ export interface EvaluationRunOutcome {
  *
  * Liveness is two-sided. A heartbeat keeps the row fresh while the judgment
  * works, so the stale-run reaper never fails a living run; and a fencing check
- * before every write stops this execution if the row was nevertheless closed
- * or reaped — writing on behalf of a dead run would corrupt the lifecycle.
+ * stops this execution if the row was closed or reaped — at the top before any
+ * I/O, so a stopped run never reads evidence or touches the subject on the
+ * row's behalf, and again before every write, since writing on behalf of a dead
+ * run would corrupt the lifecycle.
  *
  * The reaper itself is built in (ADR-038): an unref'd interval started at
  * module init sweeps abandoned active rows globally, fails them and publishes
@@ -161,6 +164,13 @@ export class EvaluationRunnerService implements OnModuleInit, OnModuleDestroy {
     heartbeat.unref();
 
     try {
+      // Fence before the first reader: a run the operator stopped (or the reaper
+      // closed) while it was still QUEUED must not collect evidence or touch the
+      // subject at all. The check sits ahead of every provider call, not just the
+      // writes, because evidence collection is where the side effects live
+      // (ADR-089 D1).
+      await this.runs.assertActive(running.id, startedAt);
+
       const subject = toSubjectRef(await this.subjects.getSubject(running.subjectId));
       const version = await this.criteria.getVersion(running.ruleSetVersionId);
       const ruleSetVersion: EvaluationRuleSetVersionRef = {
@@ -216,7 +226,12 @@ export class EvaluationRunnerService implements OnModuleInit, OnModuleDestroy {
       );
 
       await this.runs.assertActive(running.id, startedAt);
-      const resolvedFindingCount = await this.findings.resolveAbsentFindings(running);
+      // Absence is only evidence when the run could have observed presence
+      // (ADR-091 D2): a collection or judgment that dropped material it would
+      // need to re-observe a finding leaves absent findings open instead of
+      // closing them on the strength of what it did not look at.
+      const conclusive = evidence.conclusive !== false && judgment.conclusive !== false;
+      const resolvedFindingCount = conclusive ? await this.findings.resolveAbsentFindings(running) : 0;
 
       await this.runs.assertActive(running.id, startedAt);
       await this.runs.markSucceeded(running.id);
@@ -234,15 +249,17 @@ export class EvaluationRunnerService implements OnModuleInit, OnModuleDestroy {
         resolvedFindingCount,
       };
     } catch (error) {
-      const persistedError = await this.persistFailure(running.id, error);
-      await this.publishRunTerminal(running, identity, { status: "FAILED", error: persistedError });
-      await this.notifyRunFinished({
-        runId: running.id,
-        subjectId: running.subjectId,
-        ruleSetVersionId: running.ruleSetVersionId,
-        status: "FAILED",
-        error: persistedError,
-      });
+      const settlement = await this.settleFailure(running.id, error);
+      if (settlement) {
+        await this.publishRunTerminal(running, identity, settlement);
+        await this.notifyRunFinished({
+          runId: running.id,
+          subjectId: running.subjectId,
+          ruleSetVersionId: running.ruleSetVersionId,
+          status: "FAILED",
+          error: settlement.error,
+        });
+      }
       throw error;
     } finally {
       clearInterval(heartbeat);
@@ -250,21 +267,27 @@ export class EvaluationRunnerService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Fail the run and return the failure text every channel must report
-   * (ADR-032 D5): what the row actually persists. When the terminal write
-   * conflicts — the stale-run reaper already closed the row with its own
-   * reason — the row's text wins, so the event, the observer and the stored
-   * state can never drift apart. The original error is the fallback only when
-   * the row itself is unreadable; either way the caller rethrows it, and this
-   * secondary path never masks it.
+   * Close the failure path against the row, not against the code path
+   * (ADR-032 D5, ADR-089 D2). What this execution ran into is only a candidate:
+   * the operator may have cancelled the run while it was working, and a
+   * cancellation is not a run failure — reporting it as one would turn the
+   * operator's own stop into an alert on every notification channel.
+   *
+   * So the row decides. `markFailed` wins the write when the row is still active,
+   * and that write's text is what every channel reports. When it conflicts — the
+   * reaper or a cancel already closed the row — the stored state is read back:
+   * a CANCELLED row settles to nothing, a FAILED row lends its own reason. The
+   * original error is the fallback only when the row itself is unreadable, and
+   * the caller rethrows it either way, so this path never masks it.
    */
-  private async persistFailure(id: string, error: unknown): Promise<string> {
+  private async settleFailure(id: string, error: unknown): Promise<{ status: "FAILED"; error: string } | null> {
     try {
       await this.runs.markFailed(id, error);
-      return formatRunError(error);
+      return { status: "FAILED", error: formatRunError(error) };
     } catch {
       const run = await this.runs.findById(id).catch(() => null);
-      return run?.failureReason ?? formatRunError(error);
+      if (run?.status === EvaluationRunStatus.CANCELLED) return null;
+      return { status: "FAILED", error: run?.failureReason ?? formatRunError(error) };
     }
   }
 

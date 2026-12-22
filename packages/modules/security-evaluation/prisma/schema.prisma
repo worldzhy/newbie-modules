@@ -29,10 +29,11 @@
 /// runs, which path roles criteria can target, and whether the deployment still
 /// controls the origin.
 ///
-/// Only active, `VERIFIED` subjects are submitted for evaluation, fetched lazily
-/// through `listActiveVerified`, so the module needs no scheduler. Consecutive
-/// failures that reach the module policy threshold (ADR-053) move the row to
-/// `FAILED`, which stops evaluation of a domain that may have changed hands.
+/// Only active, `VERIFIED` subjects are admitted for evaluation. The module
+/// registers no scheduler: the host's daily job calls `reverifyDue` (ADR-093),
+/// which probes proofs older than the configured interval. Consecutive failures
+/// that reach the module policy threshold (ADR-053) move the row to `FAILED`,
+/// which stops evaluation of a domain that may have changed hands.
 model SecurityEvaluationWebOrigin {
   id                   String    @id @default(uuid()) @db.Uuid
   // EvaluationSubject.id in "module/evaluation"; scalar, no FK
