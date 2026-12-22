@@ -228,13 +228,15 @@ export const PENETRATION_TESTING_BUDGET_BY_KEY: Readonly<Record<PenetrationTesti
     maxRequestsPerSecond: 20,
   },
   [PENETRATION_TESTING_KEY_VULNERABILITY_SCAN]: {
-    // One pass of the baked nuclei corpus costs about 25k requests (measured on
-    // a real L2 run, 2026-12-22), so a 5k cap could never finish and every scan
-    // ended as FAILED with the engines starved. 30k covers the corpus and the
-    // rate envelope (maxRequests / timeoutMs ≈ 33 req/s) is the bound that
-    // actually paces it.
-    maxRequests: 30_000,
-    timeoutMs: 900_000,
+    // One pass of the baked nuclei corpus costs about 25k requests and roughly
+    // 700 s of wall clock (measured on real L2 runs, 2026-12-22), so a 5k cap
+    // could never finish and every scan ended as FAILED with the engines
+    // starved. 36k covers the corpus; 20 minutes leaves ~25% headroom for the
+    // slower host. `timeoutMs` is the rate envelope's denominator
+    // (`min(maxRequestsPerSecond, maxRequests * 1000 / timeoutMs)`), so growing
+    // it alone would slow the scan down: the two grow together to hold 30 req/s.
+    maxRequests: 36_000,
+    timeoutMs: 1_200_000,
     maxConcurrency: 2,
     maxRequestsPerSecond: 60,
   },
