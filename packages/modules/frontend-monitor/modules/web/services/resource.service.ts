@@ -19,7 +19,7 @@ export class ResourceService {
   ) {
     const match: Record<string, unknown> = { url, speedType: Number(speedType) };
     func.setMatchTime({ beginTime, endTime }, match);
-    const count = await this.models.WebResource(appKey).count(match).read("secondaryPreferred").exec();
+    const count = await this.models.WebResource(appKey).countDocuments(match).read("secondaryPreferred").exec();
     const dataList = await this.models
       .WebResource(appKey)
       .aggregate([{ $match: match }, { $sort: { createTime: -1 } }, ...mongoPaginationStages(pageNo, pageSize)])
@@ -96,7 +96,7 @@ export class ResourceService {
   ) {
     const match: Record<string, unknown> = { name: url };
     func.setMatchTime({ beginTime, endTime }, match);
-    const count = await this.models.WebResource(appKey).count(match).read("secondaryPreferred").exec();
+    const count = await this.models.WebResource(appKey).countDocuments(match).read("secondaryPreferred").exec();
     const dataList = await this.models
       .WebResource(appKey)
       .aggregate([{ $match: match }, { $sort: { createTime: -1 } }, ...mongoPaginationStages(pageNo, pageSize)])

@@ -61,7 +61,7 @@ export class PvuvipService {
     return days;
   }
 
-  async getPvUvIpSurveyOne(appKey: string, beginTime: Date, endTime: Date) {
+  async getPvUvIpSurveyOne(appKey: string, beginTime: Date, endTime: Date): Promise<Record<string, unknown>> {
     const query = {
       appKey: appKey,
       type: 2,
@@ -77,13 +77,13 @@ export class PvuvipService {
     }
     const data = await this.models.WebPvuvip().findOne(query).read("secondaryPreferred").exec();
     if (data) {
-      const obj: Record<string, unknown> = data.toObject();
+      const obj: Record<string, unknown> = { ...data.toObject() };
       obj.num = num;
       return obj;
     }
     const pvuvipdata = await this.getPvUvIpSurvey(appKey, beginTime, endTime, true);
     const result = await this.savePvUvIpData(appKey, beginTime, 2, pvuvipdata);
-    return result;
+    return { ...result.toObject() };
   }
 
   async getPvUvIpSurvey(appKey: string, beginTime: Date, endTime: Date, history = false) {
@@ -156,7 +156,7 @@ export class PvuvipService {
   }
 
   async pv(appKey: string, querydata: Record<string, unknown>) {
-    return this.models.WebPage(appKey).count(querydata).read("secondaryPreferred").exec();
+    return this.models.WebPage(appKey).countDocuments(querydata).read("secondaryPreferred").exec();
   }
 
   async ajax(appKey: string, times: { beginTime: Date | string; endTime: Date | string }) {

@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { DeleteResult } from "mongodb";
+import type { mongo } from "mongoose";
 import { FrontendMonitorModelsService } from "../../models/mongo/frontend-monitor-models.service";
 import { NodeCacheService } from "../../shared/node-cache.service";
 import { func } from "../../shared/utils";
@@ -25,7 +25,7 @@ export class SiteService {
         slowAjaxTime: body.slowAjaxTime || 2,
       },
     };
-    const result = await this.models.System().updateOne({ appKey: appKey }, update, { multi: true }).exec();
+    const result = await this.models.System().updateMany({ appKey: appKey }, update).exec();
     await this.updateSiteNodeCache(appKey);
     return func.result({ data: result });
   }
@@ -106,17 +106,17 @@ export class SiteService {
   async deleteWebSiteUser(appKey: string, userToken: string) {
     return this.models
       .System()
-      .updateOne({ appKey: appKey }, { $pull: { userId: userToken } }, { multi: true })
+      .updateMany({ appKey: appKey }, { $pull: { userId: userToken } })
       .exec();
   }
   async addWebSiteUser(appKey: string, userToken: string) {
     return this.models
       .System()
-      .updateOne({ appKey: appKey }, { $push: { userId: userToken } }, { multi: true })
+      .updateMany({ appKey: appKey }, { $push: { userId: userToken } })
       .exec();
   }
 
-  async deleteSite(appKey: string, type: string): Promise<DeleteResult> {
+  async deleteSite(appKey: string, type: string): Promise<mongo.DeleteResult> {
     const result = await this.models.System().deleteOne({ appKey: appKey, type }).exec();
     this.nodeCache.removeAppInfo(appKey);
     return result;

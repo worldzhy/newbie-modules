@@ -5,7 +5,7 @@ import { func, pickRequestId } from "../../shared/utils";
 import { FRONTEND_MONITOR_CONFIG } from "../../shared/frontend-monitor-config";
 import { PvuvipService } from "./services/pvuvip.service";
 import { FrontendMonitorPvUvIpResponseDto } from "./pvuvip.dto";
-import parser from "cron-parser";
+import { CronExpressionParser } from "cron-parser";
 import { PermissionAction } from "@generated/prisma/client";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
 import { UserRequest } from "@modules/security/security.interface";
@@ -30,7 +30,7 @@ export class PvuvipController {
   async getPvUvIpSurveyToday(@Query() q: Record<string, unknown>, @Req() req: UserRequest) {
     const appKeys = await this.projectVisibility.visibleAppKeys(req.user.userId);
     const appKey = this.access.assertVisibleAppKey(appKeys, pickRequestId(req, "appKey"));
-    const interval = parser.parseExpression(String(FRONTEND_MONITOR_CONFIG.pvuvip_task_minute_cron_time));
+    const interval = CronExpressionParser.parse(String(FRONTEND_MONITOR_CONFIG.pvuvip_task_minute_cron_time));
     const timer = interval.prev().toString();
     const timestrat = new Date(interval.prev().toString()).getTime();
     const betweenTime = Math.abs(new Date(timer).getTime() - timestrat);
@@ -79,7 +79,7 @@ export class PvuvipController {
     const { beginTime, endTime } = q;
     const appKeys = await this.projectVisibility.visibleAppKeys(req.user.userId);
     const appKey = this.access.assertVisibleAppKey(appKeys, pickRequestId(req, "appKey"));
-    const interval = parser.parseExpression(String(FRONTEND_MONITOR_CONFIG.pvuvip_task_minute_cron_time));
+    const interval = CronExpressionParser.parse(String(FRONTEND_MONITOR_CONFIG.pvuvip_task_minute_cron_time));
     const timer = interval.prev().toString();
     const timestrat = new Date(interval.prev().toString()).getTime();
     const betweenTime = Math.abs(new Date(timer).getTime() - timestrat);
@@ -97,7 +97,7 @@ export class PvuvipController {
     const { beginTime, endTime } = q;
     const appKeys = await this.projectVisibility.visibleAppKeys(req.user.userId);
     const appKey = this.access.assertVisibleAppKey(appKeys, pickRequestId(req, "appKey"));
-    const interval = parser.parseExpression(String(FRONTEND_MONITOR_CONFIG.pvuvip_task_minute_cron_time));
+    const interval = CronExpressionParser.parse(String(FRONTEND_MONITOR_CONFIG.pvuvip_task_minute_cron_time));
     interval.prev();
     let et: Date;
     let bt: Date;
@@ -108,7 +108,7 @@ export class PvuvipController {
       et = new Date(interval.prev().toString());
       bt = new Date(interval.prev().toString());
     }
-    const res = await this.pvuvipSrv.getPvUvIpSurveyOne(appKey, bt, et);
+    const res: Record<string, unknown> = await this.pvuvipSrv.getPvUvIpSurveyOne(appKey, bt, et);
     const timeStr = func.format(et, "yyyy/MM/dd hh:mm") + ":00";
     return func.result({ data: { time: timeStr, ...res } });
   }
