@@ -1,10 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { IsArray, IsIn, IsObject, IsOptional, IsString, ValidateIf } from "class-validator";
 
-// ---------------------------------------------------------------------------
 // host integration API DTOs (hub side; the host may also inject the services
 // directly instead of going over HTTP)
-// ---------------------------------------------------------------------------
 
 export class CreateHubInstallationDto {
   @ApiProperty({ description: 'Human-readable label, e.g. "nightwatch-prod"' })
@@ -53,9 +51,7 @@ export class SetHubTargetSpecDto {
   spec!: Record<string, unknown> | null;
 }
 
-// ---------------------------------------------------------------------------
 // instance report API DTOs (token-only, X-Module-Hub-Token). Design doc §4.2.
-// ---------------------------------------------------------------------------
 
 export class HubReportDto {
   // "full": process-start self-registration with runtime facts and snapshot;

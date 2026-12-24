@@ -101,8 +101,9 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
 
     const session = await this.sessionResolver.resolve(sid);
 
-    // aud 必须与实时会话绑定：第一方只接受 nw-web，OAuth 只接受签发时的
-    // client_id。缺失或跨 client 的 audience 一律按无效凭证拒绝。
+    // aud must be bound to the live session: first-party tokens accept only nw-web,
+    // OAuth tokens only the client_id they were issued for. A missing or cross-client
+    // audience is rejected as an invalid credential.
     const expectedAudience = session.oauthClientId ?? WEB_ACCESS_TOKEN_AUDIENCE;
     if (payload.aud !== expectedAudience) {
       throw new NewbieException(NewbieExceptionType.Session_Revoked);

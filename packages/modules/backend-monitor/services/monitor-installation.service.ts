@@ -213,9 +213,7 @@ export class MonitorInstallationService {
     });
   }
 
-  // -------------------------------------------------------------------------
   // Helpers
-  // -------------------------------------------------------------------------
 
   private async factsByInstallationId(installationIds: string[]) {
     if (installationIds.length === 0) return new Map<string, BackendMonitorFacts>();

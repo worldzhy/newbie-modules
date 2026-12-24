@@ -22,10 +22,6 @@ import {
   SEVERITIES,
 } from "./notification-center.constants";
 
-// ---------------------------------------------------------------------------
-// Notification record DTOs
-// ---------------------------------------------------------------------------
-
 export class NotificationRecordDto {
   @ApiProperty()
   id!: string;
@@ -208,10 +204,6 @@ export class MarkAllNotificationsReadResponseDto {
   marked!: number;
 }
 
-// ---------------------------------------------------------------------------
-// Per-notification setting DTOs
-// ---------------------------------------------------------------------------
-
 export class NotificationSettingDto {
   @ApiProperty()
   key!: string;
@@ -243,10 +235,6 @@ export class UpdateNotificationSettingDto {
   isPushEnabled?: boolean;
 }
 
-// ---------------------------------------------------------------------------
-// Center settings DTOs
-// ---------------------------------------------------------------------------
-
 export class NotificationCenterSettingDto {
   @ApiProperty({ description: "Master switch for chat push through the host-provided push adapter" })
   isPushEnabled!: boolean;
@@ -259,9 +247,7 @@ export class UpdateNotificationCenterSettingDto {
   isPushEnabled?: boolean;
 }
 
-// ---------------------------------------------------------------------------
-// Delivery rule DTOs (ADR-062)
-// ---------------------------------------------------------------------------
+// Delivery rule DTOs (ADR-062).
 
 export class DeliveryConditionDto {
   @ApiPropertyOptional({ enum: NOTIFICATION_STATES, description: "Lifecycle state the rule applies to" })
@@ -506,10 +492,6 @@ export class TestPushResultDto {
   @Allow()
   results!: PushDeliveryResultDto[];
 }
-
-// ---------------------------------------------------------------------------
-// Push failure DTOs
-// ---------------------------------------------------------------------------
 
 export class NotificationPushFailureDto {
   @ApiProperty({ description: "Failure row ID" })

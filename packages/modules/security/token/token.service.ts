@@ -141,16 +141,18 @@ export class TokenService {
   }
 
   /**
-   * 签发 OIDC id_token（ADR-039 阶段 2）。
+   * Sign an OIDC id_token (ADR-039 phase 2).
    *
-   * 与 access token 共用同一把 RS256 密钥（同一个 `kid`），依赖方通过
-   * `/.well-known/jwks.json` 验签。claims 遵循 OIDC Core：`iss`/`sub`/`aud`/
-   * `exp`/`iat`，以及授权时透传的 `nonce`。`sub` 是终端用户 id（而非
-   * TokenSubject 常量），这是 OIDC 规范的硬性要求。
+   * Shares the same RS256 key (same `kid`) as access tokens; a relying party
+   * verifies it through `/.well-known/jwks.json`. Claims follow OIDC Core:
+   * `iss`/`sub`/`aud`/`exp`/`iat`, plus the `nonce` passed through at
+   * authorization time. `sub` is the end-user id (not a TokenSubject
+   * constant), which OIDC mandates.
    *
-   * issuer 不在构造时读取：SecurityModule 的 OidcController 已在启动时
-   * 校验该配置存在，因此运行时此处一定能取到；lazy 读取避免给不涉及
-   * OIDC 的既有测试引入额外配置依赖。
+   * The issuer is not read in the constructor: SecurityModule's OidcController
+   * already validated at startup that the config exists, so it is always
+   * available at runtime; reading it lazily avoids adding an extra config
+   * dependency to existing tests that do not involve OIDC.
    */
   signIdToken(payload: { userId: string; clientId: string; nonce?: string | null; expiresIn?: string | number }) {
     const issuer = this.config.get<string>("modules.security.oidc.issuer");
@@ -163,9 +165,9 @@ export class TokenService {
       aud: payload.clientId,
     };
     if (payload.nonce) claims.nonce = payload.nonce;
-    // 注意：不使用 SignOptions.subject——它会覆盖 payload 中的 `sub`。
-    // id_token 的 `sub` 必须是终端用户 id（OIDC Core），已在 claims 中设置。
-    // expiresIn 透传为 SignOptions 接受的 StringValue/number 联合类型。
+    // Note: SignOptions.subject is not used — it would override `sub` in the payload.
+    // The id_token `sub` must be the end-user id (OIDC Core) and is already set in claims.
+    // expiresIn is passed through as the StringValue/number union SignOptions accepts.
     const expiresIn = (payload.expiresIn ?? SECURITY_TOKEN_EXPIRES_IN.userAccess) as SignOptions["expiresIn"];
     return sign(claims, this.accessTokenKeyring.signingKeyPem, {
       algorithm: "RS256",

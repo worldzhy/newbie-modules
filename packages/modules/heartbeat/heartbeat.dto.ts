@@ -1,10 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
 
-// ---------------------------------------------------------------------------
 // host integration API DTOs (host side; the host may also inject the service
 // directly instead of going over HTTP)
-// ---------------------------------------------------------------------------
 
 export class CreateHeartbeatInstallationDto {
   @ApiProperty({ description: 'Human-readable label, e.g. "nightwatch-prod"' })
@@ -27,9 +25,7 @@ export class ListHeartbeatInstallationsQueryDto {
   externalRef?: string;
 }
 
-// ---------------------------------------------------------------------------
 // instance ping API DTOs (token-only, Authorization: Bearer <installation token>)
-// ---------------------------------------------------------------------------
 
 export class HeartbeatPingDto {
   // Deployed application version (git sha / semver), self-reported.

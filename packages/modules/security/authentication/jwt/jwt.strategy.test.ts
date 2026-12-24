@@ -13,7 +13,8 @@ const invalidAudience = (error: unknown) =>
   (error.getResponse() as { code: number }).code === newbieExceptionCode(NewbieExceptionType.Session_Revoked);
 
 function validate(session: ResolvedAccessTokenSession, payload: { userId?: string; sid?: number; aud?: string }) {
-  // 直接调用 validate：签名校验由 passport-jwt 负责，这里聚焦实时会话与 aud 的绑定。
+  // Calls validate directly: passport-jwt owns signature verification, so this focuses on the
+  // live-session and aud binding.
   const strategy = {
     sessionResolver: { resolve: async () => session },
   } as unknown as JwtStrategy;

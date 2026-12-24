@@ -28,7 +28,7 @@ export class FrontendMonitorErrorItemResponseDto {
   @ApiPropertyOptional({ type: String, description: "Error stack trace" })
   stack?: string;
 
-  // ---- Group-by keys (present depending on the `type` query param) ----
+  // Group-by keys (present depending on the `type` query param)
   @ApiPropertyOptional({ type: String, description: "Error resource URL (web group-by key)" })
   resourceUrl?: string;
 
@@ -44,7 +44,7 @@ export class FrontendMonitorErrorItemResponseDto {
   @ApiPropertyOptional({ type: String, description: "JS error type (wx group-by key)" })
   errorType?: string;
 
-  // ---- Grouped-mode aggregation extras ----
+  // Grouped-mode aggregation extras
   @ApiPropertyOptional({ type: String, description: "Latest occurrence time in the group" })
   lastCreateTime?: string;
 
@@ -57,7 +57,7 @@ export class FrontendMonitorErrorItemResponseDto {
   @ApiPropertyOptional({ type: String, description: "Latest error message in the group" })
   lastMsg?: string;
 
-  // ---- Full-row columns (WebError table) ----
+  // Full-row columns (WebError table)
   @ApiPropertyOptional({ type: String, description: "Resource element type (web only)" })
   target?: string;
 

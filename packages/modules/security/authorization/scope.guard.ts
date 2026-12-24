@@ -7,8 +7,9 @@ export const OAUTH_SCOPE_KEY = "oauth-scope";
 export const OAUTH_ALLOWED_KEY = "oauth-allowed";
 
 /**
- * 显式允许 OAuth 会话访问协议端点，不要求业务 scope。
- * 仅用于 /userinfo、/oauth/revoke 这类自带 OAuth 语义检查的端点。
+ * Explicitly allow OAuth sessions to reach protocol endpoints without a
+ * business scope. Only for endpoints that carry their own OAuth semantics,
+ * such as /userinfo and /oauth/revoke.
  */
 export const AllowOAuth = () => SetMetadata(OAUTH_ALLOWED_KEY, true);
 
@@ -42,7 +43,7 @@ export class ScopeGuard implements CanActivate {
     // Installation-token routes authenticate req.installation instead of req.user.
     if (!user) return true;
 
-    // Web 会话不是 OAuth 客户端，不受 scope 限制。
+    // Web sessions are not OAuth clients and are not scope-limited.
     if (user.oauthScope === null || user.oauthScope === undefined) {
       return true;
     }
@@ -59,7 +60,8 @@ export class ScopeGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    // OAuth 会话默认拒绝：未声明 scope 的业务路由不能隐式继承用户全权。
+    // OAuth sessions deny by default: a business route that declares no scope must not
+    // implicitly inherit the user's full rights.
     if (!required || required.length === 0) {
       throw new ForbiddenException({
         error: "insufficient_scope",

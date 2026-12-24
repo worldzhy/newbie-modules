@@ -72,7 +72,8 @@ test("discovery derives absolute endpoints from the issuer", () => {
   assert.deepEqual(configuration.revocation_endpoint_auth_methods_supported, ["none"]);
   assert.deepEqual(configuration.subject_types_supported, ["public"]);
   assert.deepEqual(configuration.id_token_signing_alg_values_supported, ["RS256"]);
-  // 阶段 2（ADR-039）：discovery 必须声明 openid scope、userinfo 端点与支持的 claims。
+  // Phase 2 (ADR-039): discovery must declare the openid scope, the userinfo endpoint and the
+  // supported claims.
   assert.deepEqual(configuration.scopes_supported, ["openid", "account.read"]);
   assert.equal(configuration.userinfo_endpoint, "https://api.example.test/userinfo");
   assert.ok(configuration.claims_supported.includes("sub"));

@@ -58,9 +58,7 @@ export class HeartbeatInstallationService {
     private readonly auditLogService: AuditLogService,
   ) {}
 
-  // -------------------------------------------------------------------------
   // Installation lifecycle (host integration API)
-  // -------------------------------------------------------------------------
 
   /** Enroll a new installation. The plaintext token is returned ONCE. */
   async create(input: { label: string; externalRef?: string }, actor?: string) {
@@ -115,9 +113,7 @@ export class HeartbeatInstallationService {
     return { id, revokedAt: new Date() };
   }
 
-  // -------------------------------------------------------------------------
   // Liveness queries
-  // -------------------------------------------------------------------------
 
   /**
    * Batch presence lookup for platform-side per-facility views:
@@ -199,9 +195,7 @@ export class HeartbeatInstallationService {
     });
   }
 
-  // -------------------------------------------------------------------------
   // Ping ingest
-  // -------------------------------------------------------------------------
 
   /**
    * Advance liveness for an already-authenticated installation. Authentication
@@ -226,9 +220,7 @@ export class HeartbeatInstallationService {
     });
   }
 
-  // -------------------------------------------------------------------------
   // Helpers
-  // -------------------------------------------------------------------------
 
   private async factsByInstallationId(installationIds: string[]) {
     if (installationIds.length === 0) return new Map<string, HeartbeatFacts>();

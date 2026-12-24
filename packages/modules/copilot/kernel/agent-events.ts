@@ -16,11 +16,9 @@ export interface SkillActionLink {
 
 export type SkillAction = SkillActionLink;
 
-// ---------------------------------------------------------------------------
 // Skill result blocks (FR-6): structured chart/table/query payloads a skill
 // may return for transport rendering. Blocks are additive to the protocol;
 // the tool-finished event carries them for opted-in skills (Task 3).
-// ---------------------------------------------------------------------------
 
 export interface CopilotChartDataset {
   label: string;

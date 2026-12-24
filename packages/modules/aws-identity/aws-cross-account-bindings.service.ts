@@ -94,9 +94,7 @@ export class AwsCrossAccountBindingsService {
     return this.defaultCredentialsProvider;
   }
 
-  // ---------------------------------------------------------------------------
   // Account-scoped operations (identity + usage scope)
-  // ---------------------------------------------------------------------------
 
   async listAccountCredentials() {
     const [bindings, defaultAccountId] = await Promise.all([
@@ -229,9 +227,7 @@ export class AwsCrossAccountBindingsService {
     return { accountId, configured: false, credential: null, defaultAccountId: await this.resolveDefaultAccountId() };
   }
 
-  // ---------------------------------------------------------------------------
   // Consumer-scoped operations (references)
-  // ---------------------------------------------------------------------------
 
   /** The account binding referenced by a consumer, rendered for the consumer page. */
   async getConsumerCredential(consumerId: string) {
@@ -261,9 +257,7 @@ export class AwsCrossAccountBindingsService {
     return this.serializeConsumer(consumerId, null, await this.resolveDefaultAccountId());
   }
 
-  // ---------------------------------------------------------------------------
   // Binding-level operations
-  // ---------------------------------------------------------------------------
 
   private async getBindingByAccountId(accountId: string): Promise<AwsCrossAccountBinding | null> {
     return this.prisma.awsCrossAccountBinding.findUnique({ where: { accountId } });
