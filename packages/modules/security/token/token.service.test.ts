@@ -198,8 +198,8 @@ test("an OIDC id_token is RS256, carries sub/aud/iss/nonce and verifies with the
   assert.equal(decoded.payload.aud, "ledger");
   assert.equal(decoded.payload.iss, "https://api.example.test");
   assert.equal(decoded.payload.nonce, "nonce-1");
-  assert.ok(decoded.payload.exp, "id_token 必须携带 exp");
-  assert.ok(decoded.payload.iat, "id_token 必须携带 iat");
+  assert.ok(decoded.payload.exp, "id_token must carry an exp claim");
+  assert.ok(decoded.payload.iat, "id_token must carry an iat claim");
 
   // This is exactly how a relying party verifies the signature with the public key (JWKS).
   const publicKey = createPublicKey(CURRENT.publicKey);
