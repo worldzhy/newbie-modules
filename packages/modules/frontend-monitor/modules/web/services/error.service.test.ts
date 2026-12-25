@@ -93,11 +93,10 @@ test("getAverageErrorList binds text filters as parameterized ilikes, never inte
   const list = listQuery(finds);
   const params = list.queryParams as Record<string, unknown>;
   assert.match(String(list.where), /ilike\(resourceUrl, \{resourceUrl:String\}\)/);
-  assert.match(String(list.where), /ilike\(phone, \{phone:String\}\)/);
   assert.match(String(list.where), /ilike\(uid, \{uid:String\}\)/);
   assert.equal(params.resourceUrl, "%/x.*%");
-  assert.equal(params.phone, "%138%");
   assert.equal(params.uid, "%u-1%");
+  assert.equal(params.phone, undefined, "the retired phone filter must not be emitted");
   assert.ok(!String(list.where).includes("/x.*"), "raw search text must never reach the where string");
 });
 
@@ -169,12 +168,14 @@ test("getOneErrorList matches url, name, status and type exactly", async () => {
   assert.equal(params.type, "ajax");
 });
 
-test("getOneErrorList binds phone and uid as parameterized ilikes", async () => {
+test("getOneErrorList ignores the retired phone filter and binds uid as a parameterized ilike", async () => {
   const { service, finds } = newService();
   await service.getOneErrorList({ appKey: "k", phone: "138", uid: "u-1" });
-  const params = listQuery(finds).queryParams as Record<string, unknown>;
-  assert.equal(params.phone, "%138%");
+  const list = listQuery(finds);
+  const params = list.queryParams as Record<string, unknown>;
+  assert.equal(params.phone, undefined);
   assert.equal(params.uid, "%u-1%");
+  assert.ok(!String(list.where).includes("phone"), "no phone clause may reach the where string");
 });
 
 test("getOneErrorList returns first/last/userNum side stats grouped by resourceUrl", async () => {

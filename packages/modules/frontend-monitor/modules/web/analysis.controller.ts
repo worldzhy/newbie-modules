@@ -29,14 +29,14 @@ export class FrontendMonitorAnalysisController {
   @ApiOperation({ summary: "Get user funnel analysis list" })
   @ApiResponse({ type: ListFrontendMonitorAnalysisUsersResponseDto })
   async getAnalysislist(@Query() q: Record<string, unknown>, @Req() req: UserRequest) {
-    const { beginTime, endTime, uid, phone } = q;
+    const { beginTime, endTime, uid } = q;
     const appKeys = await this.projectVisibility.visibleAppKeys(req.user.userId);
     const appKey = this.access.assertVisibleAppKey(appKeys, pickRequestId(req, "appKey"));
     const result = await this.analysisService.getAnalysislist(
       appKey,
       beginTime as string | undefined,
       endTime as string | undefined,
-      { uid: uid as string | undefined, phone: phone as string | undefined },
+      { uid: uid as string | undefined },
     );
     return func.result({ data: result });
   }
