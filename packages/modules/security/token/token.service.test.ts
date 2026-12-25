@@ -46,7 +46,7 @@ function buildTokenService(
       },
       userRefresh: { secret: refreshSecret },
     }),
-    // signIdToken 运行时读取 issuer（ADR-039 阶段 2）。
+    // signIdToken reads the issuer at runtime (ADR-039 phase 2).
     get: (path: string) => (path === "modules.security.oidc.issuer" ? "https://api.example.test" : undefined),
   };
   return new TokenService(config as never);
@@ -181,9 +181,7 @@ test("a missing access-token kid fails at construction", () => {
   assert.throws(() => buildTokenService(undefined, { kid: "" }), /userAccess\.kid must be set/);
 });
 
-// ---------------------------------------------------------------------------
-// OIDC 阶段 2：id_token 签发（ADR-039）
-// ---------------------------------------------------------------------------
+// OIDC phase 2: id_token signing (ADR-039).
 
 test("an OIDC id_token is RS256, carries sub/aud/iss/nonce and verifies with the public key", () => {
   const tokenService = buildTokenService();
@@ -195,15 +193,15 @@ test("an OIDC id_token is RS256, carries sub/aud/iss/nonce and verifies with the
   };
   assert.equal(decoded.header.alg, "RS256");
   assert.equal(decoded.header.kid, "test-1");
-  // sub 必须是终端用户 id（不是 token 类型常量）——OIDC Core 硬性要求。
+  // sub must be the end-user id (not a token-type constant) — a hard OIDC Core requirement.
   assert.equal(decoded.payload.sub, "user-1");
   assert.equal(decoded.payload.aud, "ledger");
   assert.equal(decoded.payload.iss, "https://api.example.test");
   assert.equal(decoded.payload.nonce, "nonce-1");
-  assert.ok(decoded.payload.exp, "id_token 必须携带 exp");
-  assert.ok(decoded.payload.iat, "id_token 必须携带 iat");
+  assert.ok(decoded.payload.exp, "id_token must carry an exp claim");
+  assert.ok(decoded.payload.iat, "id_token must carry an iat claim");
 
-  // 依赖方正是用公钥（JWKS）这样验签的。
+  // This is exactly how a relying party verifies the signature with the public key (JWKS).
   const publicKey = createPublicKey(CURRENT.publicKey);
   const verified = verify(idToken, publicKey, { algorithms: ["RS256"] }) as { sub: string };
   assert.equal(verified.sub, "user-1");

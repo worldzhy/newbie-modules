@@ -69,9 +69,7 @@ function tokenResponse(result: {
 export class OAuthController {
   constructor(private readonly oauthService: OAuthService) {}
 
-  // ---------------------------------------------------------------------------
   // Admin client management (IAM)
-  // ---------------------------------------------------------------------------
 
   @ApiBearerAuth()
   @RequirePermission(PermissionAction.List, Prisma.ModelName.OAuthClient)
@@ -120,9 +118,7 @@ export class OAuthController {
     })) as OAuthClientResponseDto;
   }
 
-  // ---------------------------------------------------------------------------
   // Public protocol endpoints
-  // ---------------------------------------------------------------------------
 
   /**
    * Authorize entry point. The default session guard requires an authenticated
@@ -202,7 +198,7 @@ export class OAuthController {
       code_challenge: codeChallenge ?? "",
       code_challenge_method: codeChallengeMethod ?? "",
       state: state ?? "",
-      // OIDC nonce 透传给 consent 页，由其在 approveConsent 时回传（ADR-039 阶段 2）。
+      // OIDC nonce is forwarded to the consent page, which passes it back to approveConsent (ADR-039 phase 2).
       nonce: nonce ?? "",
     });
     return res.redirect(302, `${frontendUrl}/oauth/consent?${params.toString()}`);
@@ -226,7 +222,7 @@ export class OAuthController {
       redirectUri: string;
       codeChallenge: string;
       state: string;
-      // OIDC nonce 由 consent 页回传（ADR-039 阶段 2）。
+      // OIDC nonce passed back by the consent page (ADR-039 phase 2).
       nonce?: string;
     },
   ) {

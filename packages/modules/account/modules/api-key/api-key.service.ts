@@ -121,7 +121,11 @@ export class ApiKeyService {
       resourceId: String(id),
       // The validation pipe materializes every declared DTO property (as
       // undefined when absent); only fields actually provided were updated.
-      detail: { updatedFields: Object.keys(data).filter((field) => data[field] !== undefined) },
+      detail: {
+        updatedFields: Object.entries(data)
+          .filter(([, value]) => value !== undefined)
+          .map(([field]) => field),
+      },
     });
     return expose<ApiKey>(apiKey);
   }

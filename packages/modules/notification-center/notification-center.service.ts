@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -11,8 +10,6 @@ import {
 import { Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import {
-  CENTER_SETTING_SINGLETON_ID,
-  DEFAULT_PUSH_ENABLED,
   NOTIFICATION_PUSH_PORT,
   NOTIFICATION_RECORD_RETENTION_DAYS,
   PG_UNIQUE_VIOLATION,
@@ -41,68 +38,25 @@ import {
   UpdateNotificationCenterSettingDto,
 } from "./notification-center.dto";
 import { NotificationRegistryService } from "./notification-registry.service";
-import type { RegisteredNotification } from "./notification-registry.service";
 import { NotificationDeliveryRuleService } from "./notification-delivery-rule.service";
 import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
-import { AuditAction, AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
+import { AuditLogService } from "@modules/audit/audit-log.service";
+import { NotificationCenterSettings } from "./notification-center-settings";
+import { NotificationPushFailures } from "./notification-push-failures";
+import { NotificationRecordQuery } from "./notification-record-query";
+import {
+  describeSuppression,
+  isSafeNotificationLink,
+  renderTemplate,
+  resolveRuntimeReason,
+} from "./notification-delivery-runtime";
+import type { NotificationPushPort, PushDeliveryResult } from "./notification-push.types";
 
-// Upper bound for the unresolved push-failure admin listing (R5-P2-07).
-const MAX_UNRESOLVED_PUSH_FAILURES = 200;
-
-// Page size for the "mark all read" scan: receipts are written page by page, so
-// memory stays flat regardless of the unread count (R44-08).
-const MARK_ALL_READ_BATCH_SIZE = 500;
+export type { NotificationPushPort, PushDeliveryResult } from "./notification-push.types";
 
 // The prune walks every old row, so it runs on the notify path at most once an
 // hour instead of once per delivery (R47-04 follows the event-emitter pattern).
 const RECORD_PRUNE_INTERVAL_MS = 60 * 60_000;
-
-// Links stored on a notification are rendered as anchors. Site-relative paths
-// and http(s) URLs are the only forms the UI can open safely (R5-P2-02).
-// The path checks mirror isSafeInternalPath / isSafeRedirectPath (R34-15):
-// browsers normalize "/\evil.com" into "//evil.com", and WHATWG URL parsing
-// strips tab/newline/CR, so backslashes and C0 control characters are rejected
-// rather than repaired.
-function isSafeNotificationLink(link: string): boolean {
-  if (link.startsWith("/")) {
-    if (link.startsWith("//")) return false;
-    if (link.includes("\\")) return false;
-    if (/[\u0000-\u001f\u007f]/.test(link)) return false;
-    return true;
-  }
-  try {
-    const url = new URL(link);
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Host-provided push adapter, injected under the NOTIFICATION_PUSH_PORT token.
- * The notification-center module owns in-app delivery and per-notification
- * settings; the actual chat push is supplied by the host application, which
- * knows its chat platform and its system-chat bindings.
- */
-export interface PushDeliveryResult {
-  recipientKey: string;
-  success: boolean;
-  error?: string;
-}
-
-export interface NotificationPushPort {
-  /**
-   * Push a system-scope text message to the host-configured system chats.
-   * Returns per-recipient delivery results so the center can record failures
-   * and auto-resolve them on later successes.
-   *
-   * `severity` is the delivery's own severity. The port stays text-only for
-   * content, but a host that renders a platform card needs the severity to
-   * paint it — without it every pushed card would look equally urgent.
-   * Diagnostic pushes (the center's own test) carry no severity.
-   */
-  pushSystemText(text: string, severity?: NotificationSeverity): Promise<PushDeliveryResult[]>;
-}
 
 export interface NotifyInput {
   /** Key of a registered notification. */
@@ -157,36 +111,14 @@ export interface NotifyResult {
   runtimeReason: DeliveryRuntimeReason | null;
 }
 
-/**
- * Replace {{key}} placeholders in a template with values from the context.
- * Missing keys render as empty strings so a single template can be reused
- * across callers that provide different context shapes.
- */
-function renderTemplate(template: string, context?: Record<string, unknown>): string {
-  if (!context) {
-    return template;
-  }
-  return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, key: string) => {
-    const value = context[key];
-    if (value === undefined || value === null) {
-      return "";
-    }
-    return String(value);
-  });
-}
-
-/** Human-readable form of a suppress decision, for the debug log. */
-function describeSuppression(verdict: { reason: DeliveryDecisionReason | null; ruleId: string | null }): string {
-  return verdict.reason === "no-rule-matched"
-    ? "no enabled rule matched the event"
-    : `rule ${verdict.ruleId} decided suppress`;
-}
-
 @Injectable()
 export class NotificationCenterService {
   private readonly logger = new Logger(NotificationCenterService.name);
   private readonly retentionDays = NOTIFICATION_RECORD_RETENTION_DAYS;
   private lastPruneAt = 0;
+  private readonly pushFailures: NotificationPushFailures;
+  private readonly settings: NotificationCenterSettings;
+  private readonly records: NotificationRecordQuery;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -198,8 +130,12 @@ export class NotificationCenterService {
     // Optional so the module stays copy-assemblable without the audit module;
     // an assembled host declares "audit" in newbie.module.json's `requires`.
     @Optional()
-    private readonly auditLogService?: AuditLogService,
-  ) {}
+    auditLogService?: AuditLogService,
+  ) {
+    this.pushFailures = new NotificationPushFailures(this.prisma);
+    this.settings = new NotificationCenterSettings(this.prisma, this.pushFailures, this.pushPort, auditLogService);
+    this.records = new NotificationRecordQuery(this.prisma);
+  }
 
   /**
    * Replay the rule table and report the real-time gates next to it (R39-12).
@@ -218,15 +154,16 @@ export class NotificationCenterService {
       const declaration = this.registry.get(result.labels.notificationKey);
       const [setting, center] = await Promise.all([
         this.prisma.notificationSetting.findUnique({ where: { key: result.labels.notificationKey } }),
-        this.readCenterSetting(),
+        this.settings.readCenterSetting(),
       ]);
       if (declaration && setting) {
-        runtimeReason = this.resolveRuntime({
+        runtimeReason = resolveRuntimeReason({
           scope: setting.scope,
           notificationPushEnabled: setting.isPushEnabled,
           centerPushEnabled: center.isPushEnabled,
           resolved: result.labels.state === "resolved",
           declaration,
+          hasPushPort: Boolean(this.pushPort),
         });
       }
     }
@@ -273,7 +210,7 @@ export class NotificationCenterService {
     // be the caller's own project, otherwise a permission holder could inject
     // notifications into an unrelated project (R5-P2-02).
     if (input.projectId && input.visibleProjectIds) {
-      this.assertProjectVisible(input.visibleProjectIds, input.projectId);
+      this.records.assertProjectVisible(input.visibleProjectIds, input.projectId);
     }
     // Links are rendered as an anchor in the frontend; only site-relative
     // paths and http(s) URLs are allowed so a stored `javascript:` link can
@@ -287,7 +224,7 @@ export class NotificationCenterService {
       throw new NotFoundException(`Notification declaration missing in database: ${input.notificationKey}`);
     }
 
-    const center = await this.getOrCreateCenterSetting();
+    const center = await this.settings.getOrCreateCenterSetting();
 
     // Lifecycle state (ADR-065 §6). Event-kind notifications have no lifecycle,
     // so a state passed for one is ignored.
@@ -367,12 +304,13 @@ export class NotificationCenterService {
       // The first matching environment fact wins and is recorded next to the
       // rule decision, so "delivered by the rules but kept in-app" is explainable.
       if (verdict.action === "deliver") {
-        runtimeReason = this.resolveRuntime({
+        runtimeReason = resolveRuntimeReason({
           scope: setting.scope,
           notificationPushEnabled: setting.isPushEnabled,
           centerPushEnabled: center.isPushEnabled,
           resolved,
           declaration: declared,
+          hasPushPort: Boolean(this.pushPort),
         });
       }
       if (runtimeReason) {
@@ -402,38 +340,6 @@ export class NotificationCenterService {
     };
   }
 
-  /**
-   * Real-time segment of the delivery decision (ADR-063). Environment facts
-   * read at delivery time, in fixed order: the first match wins. Only runs
-   * when the rule decision is "deliver". Timing windows live in the alert
-   * domain now (rhythm and per-source pause); there is no silence reason here.
-   */
-  private resolveRuntime(input: {
-    scope: string;
-    notificationPushEnabled: boolean;
-    centerPushEnabled: boolean;
-    resolved: boolean;
-    declaration: RegisteredNotification;
-  }): DeliveryRuntimeReason | null {
-    if (!input.notificationPushEnabled) {
-      return "subscription-off";
-    }
-    if (input.resolved && input.declaration.notifyOnRecovery === false) {
-      return "recovery-opt-out";
-    }
-    // Only system-scope deliveries go through the center's port, so the master
-    // switch only intercepts those; the host routes project-scope pushes and
-    // the switch does not gate them (R49-04). Recording "channel-off" for a
-    // project delivery would contradict what actually happened.
-    if (input.scope === "system" && !input.centerPushEnabled) {
-      return "channel-off";
-    }
-    if (input.scope === "system" && !this.pushPort) {
-      return "no-port";
-    }
-    return null;
-  }
-
   private async dispatchPush(
     scope: string,
     decision: DeliveryRuleAction,
@@ -461,7 +367,7 @@ export class NotificationCenterService {
       // point; record a generic failure row so the orphan is visible instead
       // of silently disappearing.
       const message = getErrorMessage(error);
-      await this.recordFailure(recordId, "__adapter__", `Push adapter failed: ${message}`);
+      await this.pushFailures.recordFailure(recordId, "__adapter__", `Push adapter failed: ${message}`);
       return;
     }
     // Per-recipient writes are independent (different recipientKeys, no row
@@ -469,9 +375,9 @@ export class NotificationCenterService {
     await Promise.all(
       results.map(async (result) => {
         if (!result.success) {
-          await this.recordFailure(recordId, result.recipientKey, result.error ?? "unknown error");
+          await this.pushFailures.recordFailure(recordId, result.recipientKey, result.error ?? "unknown error");
         } else {
-          await this.resolveFailures(result.recipientKey);
+          await this.pushFailures.resolveFailures(result.recipientKey);
         }
       }),
     );
@@ -480,119 +386,18 @@ export class NotificationCenterService {
   // --- Center settings -----------------------------------------------------
 
   async getCenterSettings(): Promise<NotificationCenterSettingDto> {
-    const setting = await this.getOrCreateCenterSetting();
-    return { isPushEnabled: setting.isPushEnabled };
+    return this.settings.getCenterSettings();
   }
 
   async updateCenterSettings(
     body: UpdateNotificationCenterSettingDto,
     actorId?: string,
   ): Promise<NotificationCenterSettingDto> {
-    const setting = await this.getOrCreateCenterSetting();
-
-    const updated = await this.prisma.notificationCenterSetting.update({
-      where: { id: setting.id },
-      data: {
-        ...(body.isPushEnabled !== undefined ? { isPushEnabled: body.isPushEnabled } : {}),
-      },
-    });
-
-    // The master switch decides whether any push leaves the platform, so the
-    // audit row carries both sides of the flip (ADR-084).
-    void this.auditLogService?.record(AuditEvent.NOTIFICATION_CENTER_SETTING_UPDATED, {
-      actorType: actorId ? AuditActorType.USER : AuditActorType.SYSTEM,
-      actorId: actorId ?? null,
-      action: AuditAction.UPDATE,
-      resourceType: Prisma.ModelName.NotificationCenterSetting,
-      resourceId: String(updated.id),
-      detail: { isPushEnabled: updated.isPushEnabled, previousIsPushEnabled: setting.isPushEnabled },
-    });
-
-    return { isPushEnabled: updated.isPushEnabled };
+    return this.settings.updateCenterSettings(body, actorId);
   }
 
   async testPush(): Promise<TestPushResultDto> {
-    const setting = await this.getOrCreateCenterSetting();
-    if (!setting.isPushEnabled) {
-      throw new BadRequestException("Push is disabled.");
-    }
-    if (!this.pushPort) {
-      throw new BadRequestException("No push adapter is configured by the host application.");
-    }
-    let results: PushDeliveryResult[];
-    try {
-      results = await this.pushPort.pushSystemText("Notification center test: push delivery is working.");
-    } catch (error) {
-      // Adapter-level failure (DB down enumerating bindings, chat client crash, etc.).
-      // Surface it as a single synthetic failure so the diagnostic toast shows
-      // something actionable instead of a generic 500. Do NOT persist this row —
-      // testPush is a diagnostic tool and its results must not mix with real delivery records.
-      const message = getErrorMessage(error);
-      return {
-        succeeded: 0,
-        failed: 1,
-        results: [
-          {
-            recipientKey: "__adapter__",
-            success: false,
-            error: `Push adapter failed: ${message}`,
-          },
-        ],
-      };
-    }
-    // Self-heal unresolved failures for any recipient that succeeded in this test.
-    // testPush is the user's "I just fixed it — verify" tool, so its successes
-    // should wipe stale red-badge rows. Failures are NOT recorded (ephemeral).
-    const successfulKeys = results.filter((r) => r.success).map((r) => r.recipientKey);
-    await Promise.all(successfulKeys.map((key) => this.resolveFailures(key)));
-    return {
-      succeeded: results.filter((result) => result.success).length,
-      failed: results.filter((result) => !result.success).length,
-      results,
-    };
-  }
-
-  /**
-   * Read-only counterpart of `getOrCreateCenterSetting` for preview paths
-   * (R39-12). A dry run must not write: an operator asking "what would happen"
-   * should not materialise the singleton row as a side effect. A missing row
-   * means the center switch was never turned on, which is the same default the
-   * creating path would persist.
-   */
-  private async readCenterSetting(): Promise<{ isPushEnabled: boolean }> {
-    const row = await this.prisma.notificationCenterSetting.findUnique({
-      where: { id: CENTER_SETTING_SINGLETON_ID },
-    });
-    return { isPushEnabled: row?.isPushEnabled ?? DEFAULT_PUSH_ENABLED };
-  }
-
-  private async getOrCreateCenterSetting() {
-    const existing = await this.prisma.notificationCenterSetting.findUnique({
-      where: { id: CENTER_SETTING_SINGLETON_ID },
-    });
-    if (existing) {
-      return existing;
-    }
-    try {
-      return await this.prisma.notificationCenterSetting.create({
-        data: {
-          id: CENTER_SETTING_SINGLETON_ID,
-          isPushEnabled: DEFAULT_PUSH_ENABLED,
-        },
-      });
-    } catch (error) {
-      // Two deliveries can race on the first read of the singleton row. The
-      // winner's row is the answer; anything else is a real failure (R39-10).
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === PG_UNIQUE_VIOLATION) {
-        const raced = await this.prisma.notificationCenterSetting.findUnique({
-          where: { id: CENTER_SETTING_SINGLETON_ID },
-        });
-        if (raced) {
-          return raced;
-        }
-      }
-      throw error;
-    }
+    return this.settings.testPush();
   }
 
   // --- Notification reads --------------------------------------------------
@@ -630,70 +435,15 @@ export class NotificationCenterService {
     visibleProjectIds: string[],
     query: ListNotificationsRequestDto,
   ): Promise<ListNotificationsResponseDto> {
-    const visibleSince = await this.getVisibilityFloor(userId);
-    const projectVisibility = this.buildProjectVisibilityWhere(visibleProjectIds);
-    const unreadOnly = query.unreadOnly === "true";
-    const notificationKeys = query.notificationKeys
-      ?.split(",")
-      .map((key) => key.trim())
-      .filter(Boolean);
-
-    const result = await this.prisma.findManyInManyPages({
-      model: Prisma.ModelName.NotificationRecord,
-      pagination: { page: query.page, pageSize: query.pageSize },
-      findManyArgs: {
-        where: {
-          createdAt: { gte: visibleSince },
-          ...projectVisibility,
-          ...(unreadOnly ? { receipts: { none: { userId } } } : {}),
-          ...(query.severity ? { severity: query.severity } : {}),
-          ...(notificationKeys && notificationKeys.length > 0 ? { notificationKey: { in: notificationKeys } } : {}),
-          ...(query.projectId ? { projectId: query.projectId } : {}),
-        },
-        orderBy: { createdAt: "desc" },
-      },
-    });
-
-    const readIds = await this.getReadIds(
-      userId,
-      result.records.map((record) => record.id),
-    );
-    result.records = result.records.map((record) => ({
-      ...record,
-      read: readIds.has(record.id),
-    }));
-    return result as unknown as ListNotificationsResponseDto;
+    return this.records.list(userId, visibleProjectIds, query);
   }
 
   async unreadCount(userId: string, visibleProjectIds: string[]): Promise<UnreadCountResponseDto> {
-    const visibleSince = await this.getVisibilityFloor(userId);
-    const count = await this.prisma.notificationRecord.count({
-      where: {
-        createdAt: { gte: visibleSince },
-        ...this.buildProjectVisibilityWhere(visibleProjectIds),
-        receipts: { none: { userId } },
-      },
-    });
-    return { count };
+    return this.records.unreadCount(userId, visibleProjectIds);
   }
 
   async markRead(userId: string, id: string, visibleProjectIds: string[]): Promise<MarkNotificationReadResponseDto> {
-    // Scope the lookup exactly like list/unreadCount: a record outside the
-    // caller's visible projects, or older than the user account, must read as
-    // not-found rather than be marked read (R49-06).
-    const visibleSince = await this.getVisibilityFloor(userId);
-    const record = await this.prisma.notificationRecord.findFirst({
-      where: { id, createdAt: { gte: visibleSince }, ...this.buildProjectVisibilityWhere(visibleProjectIds) },
-    });
-    if (!record) {
-      throw new NotFoundException(`Notification not found: ${id}`);
-    }
-    await this.prisma.notificationReceipt.upsert({
-      where: { userId_notificationId: { userId, notificationId: id } },
-      create: { userId, notificationId: id },
-      update: {},
-    });
-    return { read: true };
+    return this.records.markRead(userId, id, visibleProjectIds);
   }
 
   /**
@@ -704,32 +454,7 @@ export class NotificationCenterService {
    * converges.
    */
   async markAllRead(userId: string, visibleProjectIds: string[]): Promise<MarkAllNotificationsReadResponseDto> {
-    const visibleSince = await this.getVisibilityFloor(userId);
-    const where = {
-      createdAt: { gte: visibleSince },
-      ...this.buildProjectVisibilityWhere(visibleProjectIds),
-      receipts: { none: { userId } },
-    };
-    let marked = 0;
-    for (;;) {
-      const batch = await this.prisma.notificationRecord.findMany({
-        where,
-        select: { id: true },
-        take: MARK_ALL_READ_BATCH_SIZE,
-      });
-      if (batch.length === 0) {
-        break;
-      }
-      await this.prisma.notificationReceipt.createMany({
-        data: batch.map((record) => ({ userId, notificationId: record.id })),
-        skipDuplicates: true,
-      });
-      marked += batch.length;
-      if (batch.length < MARK_ALL_READ_BATCH_SIZE) {
-        break;
-      }
-    }
-    return { marked };
+    return this.records.markAllRead(userId, visibleProjectIds);
   }
 
   // --- Delivery audit -------------------------------------------------------
@@ -743,20 +468,7 @@ export class NotificationCenterService {
     id: string,
     visibleProjectIds: string[],
   ): Promise<NotificationDeliveryAttemptDto | null> {
-    const visibleSince = await this.getVisibilityFloor(userId);
-    const record = await this.prisma.notificationRecord.findFirst({
-      where: { id, createdAt: { gte: visibleSince }, ...this.buildProjectVisibilityWhere(visibleProjectIds) },
-      select: { id: true },
-    });
-    if (!record) {
-      throw new NotFoundException(`Notification not found: ${id}`);
-    }
-    const attempt = await this.prisma.notificationDeliveryAttempt.findFirst({
-      where: { recordId: id },
-      orderBy: { createdAt: "desc" },
-      select: { decision: true, reason: true, ruleId: true, runtimeReason: true, createdAt: true },
-    });
-    return attempt ?? null;
+    return this.records.getDeliveryAttempt(userId, id, visibleProjectIds);
   }
 
   // --- Push failure tracking -------------------------------------------------
@@ -767,83 +479,20 @@ export class NotificationCenterService {
    * failures.
    */
   async recordFailure(notificationRecordId: string | null, recipientKey: string, error: string): Promise<void> {
-    await this.prisma.notificationPushFailure.create({
-      data: {
-        notificationRecordId,
-        recipientKey,
-        error: error.slice(0, 1000),
-      },
-    });
+    return this.pushFailures.recordFailure(notificationRecordId, recipientKey, error);
   }
 
   /**
    * Auto-resolve all historical failures for a recipient when it later succeeds.
    */
   async resolveFailures(recipientKey: string): Promise<void> {
-    await this.prisma.notificationPushFailure.updateMany({
-      where: { recipientKey, resolvedAt: null },
-      data: { resolvedAt: new Date() },
-    });
+    return this.pushFailures.resolveFailures(recipientKey);
   }
 
   /**
    * List unresolved push failures with linked notification title when available.
    */
   async listUnresolved(): Promise<NotificationPushFailureDto[]> {
-    const failures = await this.prisma.notificationPushFailure.findMany({
-      where: { resolvedAt: null },
-      orderBy: { createdAt: "desc" },
-      // Unresolved failures accumulate forever when a recipient stays broken;
-      // this admin view is bounded so the response cannot grow without limit
-      // (R5-P2-07).
-      take: MAX_UNRESOLVED_PUSH_FAILURES,
-      include: { notificationRecord: { select: { title: true } } },
-    });
-    return failures.map((failure) => ({
-      id: failure.id,
-      notificationRecordId: failure.notificationRecordId,
-      notificationTitle: failure.notificationRecord?.title ?? null,
-      recipientKey: failure.recipientKey,
-      error: failure.error,
-      createdAt: failure.createdAt,
-      resolvedAt: failure.resolvedAt,
-    }));
-  }
-
-  // --- Internal helpers ----------------------------------------------------
-
-  /**
-   * Project-scoped rows are visible only to members of that project. System
-   * rows (projectId = null) stay platform-wide. The caller's scope is resolved
-   * by the controller and passed in; an empty scope keeps only system rows.
-   */
-  private buildProjectVisibilityWhere(visible: string[]): Prisma.NotificationRecordWhereInput {
-    return { OR: [{ projectId: null }, { projectId: { in: visible } }] };
-  }
-
-  // Reject a client-supplied projectId that the caller cannot see.
-  private assertProjectVisible(visible: string[], projectId: string): void {
-    if (visible.includes(projectId)) return;
-    throw new ForbiddenException(`Project not visible to the caller: ${projectId}`);
-  }
-
-  // Notifications created before the user account existed stay invisible,
-  // otherwise newly created users would inherit the whole backlog as unread.
-  // A missing user row fails closed: an unresolvable account sees nothing
-  // instead of falling back to the whole history (R49-06).
-  private async getVisibilityFloor(userId: string): Promise<Date> {
-    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { createdAt: true } });
-    return user?.createdAt ?? new Date();
-  }
-
-  private async getReadIds(userId: string, notificationIds: string[]): Promise<Set<string>> {
-    if (notificationIds.length === 0) {
-      return new Set();
-    }
-    const receipts = await this.prisma.notificationReceipt.findMany({
-      where: { userId, notificationId: { in: notificationIds } },
-      select: { notificationId: true },
-    });
-    return new Set(receipts.map((receipt) => receipt.notificationId));
+    return this.pushFailures.listUnresolved();
   }
 }

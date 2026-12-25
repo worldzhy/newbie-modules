@@ -1,0 +1,353 @@
+import { timingSafeEqual } from "node:crypto";
+
+import { Logger, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
+import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
+import { decryptLarkEvent } from "./lark-event.util";
+import { parseMessage, resolveSenderOpenId } from "./lark-message-parser";
+import type {
+  LarkCardAction,
+  LarkCardActionEvent,
+  LarkCardActionResult,
+  LarkCredentials,
+  LarkInboundCardAction,
+  LarkInboundMessage,
+  LarkMessage,
+  LarkMessageEvent,
+  LarkWebhookBody,
+} from "./lark-types";
+
+export interface MessageDispatchInput {
+  chatId: string;
+  chatType: string;
+  msgType: string;
+  content: string;
+  mentions: LarkMessage["mentions"];
+  senderOpenId: string;
+  parentMessageId?: string;
+  messageId: string;
+}
+
+/** Where a client delivers what it received; the registry supplies one set per app. */
+export interface LarkClientHandlers {
+  onMessage: (message: LarkInboundMessage) => Promise<void>;
+  onCardAction: (event: LarkInboundCardAction) => Promise<LarkCardActionResult | void>;
+}
+
+/**
+ * Inbound delivery for one Lark app: webhook verification and the shared
+ * message/card-action dispatch used by both the webhook and WebSocket paths
+ * (dedupe is keyed by message id, so a redelivery on either path is a no-op).
+ */
+export class LarkInbound {
+  private readonly processedEventIds = new Map<string, number>();
+  private readonly EVENT_ID_TTL_MS = 5 * 60_000;
+  /** One-shot guard for the missing-`botOpenId` warning. */
+  private warnedMissingBotOpenId = false;
+
+  constructor(
+    private readonly logger: Logger,
+    private readonly credentials: LarkCredentials,
+    private readonly handlers: LarkClientHandlers,
+  ) {}
+
+  private get appId(): string {
+    return this.credentials.appId;
+  }
+
+  /**
+   * Main webhook entry point for this app.
+   *
+   * Source verification, one mechanism per callback kind:
+   * - encrypted callbacks are authenticated by decryption — only holders of
+   *   this app's encrypt key can produce valid ciphertext — so a verification
+   *   token is not required for them;
+   * - plain callbacks must carry the app's Verification Token (in the v2 event
+   *   header or the root `token` field of legacy url_verification requests).
+   *   Missing token configuration fails closed; a mismatching token is
+   *   rejected.
+   */
+  async handleWebhook(body: LarkWebhookBody): Promise<unknown> {
+    // 1. Encrypted event — decrypt and re-dispatch (the decrypted body has no
+    //    `encrypt` field, so this cannot loop).
+    if (body.encrypt) {
+      const encryptKey = this.credentials.encryptKey;
+      if (!encryptKey) {
+        this.logger.error(
+          `Received an encrypted Lark event for app ${this.appId} but no encrypt key is configured; event dropped.`,
+        );
+        return { code: 0, msg: "success" };
+      }
+
+      let decrypted: LarkWebhookBody;
+      try {
+        decrypted = decryptLarkEvent(encryptKey, body.encrypt) as LarkWebhookBody;
+      } catch (error) {
+        this.logger.error(`Failed to decrypt Lark webhook event for app ${this.appId}: ${getErrorMessage(error)}`);
+        return { code: 0, msg: "success" };
+      }
+      // Successful decryption is the authentication: requiring the
+      // verification token on top would make an encrypt-key-only app reject
+      // every callback (Lark then retries forever).
+      return this.processWebhook(decrypted);
+    }
+
+    // 2. Verification-token check for plain callbacks, aligned with the
+    //    module-hub webhook standard: missing configuration fails closed and
+    //    the comparison is constant-time (timingSafeEqual).
+    const expectedToken = this.credentials.verificationToken;
+    if (!expectedToken) {
+      throw new ServiceUnavailableException(
+        `Lark webhook for app ${this.appId} is not configured (no verification token); plain events are rejected.`,
+      );
+    }
+    const providedToken = body.header?.token ?? body.token;
+    if (!providedToken || !tokensEqual(providedToken, expectedToken)) {
+      this.logger.warn(`Rejected a Lark webhook callback with an invalid verification token (app ${this.appId})`);
+      throw new UnauthorizedException("Lark webhook verification token mismatch.");
+    }
+
+    return this.processWebhook(body);
+  }
+
+  /** Authenticated callback body: challenge, card action or message event. */
+  private async processWebhook(body: LarkWebhookBody): Promise<unknown> {
+    // 3. URL verification challenge (no event_id, never dedup).
+    if (body.type === "url_verification" || body.header?.event_type === "url_verification") {
+      this.logger.log(`Received URL verification challenge for app ${this.appId}`);
+      return { challenge: body.challenge };
+    }
+
+    // 4. Card action (button click on an interactive card). Two envelope
+    //    shapes exist: the legacy root-level `action`, and the v2
+    //    `header.event_type = card.action.trigger` body. Both must reach the
+    //    handler; dropping the v2 shape silently loses every button click on
+    //    apps that use the newer schema.
+    //    No dedup here: card callbacks carry only the card's open_message_id
+    //    (identical across repeat clicks), so dedup would swallow legitimate
+    //    repeat clicks that must reach the handler for the not-found toast.
+    const cardAction = extractCardAction(body);
+    if (cardAction) {
+      return (await this.runCardAction(cardAction)) ?? { code: 0, msg: "success" };
+    }
+
+    // 5. Message event.
+    if (body.header?.event_type === "im.message.receive_v1") {
+      const event = body.event as LarkMessageEvent | undefined;
+      const message = event?.message;
+      if (!message) return { code: 0, msg: "success" };
+
+      const chatId = message.chat_id;
+      const msgType = message.msg_type || message.message_type || "";
+      const chatType = message.chat_type || "";
+
+      this.logger.log(`Received message event: ${message.message_id} from chat: ${chatId} (app ${this.appId})`);
+
+      if (msgType !== "text" && msgType !== "post") {
+        this.logger.debug(`Ignored non-text message (type: ${msgType}): ${message.message_id}`);
+        return { code: 0, msg: "success" };
+      }
+
+      // A failing handler aborts the 2xx acknowledgement on purpose: the
+      // dedupe entry is dropped by `dispatchMessage`, so Lark's redelivery
+      // retries the message instead of losing it.
+      await this.dispatchMessage({
+        chatId,
+        chatType,
+        msgType,
+        content: message.content,
+        mentions: message.mentions,
+        senderOpenId: resolveSenderOpenId(message, event?.sender),
+        parentMessageId: message.parent_id,
+        messageId: message.message_id,
+      });
+    }
+
+    return { code: 0, msg: "success" };
+  }
+
+  /** Invoke the card-action handler; a failure is logged and acknowledged. */
+  private async runCardAction(input: {
+    action: LarkCardAction;
+    openId?: string;
+    openMessageId?: string;
+  }): Promise<LarkCardActionResult | void> {
+    this.logger.log(`Received card action trigger for app ${this.appId}`);
+    try {
+      return await this.handlers.onCardAction({
+        appId: this.appId,
+        action: input.action,
+        openId: input.openId,
+        openMessageId: input.openMessageId,
+      });
+    } catch (error) {
+      this.logger.error(`Error processing card action: ${getErrorMessage(error)}`);
+      return undefined;
+    }
+  }
+
+  /**
+   * Shared message dispatch for webhook and WebSocket paths. Deduplicates by
+   * message id, parses the message, checks the bot mention in group chats, and
+   * invokes the registered message handler with this app's id attached.
+   *
+   * Deduplication lives here rather than in the webhook handler so both
+   * delivery paths share it: Lark redelivers on either path, and the message id
+   * is the one identifier both payload shapes carry.
+   */
+  async dispatchMessage(input: MessageDispatchInput): Promise<void> {
+    if (this.isDuplicateEvent(input.messageId)) {
+      this.logger.debug(`Duplicate message event ignored: ${input.messageId}`);
+      return;
+    }
+
+    const message: LarkMessage = {
+      message_id: input.messageId,
+      chat_id: input.chatId,
+      chat_type: input.chatType,
+      msg_type: input.msgType,
+      message_type: input.msgType,
+      content: input.content,
+      parent_id: input.parentMessageId,
+      mentions: input.mentions,
+    };
+
+    const parsed = parseMessage(message, this.credentials.botOpenId);
+
+    // Only a p2p chat is exempt from the mention gate. Treating "anything that
+    // is not p2p" as a group keeps an unknown or missing chat_type gated
+    // instead of letting it through.
+    if (input.chatType !== "p2p") {
+      if (!this.credentials.botOpenId) this.warnMissingBotOpenId();
+      if (!parsed.botMentioned) {
+        this.logger.debug(`Ignored group message without bot mention: ${input.messageId}`);
+        return;
+      }
+    }
+
+    if (!parsed.text) {
+      this.logger.debug(`Ignored empty message: ${input.messageId}`);
+      return;
+    }
+
+    this.logger.debug(`Message content (cleaned) for ${input.messageId}: ${parsed.text}`);
+
+    try {
+      await this.handlers.onMessage({
+        appId: this.appId,
+        chatId: input.chatId,
+        text: parsed.text,
+        senderOpenId: input.senderOpenId,
+        parentId: input.parentMessageId,
+        messageId: input.messageId,
+        chatType: input.chatType,
+      });
+    } catch (error) {
+      // The handler did not consume the message, so release the dedupe entry:
+      // a redelivery must be able to retry it instead of being dropped as a
+      // duplicate. The caller sees the failure (webhook answers non-2xx).
+      this.forgetEvent(input.messageId);
+      throw error;
+    }
+  }
+
+  /**
+   * Without `botOpenId` the group mention gate cannot identify the bot: it
+   * falls back to "a mention without a user id" (plus @all), which also matches
+   * some non-bot mentions. Warn once per client so the misconfiguration is
+   * discoverable instead of silently widening the gate.
+   */
+  private warnMissingBotOpenId(): void {
+    if (this.warnedMissingBotOpenId) return;
+    this.warnedMissingBotOpenId = true;
+    this.logger.warn(
+      `Lark app ${this.appId} has no botOpenId configured; group @-mention detection falls back to a heuristic. ` +
+        "Set botOpenId to gate group traffic on mentions of the bot itself.",
+    );
+  }
+
+  /**
+   * Card action dispatch for the WebSocket long-connection path. The SDK
+   * normalizes the payload differently than the webhook envelope, so this
+   * adapter bridges the gap and funnels into the same registered handler.
+   */
+  async dispatchCardAction(input: {
+    action: LarkCardAction;
+    operatorOpenId?: string;
+    messageId?: string;
+  }): Promise<LarkCardActionResult | undefined> {
+    // The WebSocket client base64-encodes a handler's return value into the
+    // response frame, which is how Lark delivers the toast in
+    // long-connection mode — so the result must propagate.
+    try {
+      const result = await this.handlers.onCardAction({
+        appId: this.appId,
+        action: input.action,
+        openId: input.operatorOpenId,
+        openMessageId: input.messageId,
+      });
+      return result ?? undefined;
+    } catch (error) {
+      this.logger.error(`Error processing card action: ${getErrorMessage(error)}`);
+    }
+    return undefined;
+  }
+
+  private isDuplicateEvent(id: string): boolean {
+    if (!id) return false;
+    const now = Date.now();
+    this.cleanupExpiredEventIds(now);
+    if (this.processedEventIds.has(id)) {
+      this.processedEventIds.set(id, now);
+      return true;
+    }
+    this.processedEventIds.set(id, now);
+    return false;
+  }
+
+  /** Release a dedupe entry so a redelivery is processed again. */
+  private forgetEvent(id: string): void {
+    if (id) this.processedEventIds.delete(id);
+  }
+
+  private cleanupExpiredEventIds(now: number): void {
+    for (const [id, timestamp] of this.processedEventIds) {
+      if (now - timestamp > this.EVENT_ID_TTL_MS) {
+        this.processedEventIds.delete(id);
+      }
+    }
+  }
+}
+
+/**
+ * Recognise a card action on either envelope shape: the legacy root-level
+ * `action`, or the v2 `card.action.trigger` body where the clicker and card
+ * message sit in `event.operator` / `event.context`.
+ */
+function extractCardAction(body: LarkWebhookBody):
+  | {
+      action: LarkCardAction;
+      openId?: string;
+      openMessageId?: string;
+    }
+  | undefined {
+  if (body.header?.event_type === "card.action.trigger") {
+    const event = body.event as LarkCardActionEvent | undefined;
+    if (!event?.action) return undefined;
+    return {
+      action: event.action,
+      openId: event.operator?.open_id,
+      openMessageId: event.context?.open_message_id,
+    };
+  }
+  if (body.action?.value) {
+    return { action: body.action, openId: body.open_id, openMessageId: body.open_message_id };
+  }
+  return undefined;
+}
+
+/** Constant-time token comparison; false on length mismatch (timingSafeEqual throws). */
+export function tokensEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}

@@ -22,5 +22,8 @@
     "eslint": "^9.39.4",
     "prettier": "^3.10.3",
     "tsx": "^4.23.16"
+  },
+  "overrides": {
+    "mongoose": "^9.13.6"
   }
 }

@@ -28,7 +28,7 @@ export type AuthorizeChallenge = {
   requireConsent: true;
   client: OAuthClient;
   requestedScope: string;
-  // OIDC nonce 需随 consent 页重定向透传给 approveConsent（ADR-039 阶段 2）。
+  // OIDC nonce travels through the consent-page redirect to approveConsent (ADR-039 phase 2).
   nonce?: string;
 };
 
@@ -50,11 +50,8 @@ export class OAuthService {
     private readonly auditLogService: AuditLogService,
   ) {}
 
-  // ---------------------------------------------------------------------------
-  // Browser session resolution (used by authorize when NoGuard lets the
-  // request reach the controller without an upstream guard having populated
-  // req.user)
-  // ---------------------------------------------------------------------------
+  // Browser session resolution (used by authorize when NoGuard lets the request
+  // reach the controller without an upstream guard having populated req.user)
 
   /**
    * Resolve the logged-in user for a browser request. Header takes priority
@@ -94,9 +91,7 @@ export class OAuthService {
     return { userId: session.userId, sessionId: session.id };
   }
 
-  // ---------------------------------------------------------------------------
   // Admin client management (IAM; permission gate lives on the controller)
-  // ---------------------------------------------------------------------------
 
   async createClient(params: {
     actorId: string;
@@ -161,9 +156,7 @@ export class OAuthService {
     return this.redact(revoked);
   }
 
-  // ---------------------------------------------------------------------------
   // Authorize -> consent -> code
-  // ---------------------------------------------------------------------------
 
   /**
    * Validate an authorize request and either short-circuit to a redirect (an
@@ -310,7 +303,7 @@ export class OAuthService {
         codeChallenge: params.codeChallenge,
         codeChallengeMethod: PKCE_METHOD_S256,
         scope: params.scope,
-        // OIDC nonce 透传：非 openid 流程写 NULL（ADR-039 阶段 2）。
+        // OIDC nonce passthrough: NULL for non-openid flows (ADR-039 phase 2).
         nonce: params.nonce ?? null,
         redirectUri: params.redirectUri,
         expiresAt: new Date(Date.now() + CODE_TTL_MS),
@@ -319,9 +312,7 @@ export class OAuthService {
     return code;
   }
 
-  // ---------------------------------------------------------------------------
   // code -> token
-  // ---------------------------------------------------------------------------
 
   async exchangeCodeForToken(params: {
     code: string;
@@ -335,7 +326,7 @@ export class OAuthService {
     refreshToken: string;
     expiresIn: number;
     scope: string;
-    // 仅当授予 scope 含 openid 时签发并返回（ADR-039 阶段 2）。
+    // Issued and returned only when the granted scope contains openid (ADR-039 phase 2).
     idToken?: string;
   }> {
     const oauthError = (description: string) =>
@@ -381,8 +372,8 @@ export class OAuthService {
       throw oauthError("authorization code is invalid, expired, or already used");
     }
 
-    // 创建会话时就写入 OAuth 上下文，确保首次签发的 access token 以 client_id
-    // 作为 aud；不能先签成 Web token 再补写会话列。
+    // Write the OAuth context when the session is created so the first access
+    // token already carries client_id as aud; a Web token cannot be restamped later.
     const session = await this.sessionService.generate({
       ipAddress: params.ipAddress,
       userAgent: params.userAgent,
@@ -405,8 +396,9 @@ export class OAuthService {
     // RFC 6749 §5.1: `expires_in` is the lifetime in seconds. The config stores
     // a human "10m" string, so we convert it.
     const grantedScopes = codeRow.scope.split(/\s+/).filter(Boolean);
-    // OIDC（ADR-039 阶段 2）：授予 scope 含 openid 时签发 id_token，claims 中的
-    // nonce 取自授权码记录，依赖方回调时比对以防护重放。
+    // OIDC (ADR-039 phase 2): issue an id_token when the granted scope contains
+    // openid; its nonce comes from the authorization-code row and the relying
+    // party compares it on callback to block replay.
     const idToken = grantedScopes.includes("openid")
       ? this.tokenService.signIdToken({
           userId: codeRow.userId,
@@ -424,20 +416,20 @@ export class OAuthService {
     };
   }
 
-  // ---------------------------------------------------------------------------
   // refresh_token grant (RFC 6749 §6)
-  // ---------------------------------------------------------------------------
 
   /**
-   * Rotates a refresh token into a new access/refresh pair. 复用
-   * SessionService.refresh 的 CAS 旋转 / 幂等重放 / 重用即吊销语义；此处只
-   * 叠加 OAuth 维度：该 refresh token 必须属于 `clientId` 的 OAuth 会话
-   * （web 会话没有 oauthClientId，一律拒绝）。
+   * Rotates a refresh token into a new access/refresh pair. Delegates the CAS
+   * rotation, idempotent replay and reuse-revocation semantics to
+   * SessionService.refresh, adding only the OAuth dimension: the refresh token
+   * must belong to an OAuth session owned by `clientId` (web sessions carry no
+   * oauthClientId and are always rejected).
    *
-   * 返回的 id_token 仅在授予 scope 含 openid 时签发。OIDC Core §12.2：刷新
-   * 得到的 id_token 不强制携带 nonce——nonce 存于已消费的授权码上，session
-   * 不保留，故此处省略 nonce claim（依赖方刷新时只校验 sub/iss/aud/exp/签名，
-   * nonce 仅在首次回调校验）。
+   * The returned id_token is issued only when the granted scope contains openid.
+   * OIDC Core §12.2: a refreshed id_token need not carry nonce — the nonce lives
+   * on the consumed authorization code and sessions do not retain it, so the
+   * claim is omitted here (relying parties verify only sub/iss/aud/exp/signature
+   * on refresh; nonce is checked on the first callback only).
    */
   async refreshTokenGrant(params: {
     refreshToken: string;
@@ -458,7 +450,8 @@ export class OAuthService {
       });
     }
 
-    // 与授权码交换一致：所有失败路径折叠为通用 invalid_grant，避免探测。
+    // As in the code exchange, every failure path collapses to a generic invalid_grant so an
+    // attacker cannot probe which check failed.
     let session;
     try {
       session = await this.sessionService.refresh(params.refreshToken);
@@ -469,8 +462,8 @@ export class OAuthService {
       });
     }
 
-    // 仅接受签发給该 client 的 OAuth 会话。web 会话（oauthClientId 为空）或
-    // 跨 client 的 refresh token 一律拒绝。
+    // Accept only OAuth sessions issued to this client; web sessions (empty
+    // oauthClientId) and cross-client refresh tokens are always rejected.
     if (!session.oauthClientId || session.oauthClientId !== params.clientId) {
       throw new BadRequestException({
         error: "invalid_grant",
@@ -540,9 +533,7 @@ export class OAuthService {
     });
   }
 
-  // ---------------------------------------------------------------------------
   // Helpers
-  // ---------------------------------------------------------------------------
 
   private async getActiveClient(clientId: string): Promise<OAuthClient> {
     const client = await this.prisma.oAuthClient.findUnique({ where: { clientId } });

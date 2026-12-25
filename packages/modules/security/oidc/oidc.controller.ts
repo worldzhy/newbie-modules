@@ -32,8 +32,8 @@ export interface OpenIdConfiguration {
  * entry points it is given. Both are unauthenticated by definition — a client
  * fetches them before it holds any credential.
  *
- * 阶段 2（ADR-039）起：`openid` scope、`id_token`（RS256）与 `userinfo`
- * 端点已上线，discovery 如实声明。
+ * Since phase 2 (ADR-039) the `openid` scope, the `id_token` (RS256) and the
+ * `userinfo` endpoint are live, and discovery declares them as such.
  */
 @ApiExcludeController()
 @Controller(".well-known")
@@ -60,7 +60,8 @@ export class OidcController {
   @Get("openid-configuration")
   @Header("Cache-Control", "public, max-age=300")
   getConfiguration(@Res() response: Response): void {
-    // 标准发现文档必须是顶层 JSON，不能进入业务 {code,error,data} 信封。
+    // The discovery document must be top-level JSON and never enter the business
+    // {code,error,data} envelope.
     const configuration: OpenIdConfiguration = {
       issuer: this.issuer,
       authorization_endpoint: `${this.issuer}/oauth/authorize`,

@@ -71,7 +71,7 @@ function buildService(
   const redisCalls: { appKey: string; today: number }[] = [];
   const models = {
     WebPage: (appKey: string) => ({
-      count: (query: Filter) => {
+      countDocuments: (query: Filter) => {
         pageCounts.push({ appKey, query });
         return fluentQuery(opts.pvCount ?? 0);
       },
@@ -209,7 +209,7 @@ test("getPvUvIpSurveyOne computes and persists a daily row on a cache miss", asy
   const sentinel = { saved: true };
   service.savePvUvIpData = (async (_a: string, endTime: Date, type: number, data: unknown) => {
     savedArgs.push({ endTime, type, data });
-    return sentinel;
+    return { toObject: () => sentinel };
   }) as never;
   const result = await service.getPvUvIpSurveyOne(APP_KEY, begin, end);
   assert.deepEqual(pv.findOneCalls[0].filter, { appKey: APP_KEY, type: 2, createTime: { $gte: begin, $lte: end } });
@@ -219,7 +219,7 @@ test("getPvUvIpSurveyOne computes and persists a daily row on a cache miss", asy
     [{ endTime: begin, type: 2, data: { pv: 9 } }],
     "a daily row is stamped at the range start",
   );
-  assert.equal(result, sentinel);
+  assert.deepEqual(result, sentinel, "the persisted row is returned as a plain object");
 });
 
 test("getPvUvIpSurvey without history returns the five realtime counters only", async () => {

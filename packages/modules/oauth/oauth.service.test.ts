@@ -102,13 +102,13 @@ function buildServices(opts: { scopes?: string[] } = {}) {
       const index = sessions.findIndex((session) => session.id === sessionId);
       if (index >= 0) sessions.splice(index, 1);
     },
-    // 默认拒绝：refresh grant 的用例按需覆盖为返回具体 session。
+    // Deny by default; refresh-grant tests override this to return a concrete session.
     refresh: async () => {
       throw new Error("refresh not configured for this test");
     },
   };
 
-  // 捕获 signIdToken 调用，便于断言 id_token 的签发参数（ADR-039 阶段 2）。
+  // Capture signIdToken calls so tests can assert the id_token signing parameters (ADR-039 phase 2).
   const idTokenCalls: Array<{ userId: string; clientId: string; nonce?: string | null }> = [];
   const tokenService: any = {
     generateRandomString: async () => "hashed-secret",
@@ -320,7 +320,7 @@ test("exchangeCodeForToken mints tokens for a valid code and correct PKCE verifi
   assert.equal(token.accessToken, "access");
   assert.equal(token.refreshToken, "refresh");
   assert.equal(token.scope, "identity");
-  // 非 openid scope 不签发 id_token。
+  // A non-openid scope yields no id_token.
   assert.equal(token.idToken, undefined);
   assert.equal(codes[issued.code].usedAt !== null, true, "code is marked single-use");
   assert.equal(generateCalls.length, 1);
@@ -421,9 +421,7 @@ test("createClient rejects a duplicate clientId", async () => {
   );
 });
 
-// ---------------------------------------------------------------------------
-// OIDC 阶段 2：openid scope + nonce + id_token（ADR-039）
-// ---------------------------------------------------------------------------
+// OIDC phase 2: openid scope + nonce + id_token (ADR-039).
 
 test("authorize requires a nonce when the openid scope is requested", async () => {
   const { service } = buildServices({ scopes: ["openid", "account.read"] });
@@ -437,7 +435,7 @@ test("authorize requires a nonce when the openid scope is requested", async () =
         codeChallenge: S256("verifier"),
         codeChallengeMethod: "S256",
         state: "s",
-        // 故意不传 nonce
+        // nonce deliberately omitted
       }),
     (err: any) => err.getResponse?.().error === "invalid_request",
   );
@@ -507,11 +505,9 @@ test("exchangeCodeForToken returns an id_token when the granted scope includes o
   });
 });
 
-// ---------------------------------------------------------------------------
-// refresh_token grant（RFC 6749 §6，ADR-039 阶段 3 回补）
-// ---------------------------------------------------------------------------
+// refresh_token grant (RFC 6749 §6, back-filled in ADR-039 phase 3).
 
-// refreshTokenGrant 用到的 session 形状：Session 行 + 新签发的凭据。
+// Session shape used by refreshTokenGrant: a Session row plus the freshly issued credentials.
 const refreshedSession = (over: Record<string, any> = {}) => ({
   id: 42,
   userId: "user-1",
@@ -530,7 +526,7 @@ test("refreshTokenGrant returns a fresh id_token for an openid session", async (
   assert.equal(token.refreshToken, "new-refresh");
   assert.equal(token.scope, "openid account.read");
   assert.equal(typeof token.idToken, "string");
-  // 刷新的 id_token 不带 nonce：session 不保留原始 nonce，仅校验 sub/aud。
+  // A refreshed id_token carries no nonce: sessions do not retain the original one, so only sub/aud are checked.
   assert.deepEqual(idTokenCalls[0], { userId: "user-1", clientId: "client-app" });
 });
 

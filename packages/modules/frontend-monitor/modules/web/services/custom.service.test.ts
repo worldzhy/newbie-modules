@@ -76,7 +76,7 @@ interface CustomCalls {
 function fakeWebCustom(opts: { total?: number; rows?: unknown[] }) {
   const calls: CustomCalls = {};
   const model = {
-    count(filter: Filter) {
+    countDocuments(filter: Filter) {
       calls.countFilter = filter;
       return { read: (_mode: string) => ({ exec: async () => opts.total ?? 0 }) };
     },

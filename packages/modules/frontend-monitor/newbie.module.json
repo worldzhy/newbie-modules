@@ -23,7 +23,7 @@
     "dependencies": {
       "@nestjs/event-emitter": "latest",
       "@nestjs/schedule": "latest",
-      "cron-parser": "4.x",
+      "cron-parser": "5.x",
       "dotenv": "latest",
       "ua-parser-js": "latest"
     }

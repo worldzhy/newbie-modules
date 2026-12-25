@@ -72,7 +72,7 @@ export class WebCustomService {
     }
     const model = this.models.WebCustom(appKey);
     const { pageNo: normalizedPageNo, skip, limit } = mongoPagination(pageNo, pageSize);
-    const totalNum = await model.count(filter).read("secondaryPreferred").exec();
+    const totalNum = await model.countDocuments(filter).read("secondaryPreferred").exec();
     const dataList = await model
       .find(filter)
       .skip(skip)

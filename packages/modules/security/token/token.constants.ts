@@ -1,4 +1,4 @@
-/** 第一方 Web 会话的 access token audience（ADR-039 阶段 4）。 */
+/** Access token audience of a first-party Web session (ADR-039 phase 4). */
 export const WEB_ACCESS_TOKEN_AUDIENCE = "nw-web";
 
 export enum TokenSubject {

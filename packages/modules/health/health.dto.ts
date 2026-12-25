@@ -1,10 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { IsNotEmpty, IsObject, IsOptional, IsString, MaxLength } from "class-validator";
 
-// ---------------------------------------------------------------------------
 // host integration API DTOs (host side; the host may also inject the service
 // directly instead of going over HTTP)
-// ---------------------------------------------------------------------------
 
 export class CreateHealthInstallationDto {
   @ApiProperty({ description: 'Human-readable label, e.g. "nightwatch-prod"' })
@@ -27,9 +25,7 @@ export class ListHealthInstallationsQueryDto {
   externalRef?: string;
 }
 
-// ---------------------------------------------------------------------------
 // instance snapshot API DTOs (token-only, X-Health-Token)
-// ---------------------------------------------------------------------------
 
 export class HealthSnapshotDto {
   // Deployed application version (git sha / semver), self-reported.

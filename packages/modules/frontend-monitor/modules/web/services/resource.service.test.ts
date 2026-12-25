@@ -22,7 +22,7 @@ function newService(opts: { count?: number; aggRows?: unknown[]; distinctValues?
     WebResource: (appKey: string) => {
       appKeys.push(appKey);
       return {
-        count: (match: Filter) => {
+        countDocuments: (match: Filter) => {
           counts.push(match);
           return chain(async () => opts.count ?? 0);
         },

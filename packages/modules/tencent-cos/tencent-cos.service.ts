@@ -131,7 +131,6 @@ export class TencentCosService {
       });
       await this.deleteFileInDatabaseRecursively(fileId);
     } catch (error) {
-      // TODO (developer) - Handle exception
       throw error;
     }
   }
@@ -148,7 +147,6 @@ export class TencentCosService {
       });
       await this.deleteFileInDatabaseRecursively(fileId);
     } catch (error) {
-      // TODO (developer) - Handle exception
       throw error;
     }
   }
@@ -254,7 +252,6 @@ export class TencentCosService {
         }
       }
     } catch (error) {
-      // TODO (developer) - Handle exception
       throw error;
     }
   }

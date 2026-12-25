@@ -184,7 +184,7 @@ export class PageService {
     }
     if (type) match.speedType = Number(type);
     func.setMatchTime(query, match);
-    const count = await this.models.WebPage(appKey).count(match).read("secondaryPreferred").exec();
+    const count = await this.models.WebPage(appKey).countDocuments(match).read("secondaryPreferred").exec();
     const dataList = await this.models
       .WebPage(appKey)
       .aggregate([{ $match: match }, { $sort: { createTime: -1 } }, ...mongoPaginationStages(pageNo, pageSize)])

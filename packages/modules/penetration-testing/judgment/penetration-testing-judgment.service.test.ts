@@ -80,6 +80,20 @@ describe("penetration-testing mapping", () => {
     );
   });
 
+  it("maps sslyze certificate rules to certificate-issue and the rest to tls-weakness", () => {
+    const sslyze = { ...nucleiFinding, engine: "sslyze", title: "TLS finding" };
+    const allowed = new Set(["certificate-issue", "tls-weakness", "unclassified"]);
+    for (const ruleId of [
+      "certificate-expired",
+      "certificate-self-signed",
+      "certificate-hostname-mismatch",
+      "certificate-weak-key",
+    ]) {
+      assert.equal(mapEngineFindingCriterion({ ...sslyze, ruleId }, allowed), "certificate-issue");
+    }
+    assert.equal(mapEngineFindingCriterion({ ...sslyze, ruleId: "tlsv1-0-enabled" }, allowed), "tls-weakness");
+  });
+
   it("normalizes engine severities and CVSS scores", () => {
     assert.equal(normalizeSeverity("High"), "HIGH");
     assert.equal(normalizeSeverity("4"), "CRITICAL");

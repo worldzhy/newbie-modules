@@ -459,7 +459,7 @@ export class JobsService implements OnModuleInit {
     }
   }
 
-  // ---- Alert lifecycle state machine (ADR-051) ----
+  // Alert lifecycle state machine (ADR-051)
 
   /**
    * State key for one alert identity: appKey + signal, plus optional resource

@@ -60,28 +60,32 @@ export class ShortcutItemController {
       orderBy: { sort: "desc" },
     });
 
-    const groupMap = {};
+    type ShortcutTreeNode = (typeof groups)[number] & {
+      items: (typeof items)[number][];
+      child: ShortcutTreeNode[];
+    };
+    const groupMap: Record<number, ShortcutTreeNode> = {};
 
     groups.forEach((groupItem) => {
       groupMap[groupItem.id] = { ...groupItem, items: [], child: [] };
     });
     items.forEach((itemItem) => {
-      if (groupMap[itemItem.groupId]) {
-        groupMap[itemItem.groupId].items.push(itemItem);
+      const group = groupMap[itemItem.groupId];
+      if (group) {
+        group.items.push(itemItem);
       }
     });
 
-    Object.keys(groupMap).forEach((groupId) => {
-      const parent = groupMap[groupMap[groupId].parentId];
+    Object.values(groupMap).forEach((group) => {
+      const parent = groupMap[group.parentId];
       // A dangling parentId (group deleted or belonging to another project)
       // must not crash the tree endpoint.
-      if (groupMap[groupId].parentId !== 0 && parent) {
-        parent.child.push(groupMap[groupId]);
+      if (group.parentId !== 0 && parent) {
+        parent.child.push(group);
       }
     });
 
-    return Object.keys(groupMap)
-      .map((groupId) => groupMap[groupId])
+    return Object.values(groupMap)
       .filter((group) => group.parentId === 0)
       .filter((group) => {
         if (query.groupId) {

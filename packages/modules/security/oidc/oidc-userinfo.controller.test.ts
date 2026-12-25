@@ -4,8 +4,9 @@ import { OidcUserinfoController } from "./oidc-userinfo.controller";
 import type { Response } from "express";
 
 /**
- * ADR-039 阶段 2：/userinfo 受 openid scope 约束，并返回 sub 等 claims。
- * 直接实例化控制器 + 伪造 PrismaService 与 req.user，聚焦控制器自身逻辑。
+ * ADR-039 phase 2: /userinfo is gated by the openid scope and returns claims such as sub.
+ * Instantiates the controller directly with a fake PrismaService and req.user, so the
+ * test focuses on the controller's own logic.
  */
 
 type FakeUser = {

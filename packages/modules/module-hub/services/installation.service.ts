@@ -482,9 +482,7 @@ export class ModuleHubInstallationService {
     });
   }
 
-  // -------------------------------------------------------------------------
   // Helpers
-  // -------------------------------------------------------------------------
 
   private async factsByInstallationId(installationIds: string[]) {
     if (installationIds.length === 0) return new Map<string, ModuleHubFacts>();

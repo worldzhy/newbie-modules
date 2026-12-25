@@ -2,20 +2,22 @@ import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { generateRandomString, generateUuid } from "@devbie/newbie/utilities/random.util";
-import { S3File } from "@generated/prisma/client";
 import { extname } from "path";
 import { AwsS3Service } from "./aws-s3.service";
+import { S3FilePathResolver } from "./aws-s3-file-path";
+import { AwsS3FileSync } from "./aws-s3-file-sync";
+import { AwsS3FileCopy } from "./aws-s3-file-copy";
 
 const SYSTEM_FOLDER_PATH = "_system/";
-
-/** Objects per S3 listing page and database batch during a full-bucket sync. */
-const SYNC_PAGE_SIZE = 500;
 
 @Injectable()
 export class AwsS3FileService {
   private bucket: string;
   private region: string;
   private cdnHostname: string | undefined;
+  private readonly paths: S3FilePathResolver;
+  private readonly sync: AwsS3FileSync;
+  private readonly copy: AwsS3FileCopy;
 
   constructor(
     private readonly config: ConfigService,
@@ -25,6 +27,9 @@ export class AwsS3FileService {
     this.bucket = this.config.getOrThrow<string>("modules.aws-s3.bucket");
     this.region = this.config.getOrThrow<string>("modules.aws-s3.region");
     this.cdnHostname = this.config.get<string>("modules.aws-s3.cdnHostname");
+    this.paths = new S3FilePathResolver(this.prisma);
+    this.sync = new AwsS3FileSync(this.prisma, this.s3, this.bucket);
+    this.copy = new AwsS3FileCopy(this.prisma, this.s3, this.bucket, this.paths);
   }
 
   getSystemFolderPath() {
@@ -36,59 +41,7 @@ export class AwsS3FileService {
   //*******************/
 
   async syncFilesFromS3ToDatabase() {
-    // [step 1] Check if the s3File table is empty.
-    const count = await this.prisma.s3File.count();
-    if (count > 0) {
-      throw new Error("The s3File table is not empty. Please clear the table before syncing.");
-    }
-
-    // [step 2] Mirror the bucket page by page. Materialising every object in
-    // one array would make memory grow with bucket size, so each S3 cursor
-    // page is written and linked before the next page is listed.
-    const fileIdByKey = new Map<string, string>();
-    let nextToken: string | undefined;
-
-    do {
-      const page = await this.s3.listObjectsByCursor({ pageSize: SYNC_PAGE_SIZE, nextToken });
-      nextToken = page.nextToken ?? undefined;
-
-      if (page.records.length === 0) {
-        continue;
-      }
-
-      // [step 3] Create records for this page.
-      const files = await this.prisma.s3File.createManyAndReturn({
-        data: page.records.map(({ s3Key, size }) => {
-          const isFolder = s3Key.endsWith("/");
-          const name = isFolder ? s3Key.slice(0, -1).split("/").pop() || "" : s3Key.split("/").pop() || "";
-          const type = isFolder ? "folder" : s3Key.split(".").pop() || "";
-          return { name, type, size, s3Bucket: this.bucket, s3Key };
-        }),
-        select: { id: true, s3Key: true },
-      });
-
-      for (const { id, s3Key } of files) {
-        fileIdByKey.set(s3Key, id);
-      }
-
-      // [step 4] Link parent-child relationships one parent at a time. S3
-      // lists keys lexicographically, so a folder key always precedes its
-      // children and every parent is already present in fileIdByKey.
-      const childIdsByParentId = new Map<string, string[]>();
-      for (const { id, s3Key } of files) {
-        const parentId = this.findParentFolderId(s3Key, fileIdByKey);
-        if (!parentId) {
-          continue;
-        }
-        const childIds = childIdsByParentId.get(parentId) ?? [];
-        childIds.push(id);
-        childIdsByParentId.set(parentId, childIds);
-      }
-
-      for (const [parentId, childIds] of childIdsByParentId) {
-        await this.prisma.s3File.updateMany({ where: { id: { in: childIds } }, data: { parentId } });
-      }
-    } while (nextToken);
+    await this.sync.sync();
   }
 
   /** Create a folder in AWS S3, then create a record in the database. */
@@ -121,7 +74,7 @@ export class AwsS3FileService {
       } else {
         let s3Key: string;
         if (parentId) {
-          s3Key = (await this.getFilePathString(parentId)) + "/" + folderNames[i] + "/";
+          s3Key = (await this.paths.getFilePathString(parentId)) + "/" + folderNames[i] + "/";
         } else {
           s3Key = folderNames[i] + "/";
         }
@@ -197,7 +150,7 @@ export class AwsS3FileService {
         name = ext === "" ? origionalName + randomStr : origionalName.slice(0, -ext.length) + randomStr + ext;
 
         if (params.parentId) {
-          s3Key = (await this.getFilePathString(params.parentId)) + `/${name}`;
+          s3Key = (await this.paths.getFilePathString(params.parentId)) + `/${name}`;
         } else {
           s3Key = name;
         }
@@ -205,7 +158,7 @@ export class AwsS3FileService {
     } else {
       if (params.parentId) {
         name = origionalName;
-        s3Key = (await this.getFilePathString(params.parentId)) + `/${name}`;
+        s3Key = (await this.paths.getFilePathString(params.parentId)) + `/${name}`;
       } else {
         name = origionalName;
         s3Key = name;
@@ -295,68 +248,19 @@ export class AwsS3FileService {
 
   // Get the file path.
   async getFilePath(fileId: string) {
-    const path: object[] = [];
-
-    // [step 1] Get current file.
-    const file = await this.prisma.s3File.findFirstOrThrow({
-      where: { id: fileId },
-      select: { id: true, name: true, type: true, parentId: true },
-    });
-    path.push(file);
-
-    // [step 2] Get parent file.
-    if (file.parentId) {
-      path.push(...(await this.getFilePath(file.parentId)));
-    } else {
-      // Do nothing.
-    }
-
-    return path;
+    return await this.paths.getFilePath(fileId);
   }
 
   async moveFileOrFolder(params: {
     fileId: string; // The file or folder ID to be moved.
     destinationParentId?: string; // The destination folder ID, if not provided, the file will be moved to the root directory.
   }) {
-    // [step 1] Get the file or folder to be moved.
-    const originalFile = await this.prisma.s3File.findFirstOrThrow({
-      where: { id: params.fileId },
-    });
-
-    // [step 2] Copy the file or folder.
-    if (originalFile.type === "folder") {
-      await this.copyFolder({
-        folder: originalFile,
-        destinationParentId: params.destinationParentId,
-      });
-    } else {
-      await this.copySingleFile({
-        file: originalFile,
-        destinationParentId: params.destinationParentId,
-      });
-    }
-
-    // [step 3] Delete the original folder in S3 recursively.
-    await this.s3.deleteObjectRecursively({
-      bucket: originalFile.s3Bucket,
-      key: originalFile.s3Key,
-    });
-
-    // [step 4] Delete the original folder record in the database recursively.
-    await this.deleteFileRecursively(originalFile.id);
+    await this.copy.moveFileOrFolder(params);
   }
 
   // Delete a file in AWS S3, then delete the record in the database.
   async deleteFile(fileId: string) {
-    const file = await this.prisma.s3File.findFirstOrThrow({
-      where: { id: fileId },
-    });
-
-    await this.s3.deleteObjectRecursively({
-      bucket: file.s3Bucket,
-      key: file.s3Key,
-    });
-    await this.deleteFileRecursively(fileId);
+    await this.copy.deleteFile(fileId);
   }
 
   //*******************************/
@@ -365,7 +269,7 @@ export class AwsS3FileService {
 
   async createMultipartUpload(params: { name: string; type: string; size: number; parentId?: string; path?: string }) {
     // [step 1] Generate s3Key.
-    const s3Key = await this.generateS3Key({
+    const s3Key = await this.paths.generateS3Key({
       name: params.name,
       parentId: params.parentId,
       path: params.path,
@@ -469,7 +373,7 @@ export class AwsS3FileService {
     const name = params.name || generateUuid();
 
     // [step 1] Generate s3Key.
-    const s3Key = await this.generateS3Key({
+    const s3Key = await this.paths.generateS3Key({
       name: name,
       parentId: params.parentId,
       path: params.path,
@@ -517,162 +421,6 @@ export class AwsS3FileService {
       });
     } else {
       return null;
-    }
-  }
-
-  //*********************/
-  //* Private functions */
-  //*********************/
-
-  /** Resolve a key's parent folder id, seeing only rows written by this sync. */
-  private findParentFolderId(s3Key: string, fileIdByKey: Map<string, string>) {
-    const parts = (s3Key.endsWith("/") ? s3Key.slice(0, -1) : s3Key).split("/");
-    if (parts.length <= 1) {
-      return undefined;
-    }
-    return fileIdByKey.get(parts.slice(0, -1).join("/") + "/");
-  }
-
-  private async deleteFileRecursively(fileId: string) {
-    // [step 1] Delete file.
-    await this.prisma.s3File.delete({ where: { id: fileId } });
-
-    // [step 2] Delete files in the folder.
-    const filesInFolder = await this.prisma.s3File.findMany({
-      where: { parentId: fileId },
-      select: { id: true },
-    });
-
-    for (let i = 0; i < filesInFolder.length; i++) {
-      await this.deleteFileRecursively(filesInFolder[i].id);
-    }
-  }
-
-  private async getFilePathString(fileId: string) {
-    let path = "";
-
-    // [step 1] Get current file.
-    const file = await this.prisma.s3File.findFirstOrThrow({
-      where: { id: fileId },
-      select: { id: true, name: true, type: true, parentId: true },
-    });
-    path = file.name;
-
-    // [step 2] Get parent file.
-    if (file.parentId) {
-      path = (await this.getFilePathString(file.parentId)) + "/" + path;
-    } else {
-      // Do nothing.
-    }
-
-    return path;
-  }
-
-  private async generateS3Key(params: { name: string; parentId?: string; path?: string }) {
-    let s3Key: string;
-
-    if (params.parentId) {
-      s3Key = (await this.getFilePathString(params.parentId)) + `/${generateUuid()}${extname(params.name)}`;
-    } else if (params.path) {
-      s3Key = `${params.path}/${generateUuid()}${extname(params.name)}`;
-    } else {
-      s3Key = `${generateUuid()}${extname(params.name)}`;
-    }
-
-    return s3Key;
-  }
-
-  private async copySingleFile(params: {
-    file: S3File; // The file to be moved.
-    destinationParentId?: string; // The destination folder ID, if not provided, the file will be moved to the root directory.
-  }) {
-    // [step 1] Get the file.
-    const file = params.file;
-    const destinationParentId = params.destinationParentId || null;
-
-    // [step 2] Check if a file with the same name exists in the destination folder.
-    const existingFile = await this.prisma.s3File.findFirst({
-      where: {
-        name: file.name,
-        s3Bucket: this.bucket,
-        parentId: destinationParentId,
-      },
-      select: { id: true, s3Key: true },
-    });
-
-    // [step 3]  Generate destination s3Key and name based on whether the file exists and the overwrite option.
-    if (existingFile) {
-      const ext = extname(file.name);
-      const randomStr = await generateRandomString(6);
-      if (ext === "") {
-        file.name += randomStr;
-      } else {
-        file.name = file.name.slice(0, -ext.length) + randomStr + ext;
-      }
-    } else {
-      // Do nothing.
-    }
-
-    let destinationS3Key: string;
-    if (destinationParentId) {
-      destinationS3Key = (await this.getFilePathString(destinationParentId)) + `/${file.name}`;
-    } else {
-      destinationS3Key = file.name;
-    }
-    if (file.type === "folder") {
-      destinationS3Key += "/";
-    }
-
-    // [step 4] Copy the object in S3 and create a new record in the database.
-    const s3CopyResponse = await this.s3.copyObject({
-      bucket: this.bucket,
-      sourceKey: encodeURIComponent(file.s3Key), // [issue] https://github.com/aws/aws-sdk-js-v3/issues/6596
-      destinationKey: destinationS3Key,
-    });
-
-    return await this.prisma.s3File.create({
-      data: {
-        name: file.name,
-        type: file.type,
-        size: file.size,
-        s3Bucket: file.s3Bucket,
-        s3Key: destinationS3Key,
-        s3Response: s3CopyResponse as object,
-        parentId: destinationParentId,
-      },
-      select: { id: true, name: true },
-    });
-  }
-
-  private async copyFolder(params: {
-    folder: S3File; // The folder to be moved.
-    destinationParentId?: string; // The destination folder ID, if not provided, the file will be moved to the root directory.
-  }) {
-    // [step 1] Copy the folder.
-    const newFolder = await this.copySingleFile({
-      file: params.folder,
-      destinationParentId: params.destinationParentId,
-    });
-
-    // [step 2] Copy files in the folder.
-    const filesInFolder = await this.prisma.s3File.findMany({
-      where: { parentId: params.folder.id },
-    });
-
-    for (let i = 0; i < filesInFolder.length; i++) {
-      const file = filesInFolder[i];
-
-      if (file.type === "folder") {
-        await this.copyFolder({
-          folder: file,
-          destinationParentId: newFolder.id,
-        });
-      } else {
-        await this.copySingleFile({
-          file: file,
-          destinationParentId: newFolder.id,
-        });
-      }
     }
   }
 }

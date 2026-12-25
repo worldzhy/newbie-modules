@@ -99,3 +99,9 @@ Unfinished engineering tasks. Completed items are deleted (git history is the ar
 > 2026-12-21：`R114-16` / `R114-06` / `R114-15` 收口（registry `582e7bd4`、宿主 `498f1bd3`）——前两条 fixed（ADR-089 / ADR-090），`R114-15` 复核后 withdrawn，条目从 backlog 移除。
 
 > 2026-12-19：`R113-02` / `R113-03` / `R113-06` / `R113-18` 及 `findings.md` 中 `R113-04…R113-17` 均已 fixed，条目从 backlog 移除（registry `071ed09`、`3c7df44`，宿主 `a9813999`）。
+
+## registry 超大文件拆分（2026-12-25 已处理）
+
+2026-12-25 已按职责拆完七个行为型大文件（lark / notification-center / aws-identity / task-management / aws-secrets-manager 706→495 / security-evaluation-asset 684→470 / aws-s3-file 678→426），公开导出与构造签名不变。其余 >650 行文件（`developer-evaluation.dto.ts` 701、`security-evaluation.dto.ts` 668）为声明式 DTO，按需再评估。
+
+- [ ] **不建议拆**：`security-evaluation/judgment/aws-config/security-evaluation-aws-config.rulebook.ts`（1085）是声明式规则表，按规则条目拆反而割裂数据。模块总量参考：security-evaluation 10410、account 8171、frontend-monitor 6170、penetration-testing 4464（排除 `message-tracker/sst/**` vendored 代码）。

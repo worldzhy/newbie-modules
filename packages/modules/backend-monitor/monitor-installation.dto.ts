@@ -1,10 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { IsOptional, IsString, MaxLength } from "class-validator";
 
-// ---------------------------------------------------------------------------
 // Host integration API DTOs for backend-monitor installations (module-hub design §9.2).
 // Ingest itself stays token-only via the X-Backend-Monitor-Token header.
-// ---------------------------------------------------------------------------
 
 export class CreateMonitorInstallationDto {
   @ApiProperty({ description: 'Human-readable label, e.g. "api-prod"' })

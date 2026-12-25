@@ -86,9 +86,7 @@ export class HealthInstallationService {
     private readonly auditLogService: AuditLogService,
   ) {}
 
-  // -------------------------------------------------------------------------
   // Installation lifecycle (host integration API)
-  // -------------------------------------------------------------------------
 
   /** Enroll a new installation. The plaintext token is returned ONCE. */
   async create(input: { label: string; externalRef?: string }, actor?: string) {
@@ -144,9 +142,7 @@ export class HealthInstallationService {
     return { id, revokedAt };
   }
 
-  // -------------------------------------------------------------------------
   // Health state queries
-  // -------------------------------------------------------------------------
 
   /**
    * Batch liveness lookup for platform-side list views: externalRef -> snapshot.
@@ -290,9 +286,7 @@ export class HealthInstallationService {
       );
   }
 
-  // -------------------------------------------------------------------------
   // Snapshot ingest
-  // -------------------------------------------------------------------------
 
   /**
    * Advance liveness and store the latest snapshot for an already-authenticated
@@ -334,9 +328,7 @@ export class HealthInstallationService {
     });
   }
 
-  // -------------------------------------------------------------------------
   // Helpers
-  // -------------------------------------------------------------------------
 
   private deriveState(lastSnapshotAt: Date | null, lastSnapshotStatus: string | null): LivenessState {
     if (!lastSnapshotAt) return LivenessState.UNKNOWN;

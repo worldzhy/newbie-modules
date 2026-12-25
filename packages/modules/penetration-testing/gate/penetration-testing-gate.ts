@@ -156,11 +156,26 @@ export function evaluatePenetrationTestingGate(input: PenetrationTestingGateInpu
       if (!configuration.findingLocation) {
         return { ok: false, reason: "L3_FINDING_NOT_VERIFIABLE", detail: input.finding?.criterionKey ?? "snapshot" };
       }
-      if (!locationInsideTarget(configuration.findingLocation.url, input.target)) {
+      // ADR-094: a POST coordinate is only verifiable with its frozen request
+      // template, and the named injection point has to be one of its fields.
+      const location = configuration.findingLocation;
+      if (location.method === "POST") {
+        if (!location.request) {
+          return { ok: false, reason: "L3_FINDING_NOT_VERIFIABLE", detail: "request-template-missing" };
+        }
+        if (location.parameter && !(location.parameter in location.request.fields)) {
+          return {
+            ok: false,
+            reason: "L3_FINDING_NOT_VERIFIABLE",
+            detail: `parameter-missing:${location.parameter}`,
+          };
+        }
+      }
+      if (!locationInsideTarget(location.url, input.target)) {
         return {
           ok: false,
           reason: "L3_FINDING_OUTSIDE_TARGET",
-          detail: configuration.findingLocation.url,
+          detail: location.url,
         };
       }
     }

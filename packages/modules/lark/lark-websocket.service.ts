@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/commo
 import * as Lark from "@larksuiteoapi/node-sdk";
 import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
 import type { LarkClient } from "./lark.client";
+import type { LarkCardActionSocketEvent } from "./lark-types";
 import { LarkService } from "./lark.service";
 
 /** One app's long connection and the credential set it was opened with. */
@@ -118,7 +119,7 @@ export class LarkWebSocketService implements OnModuleInit, OnModuleDestroy {
               );
             }
           },
-          "card.action.trigger": async (data) => {
+          "card.action.trigger": async (data: LarkCardActionSocketEvent) => {
             this.logger.log(
               `[WebSocket] Card action: ${JSON.stringify({
                 messageId: data.open_message_id || data.context?.open_message_id || data.message_id,
@@ -130,7 +131,7 @@ export class LarkWebSocketService implements OnModuleInit, OnModuleDestroy {
             // response frame (long-connection equivalent of the webhook HTTP
             // response body).
             return await client.dispatchCardAction({
-              action: data.action,
+              action: data.action ?? {},
               operatorOpenId: data.operator?.open_id,
               messageId: data.open_message_id || data.context?.open_message_id || data.message_id,
             });

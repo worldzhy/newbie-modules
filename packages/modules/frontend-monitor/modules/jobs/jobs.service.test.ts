@@ -232,8 +232,6 @@ function harness(options: HarnessOptions = {}) {
   };
 }
 
-// ---- evaluateThresholdAlerts: entry guards ----
-
 test("evaluateThresholdAlerts is a no-op while another instance holds the lock", async () => {
   const h = harness({ redis: { held: true }, systems: [SYSTEM], pageCount: 5 });
   await h.service.evaluateThresholdAlerts();
@@ -290,8 +288,6 @@ test("systems without an appKey are skipped", async () => {
   assert.ok(h.events.every((event) => event.payload.appKey === "APP1"));
 });
 
-// ---- evaluateThresholdAlerts: error isolation ----
-
 test("a failing signal does not suppress the remaining signals of the same system", async () => {
   const h = harness({
     systems: [SYSTEM],
@@ -326,8 +322,6 @@ test("a throwing event subscriber does not abort the evaluation", async () => {
   const h = harness({ systems: [SYSTEM], pageCount: 2, emitterError: new Error("subscriber down") });
   await h.service.evaluateThresholdAlerts();
 });
-
-// ---- slow-page signal ----
 
 test("a breached slow-page threshold emits the firing event with top offenders", async () => {
   const h = harness({
@@ -397,8 +391,6 @@ test("each slow-resource category is evaluated with its own type filter", async 
   assert.equal(fired[0].payload.thresholdMs, 2000, "the default slowJsTime is 2s");
   assert.deepEqual(fired[0].payload.topItems, ["app.js — 3 load(s), max 2400ms"]);
 });
-
-// ---- ClickHouse signals ----
 
 test("slow ajax fires with a parameterized ClickHouse duration threshold", async () => {
   const h = harness({
@@ -494,8 +486,6 @@ test("js-error-first-seen fires only for fingerprints without history", async ()
   assert.match(String(payload.fingerprint), /^[0-9a-f]{8}$/);
 });
 
-// ---- lifecycle: recovery across ticks ----
-
 test("a clean signal recovers after the configured number of consecutive clean windows", async () => {
   const stateKey = "frontend-monitor:alert-state:APP1:slow-page";
   const firing = JSON.stringify({
@@ -515,8 +505,6 @@ test("a clean signal recovers after the configured number of consecutive clean w
   assert.deepEqual(recovered[0].payload.topItems, []);
   assert.equal(h.redisStore.has(stateKey), false, "recovery clears the state key");
 });
-
-// ---- other scheduled entry points ----
 
 test("pvuvipMinuteCount runs the task only while holding its lock", async () => {
   const locked = harness({ redis: { held: true } });

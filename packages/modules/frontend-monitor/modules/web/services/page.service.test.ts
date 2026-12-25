@@ -29,7 +29,7 @@ function newService(
     WebPage: (appKey: string) => {
       appKeys.push(appKey);
       return {
-        count: (match: Filter) => {
+        countDocuments: (match: Filter) => {
           counts.push(match);
           return chain(async () => opts.count ?? 0);
         },

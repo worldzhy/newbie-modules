@@ -74,6 +74,16 @@ export interface LarkCardActionEvent {
 }
 
 /**
+ * `card.action.trigger` payload as delivered on the WebSocket long connection:
+ * the SDK passes the raw event through, so root-level ids sit next to the v2
+ * `context` block and some payloads carry `message_id` instead.
+ */
+export interface LarkCardActionSocketEvent extends LarkCardActionEvent {
+  message_id?: string;
+  open_message_id?: string;
+}
+
+/**
  * Callback metadata for a card action. Button `value` is card-author-controlled
  * and must never carry identity; these fields come from the webhook envelope.
  */
