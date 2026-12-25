@@ -99,3 +99,10 @@ Unfinished engineering tasks. Completed items are deleted (git history is the ar
 > 2026-12-21：`R114-16` / `R114-06` / `R114-15` 收口（registry `582e7bd4`、宿主 `498f1bd3`）——前两条 fixed（ADR-089 / ADR-090），`R114-15` 复核后 withdrawn，条目从 backlog 移除。
 
 > 2026-12-19：`R113-02` / `R113-03` / `R113-06` / `R113-18` 及 `findings.md` 中 `R113-04…R113-17` 均已 fixed，条目从 backlog 移除（registry `071ed09`、`3c7df44`，宿主 `a9813999`）。
+
+## registry 超大文件拆分候选（2026-12-25 测量，不单独立项）
+
+registry 无 max-lines 门禁，下列文件均无功能缺陷；仅在触及对应模块时顺手评估拆分，不为行数单开改动。
+
+- [ ] **行为型拆分候选**（按行数）：`lark/lark.client.ts`（861）、`notification-center/notification-center.service.ts`（849）、`aws-identity/aws-cross-account-bindings.service.ts`（772）、`task-management/task.service.ts`（762）。按职责边界拆（如 lark 的认证 / 发消息 / 群管理，notification-center 的模板解析 / 投递 / 记录查询），保持公开导出不变，并同步 manifest `files`；拆前确认宿主无直接深层导入。其余 >650 行文件（`aws-secrets-manager.service.ts` 706、`developer-evaluation.dto.ts` 701、`security-evaluation-asset.service.ts` 684、`aws-s3-file.service.ts` 678、`security-evaluation.dto.ts` 668）按需再评估。
+- [ ] **不建议拆**：`security-evaluation/judgment/aws-config/security-evaluation-aws-config.rulebook.ts`（1085）是声明式规则表，按规则条目拆反而割裂数据。模块总量参考：security-evaluation 10410、account 8171、frontend-monitor 6170、penetration-testing 4464（排除 `message-tracker/sst/**` vendored 代码）。
