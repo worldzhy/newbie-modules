@@ -16,6 +16,9 @@ Backend application monitoring ingestion and log queries.
 - `GET /backend-monitor/request-logs` / `error-logs` — paginated, application-scoped
   log queries for the monitoring UI; optional `startTime` / `endTime` (ISO 8601,
   inclusive), `statusCode`, `env`, `instanceId` filters (ADR-099).
+- `GET /backend-monitor/overview` — windowed aggregates sharing the same optional
+  window / `env` / `instanceId` filters: `requestCount`, `clientErrorCount`,
+  `serverErrorCount`, `errorEventCount`, `avgDurationMs`, `p95DurationMs` (ADR-100).
 - Host integration API (platform JWT):
   - `POST /backend-monitor/installations` — enroll; `{ label, externalRef?, env?, runtime? }`,
     the plaintext token is returned **once**.

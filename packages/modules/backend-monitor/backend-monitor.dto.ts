@@ -381,6 +381,52 @@ export class ListBackendMonitorErrorLogsRequestDto extends CommonListRequestDto 
   sortOrder?: "asc" | "desc";
 }
 
+/** Query parameters for the windowed overview aggregates (ADR-100). */
+export class BackendMonitorOverviewRequestDto {
+  @ApiProperty({ type: String, description: "Application ID (UUID)" })
+  @IsNotEmpty()
+  @IsUUID()
+  applicationId!: string;
+
+  @ApiPropertyOptional({ description: "Inclusive start of the window (ISO 8601)" })
+  @IsOptional()
+  @IsDateString()
+  startTime?: string;
+
+  @ApiPropertyOptional({ description: "Inclusive end of the window (ISO 8601)" })
+  @IsOptional()
+  @IsDateString()
+  endTime?: string;
+
+  @ApiPropertyOptional({ description: "Exact deployment environment filter", maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  env?: string;
+
+  @ApiPropertyOptional({ description: "Exact reporting instance id filter", maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  instanceId?: string;
+}
+
+/** Windowed aggregate metrics returned by GET /backend-monitor/overview. */
+export class BackendMonitorOverviewResponseDto {
+  @ApiProperty({ description: "Request rows in the window" })
+  requestCount!: number;
+  @ApiProperty({ description: "Request rows with 400 <= status_code < 500" })
+  clientErrorCount!: number;
+  @ApiProperty({ description: "Request rows with status_code >= 500" })
+  serverErrorCount!: number;
+  @ApiProperty({ description: "Error event rows in the window" })
+  errorEventCount!: number;
+  @ApiProperty({ description: "Rounded average request duration in milliseconds" })
+  avgDurationMs!: number;
+  @ApiProperty({ description: "Rounded 95th percentile request duration in milliseconds" })
+  p95DurationMs!: number;
+}
+
 /** One row of backend_monitor_request_logs (ClickHouse snake_case shape). */
 export class BackendMonitorRequestLogResponseDto {
   @ApiProperty()

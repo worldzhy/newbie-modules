@@ -6,6 +6,8 @@ import { Installation, PermissionAction } from "@generated/prisma/client";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
 import { InstallationAuth } from "@modules/security/authentication/installation/installation.decorator";
 import {
+  BackendMonitorOverviewRequestDto,
+  BackendMonitorOverviewResponseDto,
   CreateBackendMonitorIngestDto,
   ListBackendMonitorErrorLogsRequestDto,
   ListBackendMonitorErrorLogsResponseDto,
@@ -50,6 +52,15 @@ export class BackendMonitorController {
     @Body() body: CreateBackendMonitorIngestDto,
   ): Promise<void> {
     await this.backendMonitorService.ingest(req.installation, body);
+  }
+
+  /** Windowed aggregate metrics backing the monitoring overview cards (ADR-100). */
+  @ApiOperation({ summary: "Get windowed overview aggregates for an application" })
+  @ApiResponse({ status: 200, type: BackendMonitorOverviewResponseDto })
+  @Get("overview")
+  @RequirePermission(PermissionAction.List, "BackendMonitorLog")
+  async getOverview(@Query() query: BackendMonitorOverviewRequestDto) {
+    return await this.logQuery.getOverview(query);
   }
 
   /**
