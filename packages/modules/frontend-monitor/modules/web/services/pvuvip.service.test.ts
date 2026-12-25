@@ -249,7 +249,7 @@ test("uv/ip/user aggregate distinct counters out of the environment collection",
   assert.equal((await service.uv(APP_KEY, query))[0].count, 3);
   assert.deepEqual(envAggs[0].pipeline, [
     { $match: query },
-    { $group: { _id: { markUv: "$markUv", uid: "$uid", phone: "$phone" } } },
+    { $group: { _id: { markUv: "$markUv", uid: "$uid" } } },
     { $group: { _id: null, count: { $sum: 1 } } },
   ]);
   await service.ip(APP_KEY, query);

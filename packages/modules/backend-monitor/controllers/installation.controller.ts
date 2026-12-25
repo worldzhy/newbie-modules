@@ -4,26 +4,26 @@ import { PermissionAction } from "@generated/prisma/client";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
 import { UserRequest } from "@modules/security/security.interface";
 
-import { CreateMonitorInstallationDto, ListMonitorInstallationsQueryDto } from "../monitor-installation.dto";
-import { MonitorInstallationService } from "../services/monitor-installation.service";
+import { CreateBackendMonitorInstallationDto, ListBackendMonitorInstallationsQueryDto } from "../backend-monitor.dto";
+import { BackendMonitorInstallationService } from "../services/backend-monitor-installation.service";
 
 /**
- * Host integration API for backend-monitor installations (module-hub design
- * §9.2). Protected by the platform JWT guard (ingest itself is @NoGuard and
- * token-only). The plaintext report token is returned exactly once:
- * POST create / POST token/regenerate responses.
+ * Host integration API for backend-monitor installations. Protected by the
+ * platform JWT guard; ingest is `@InstallationAuth` and token-only. The
+ * plaintext report token is returned exactly once: POST create / POST
+ * token/regenerate responses.
  */
-@ApiTags("backend-monitor")
+@ApiTags("Backend Monitor")
 @ApiBearerAuth()
 @Controller("backend-monitor/installations")
 export class InstallationController {
-  constructor(private readonly installations: MonitorInstallationService) {}
+  constructor(private readonly installations: BackendMonitorInstallationService) {}
 
   @Post()
   @RequirePermission(PermissionAction.Create, "BackendMonitorInstallation")
   @ApiOperation({ summary: "Enroll a backend-monitor deployment installation" })
   @ApiCreatedResponse()
-  create(@Body() body: CreateMonitorInstallationDto, @Req() request: UserRequest) {
+  create(@Body() body: CreateBackendMonitorInstallationDto, @Req() request: UserRequest) {
     return this.installations.create(body, request.user.userId);
   }
 
@@ -31,7 +31,7 @@ export class InstallationController {
   @RequirePermission(PermissionAction.List, "BackendMonitorInstallation")
   @ApiOperation({ summary: "List backend-monitor installations" })
   @ApiOkResponse()
-  list(@Query() query: ListMonitorInstallationsQueryDto) {
+  list(@Query() query: ListBackendMonitorInstallationsQueryDto) {
     return this.installations.list(query);
   }
 

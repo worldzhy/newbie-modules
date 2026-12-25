@@ -17,12 +17,10 @@ export class ErrorService {
       resourceUrl,
       pageSize = FRONTEND_MONITOR_CONFIG.pageSize,
       uid,
-      phone,
     } = query;
     const { pageNo, limit, skip } = clickHousePagination(query.pageNo || 1, pageSize);
     const filter = new ClickHouseFilter()
       .contains("resourceUrl", "resourceUrl", resourceUrl)
-      .contains("phone", "phone", phone)
       .contains("uid", "uid", uid)
       .timeRange(beginTime, endTime);
     if (type) filter.add("type IN ({typeArr:Array(String)})", { typeArr: String(type).split("|") });
@@ -78,7 +76,7 @@ export class ErrorService {
   }
 
   async getOneErrorList(query: Record<string, unknown>) {
-    const { appKey, url, name = "", status = "", type = "", beginTime, endTime, phone = "", uid = "" } = query;
+    const { appKey, url, name = "", status = "", type = "", beginTime, endTime, uid = "" } = query;
     const { pageNo, limit, skip } = clickHousePagination(
       query.pageNo || 1,
       query.pageSize || FRONTEND_MONITOR_CONFIG.pageSize,
@@ -88,7 +86,6 @@ export class ErrorService {
       .equal("name", "name", name)
       .equal("status", "status", status)
       .equal("type", "type", type)
-      .contains("phone", "phone", phone)
       .contains("uid", "uid", uid)
       .timeRange(beginTime, endTime)
       .build();

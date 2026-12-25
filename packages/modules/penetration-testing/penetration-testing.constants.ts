@@ -231,12 +231,14 @@ export const PENETRATION_TESTING_BUDGET_BY_KEY: Readonly<Record<PenetrationTesti
     // One pass of the baked nuclei corpus costs about 25k requests and roughly
     // 700 s of wall clock (measured on real L2 runs, 2026-12-22), so a 5k cap
     // could never finish and every scan ended as FAILED with the engines
-    // starved. 36k covers the corpus; 20 minutes leaves ~25% headroom for the
-    // slower host. `timeoutMs` is the rate envelope's denominator
-    // (`min(maxRequestsPerSecond, maxRequests * 1000 / timeoutMs)`), so growing
-    // it alone would slow the scan down: the two grow together to hold 30 req/s.
-    maxRequests: 36_000,
-    timeoutMs: 1_200_000,
+    // starved. The ceiling has to hold the corpus plus the whitelisted ZAP
+    // active scan (nightwatch-backend ADR-101): 54k requests / 30 minutes keeps
+    // the same 30 req/s envelope, while the runner reserves the wall clock ZAP
+    // and sslyze need (`timeoutMs` is the rate envelope's denominator —
+    // `min(maxRequestsPerSecond, maxRequests * 1000 / timeoutMs)` — so growing
+    // it alone would slow the scan down).
+    maxRequests: 54_000,
+    timeoutMs: 1_800_000,
     maxConcurrency: 2,
     maxRequestsPerSecond: 60,
   },

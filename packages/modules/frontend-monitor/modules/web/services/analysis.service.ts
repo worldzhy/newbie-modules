@@ -12,14 +12,8 @@ export class FrontendMonitorAnalysisService {
     return func.isObject(size) ? Number(size.web) || 10 : 10;
   }
 
-  async getAnalysislist(
-    appKey: string,
-    beginTime?: string,
-    endTime?: string,
-    filter?: { phone?: string; uid?: string },
-  ) {
+  async getAnalysislist(appKey: string, beginTime?: string, endTime?: string, filter?: { uid?: string }) {
     const query: { $match: Record<string, unknown> } = { $match: {} };
-    if (filter?.phone) query.$match.phone = filter.phone;
     if (filter?.uid) query.$match.uid = filter.uid;
     const createTime: Record<string, unknown> = {};
     if (beginTime) {

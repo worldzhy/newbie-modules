@@ -126,6 +126,12 @@ export class BackendMonitorErrorEventDto {
   @MaxLength(4096)
   message!: string;
 
+  @ApiPropertyOptional({ description: "Serialized Error.cause chain (Type: message <- ...)" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  cause?: string;
+
   @ApiPropertyOptional({ description: "Full stack trace" })
   @IsOptional()
   @IsString()
@@ -211,8 +217,33 @@ export class CreateBackendMonitorIngestDto {
   appVersion?: string;
 
   @ApiPropertyOptional({
+    description: "Reporter family label (refreshes the installation runtime fact), e.g. newbie",
+    maxLength: 32,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  runtime?: string;
+
+  @ApiPropertyOptional({
+    description: "Collector self-observability: events dropped by the bounded queue since the reporter started",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  droppedEvents?: number;
+
+  @ApiPropertyOptional({
+    description: "Collector self-observability: batches abandoned after transport failures since the reporter started",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  failedBatches?: number;
+
+  @ApiPropertyOptional({
     type: BackendMonitorRequestEventDto,
-    description: "Request metric events (max 500)",
+    description: `Request metric events (max ${INGEST_BATCH_LIMIT})`,
     isArray: true,
   })
   @IsOptional()
@@ -223,7 +254,7 @@ export class CreateBackendMonitorIngestDto {
 
   @ApiPropertyOptional({
     type: BackendMonitorErrorEventDto,
-    description: "Error events (max 500)",
+    description: `Error events (max ${INGEST_BATCH_LIMIT})`,
     isArray: true,
   })
   @IsOptional()
@@ -336,6 +367,8 @@ export class BackendMonitorErrorLogResponseDto {
   type!: string;
   @ApiProperty({ description: "Error message" })
   message!: string;
+  @ApiProperty({ description: "Serialized Error.cause chain; empty when absent" })
+  cause!: string;
   @ApiProperty({ description: "Full stack trace" })
   stack!: string;
   @ApiProperty()
@@ -370,4 +403,41 @@ export class ListBackendMonitorRequestLogsResponseDto extends CommonListResponse
 export class ListBackendMonitorErrorLogsResponseDto extends CommonListResponseDto<BackendMonitorErrorLogResponseDto> {
   @ApiProperty({ type: BackendMonitorErrorLogResponseDto, isArray: true })
   declare records: BackendMonitorErrorLogResponseDto[];
+}
+
+/** Host integration API: enroll a backend-monitor installation (plaintext token returned once). */
+export class CreateBackendMonitorInstallationDto {
+  @ApiProperty({ description: 'Human-readable label, e.g. "api-prod"' })
+  @IsString()
+  @MaxLength(255)
+  label!: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Opaque platform-owned tag; the module never parses it. The host-bound BackendMonitorApplicationRefResolver port maps it to the applicationId stamped on ClickHouse rows.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  externalRef?: string;
+
+  @ApiPropertyOptional({ description: "Deployment environment, e.g. prod" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  env?: string;
+
+  @ApiPropertyOptional({ description: "Reporter family, e.g. newbie (refreshed by ingest)", maxLength: 32 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  runtime?: string;
+}
+
+/** Query parameters for listing backend-monitor installations. */
+export class ListBackendMonitorInstallationsQueryDto {
+  @ApiPropertyOptional({ description: "Filter by platform-owned externalRef" })
+  @IsOptional()
+  @IsString()
+  externalRef?: string;
 }

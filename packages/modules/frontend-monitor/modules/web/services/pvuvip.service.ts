@@ -176,7 +176,7 @@ export class PvuvipService {
       .WebEnvironment(appKey)
       .aggregate([
         { $match: querydata },
-        { $group: { _id: { markUv: "$markUv", uid: "$uid", phone: "$phone" } } },
+        { $group: { _id: { markUv: "$markUv", uid: "$uid" } } },
         { $group: { _id: null, count: { $sum: 1 } } },
       ])
       .read("secondaryPreferred")

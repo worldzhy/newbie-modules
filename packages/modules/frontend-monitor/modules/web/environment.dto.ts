@@ -53,9 +53,6 @@ export class FrontendMonitorEnvironmentResponseDto {
   @ApiPropertyOptional({ type: String, description: "City" })
   city?: string;
 
-  @ApiPropertyOptional({ type: String, description: "User phone" })
-  phone?: string;
-
   @ApiPropertyOptional({ type: String, description: "User ID" })
   uid?: string;
 }

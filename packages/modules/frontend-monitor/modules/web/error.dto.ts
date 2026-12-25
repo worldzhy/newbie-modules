@@ -97,9 +97,6 @@ export class FrontendMonitorErrorItemResponseDto {
   @ApiPropertyOptional({ type: String, description: "User mark" })
   markUser?: string;
 
-  @ApiPropertyOptional({ type: String, description: "User phone" })
-  phone?: string;
-
   @ApiPropertyOptional({ type: String, description: "User ID" })
   uid?: string;
 

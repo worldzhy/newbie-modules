@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { BackendMonitorService } from "./backend-monitor.service";
+import { BackendMonitorLogQueryService } from "./backend-monitor-log-query.service";
 
 interface QueryCall {
   query: string;
@@ -19,12 +19,12 @@ function createService(dataRows: Array<Record<string, unknown>>) {
     },
   };
   return {
-    service: new BackendMonitorService(clickhouse as never, undefined as never),
+    service: new BackendMonitorLogQueryService(clickhouse as never),
     calls,
   };
 }
 
-describe("BackendMonitorService log queries", () => {
+describe("BackendMonitorLogQueryService log queries", () => {
   it("keeps request filters, sorting and pagination behavior", async () => {
     const { service, calls } = createService([{ request_id: "request-1" }]);
 
@@ -44,6 +44,8 @@ describe("BackendMonitorService log queries", () => {
     assert.ok(calls[0].query.includes("path ILIKE {keyword:String}"));
     assert.ok(!calls[0].query.includes("message ILIKE"));
     assert.ok(calls[1].query.includes("ORDER BY duration_ms ASC"));
+    assert.ok(calls[1].query.includes("ingested_at"));
+    assert.ok(!calls[1].query.includes("installation_id"));
     assert.deepEqual(calls[1].query_params, {
       applicationId: "application-1",
       hasKeyword: 1,
@@ -65,6 +67,9 @@ describe("BackendMonitorService log queries", () => {
     assert.deepEqual(result.pagination, { page: 0, pageSize: 20, countOfCurrentPage: 1, countOfTotal: 1 });
     assert.ok(calls[0].query.includes("FROM backend_monitor_error_logs"));
     assert.ok(calls[0].query.includes("message ILIKE {keyword:String} OR path ILIKE {keyword:String}"));
+    assert.ok(calls[1].query.includes("cause"));
+    assert.ok(calls[1].query.includes("ingested_at"));
+    assert.ok(!calls[1].query.includes("installation_id"));
     assert.ok(calls[1].query.includes("ORDER BY occurred_at DESC"));
     assert.deepEqual(calls[1].query_params, {
       applicationId: "application-1",

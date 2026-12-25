@@ -61,9 +61,6 @@ export class FrontendMonitorCustomItemResponseDto {
   @ApiPropertyOptional({ type: Object, additionalProperties: true, description: "Custom filter key/value pairs" })
   customFilter?: Record<string, unknown>;
 
-  @ApiPropertyOptional({ type: String, description: "User phone" })
-  phone?: string;
-
   @ApiPropertyOptional({ type: String, description: "User ID" })
   uid?: string;
 }

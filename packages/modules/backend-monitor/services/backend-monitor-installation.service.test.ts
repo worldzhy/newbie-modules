@@ -3,14 +3,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ONLINE_THRESHOLD_SECONDS } from "./monitor-installation.service";
+import { ONLINE_THRESHOLD_SECONDS } from "./backend-monitor-installation.service";
 
 /**
  * backend-monitor batches probes roughly once a minute, so it keeps the shared
- * 180s window (ADR-019). The window is owned here and passed explicitly to the
- * shared presence helper at every call site.
+ * 180s window defined in security/installation/installation-presence. The
+ * window is owned here and passed explicitly to the shared presence helper at
+ * every call site.
  */
-const SERVICE_SOURCE = readFileSync(join(__dirname, "monitor-installation.service.ts"), "utf8");
+const SERVICE_SOURCE = readFileSync(join(__dirname, "backend-monitor-installation.service.ts"), "utf8");
 
 test("backend-monitor keeps the 180s default window", () => {
   assert.equal(ONLINE_THRESHOLD_SECONDS, 180);

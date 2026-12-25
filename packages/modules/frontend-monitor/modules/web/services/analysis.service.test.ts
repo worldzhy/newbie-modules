@@ -66,12 +66,11 @@ test("getAnalysislist without filters matches everything and groups by markUser"
 test("getAnalysislist maps filter and time range onto the $match stage", async () => {
   const { service, env } = buildService();
   await service.getAnalysislist("app1", "2026-01-01T00:00:00.000Z", "2026-01-02T00:00:00.000Z", {
-    phone: "138",
     uid: "u-1",
   });
   const match = env.calls[0].pipeline[0].$match as Record<string, unknown>;
-  assert.equal(match.phone, "138");
   assert.equal(match.uid, "u-1");
+  assert.equal(match.phone, undefined);
   assert.deepEqual(match.createTime, {
     $gte: new Date("2026-01-01T00:00:00.000Z"),
     $lte: new Date("2026-01-02T00:00:00.000Z"),
