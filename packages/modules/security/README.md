@@ -7,17 +7,17 @@ reports through. `security` is a mandatory base module — collectors declare it
 
 ## Subdomains
 
-| directory        | owns                                                                                                |
-| ---------------- | --------------------------------------------------------------------------------------------------- |
-| `authentication` | login flows (JWT, Google OAuth, API key), account guards, and the installation HTTP guard/decorator |
-| `authorization`  | permission and ownership guards, `@RequirePermission` / `@RequireOwner`                             |
-| `cookie`         | cookie reading/writing and redirect-path sanitisation                                               |
-| `token`          | access / refresh / API-key signing and verification                                                 |
-| `oidc`           | `/.well-known/openid-configuration` and `/.well-known/jwks.json` (public discovery)                 |
-| `rate-limiter`   | request throttling primitives and the `@RateLimit` guard                                            |
-| `installation`   | installation identity, credential verification, reporting budget, receipts, presence and snapshot   |
-| `prisma`         | the module's Prisma schema fragment                                                                 |
-| `ports`          | host-bound ports for account, permission, scope and API-key resolution                              |
+| directory        | owns                                                                                                                                                                                                                                                              |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `authentication` | login flows (JWT, Google OAuth, API key), account guards, and the installation HTTP guard/decorator                                                                                                                                                               |
+| `authorization`  | permission and ownership guards, `@RequirePermission` / `@RequireOwner`                                                                                                                                                                                           |
+| `cookie`         | cookie reading/writing and redirect-path sanitisation                                                                                                                                                                                                             |
+| `token`          | access / refresh / API-key signing and verification                                                                                                                                                                                                               |
+| `oidc`           | `/.well-known/openid-configuration` and `/.well-known/jwks.json` (public discovery)                                                                                                                                                                               |
+| `rate-limiter`   | request throttling primitives and the `@RateLimit` guard                                                                                                                                                                                                          |
+| `installation`   | installation identity, credential verification, reporting budget, receipts, presence and snapshot                                                                                                                                                                 |
+| `prisma`         | the module's Prisma schema fragment                                                                                                                                                                                                                               |
+| `ports`          | host-bound ports for account, permission, scope and API-key resolution; the scope ports (`SCOPE_PERMISSION_CHECKER` / `SCOPE_RESOLVERS` / `HOST_SCOPED_RESOURCES`) are retained as shells with no consumer since ADR-047 retired project scope (registry ADR-096) |
 
 ## Installation identity
 

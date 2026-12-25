@@ -1,9 +1,9 @@
 # ADR-096: 退役空壳的 Scope SPI 端口
 
-状态：提议中
+状态：已采纳（2026-12-25；采纳方案 A：保留端口并标注空壳——前置核查未能覆盖工作区外的 crewbie 宿主）
 日期：2026-12-25
 归属：registry 模块契约（security / account）
-Supersedes: 无（若采纳，需在采纳时核对 security/account SPI 的旧 ADR 并在其状态行标注 scope 章节被取代）
+Supersedes: 无（若后续采纳 B，需在采纳时核对 security/account SPI 的旧 ADR 并在其状态行标注 scope 章节被取代）
 
 ## 背景
 
@@ -24,17 +24,11 @@ Supersedes: 无（若采纳，需在采纳时核对 security/account SPI 的旧 
 | B | 移除三个端口与 guard/authorizer 的 scope 分支，同步删测试与装配注记 | 采纳（前提：确认工作区内无绑定、crewbie 仓无绑定） |
 | C | 保留端口但改为显式扩展点（改名 + README） | 不采纳：只是改名，没有新增能力 |
 
-## 决策（提案）
+## 决策（采纳记录：2026-12-25 采纳方案 A）
 
-采纳 B，分两步：
-
-1. **前置核查**：全工作区 grep 三个 Symbol 的绑定；crewbie-console-backend（不在当前工作区）确认无绑定。若有宿主在用，退回 A（保留并标注）。
-2. **移除**：
-   - 删除 `ports/scope-permission.authorizer.ts`、`ports/scope.resolver.ts` 及 `security.module.ts` 的注释说明；
-   - `AuthorizationGuard` 去掉 `scopeResolvers` / `hostScopedResources` 注入与 `scope` 解析分支；`@RequirePermission` 的 `scope` 选项一并移除（无路由携带该键）；
-   - `AccountPermissionAuthorizer` 去掉 `@Optional() scopeChecker` 与 `scope` 分支；`PermissionAuthorizer.authorize` 的 `scope?` 参数是否保留在采纳时按调用点决定（提案：一并移除，属未使用能力）；
-   - 同步测试：`authorization.guard.test.ts` 的 scope 用例删除。
-3. **影响面**：仅 newbie-modules（registry）+ 宿主重装（`newbie modules update security account`）；nightwatch 装配产物刷新后 tsc/lint/test 验证。
+1. **前置核查结果**：工作区内（newbie-modules、newbie-starter、fewbie-modules、fewbie-starter、devbie、nightwatch-backend、nightwatch-frontend）三个 Symbol 的绑定为零；crewbie-console-backend 不在工作区，无法确认。
+2. **按 D1 的回退条款**：确认不了即选 A——保留三个端口与 guard/authorizer 的 scope 分支，在 `security/README.md` 标注"scope SPI 已随 ADR-047 退役，端口保留但无消费方"。
+3. **后续**：若确认 crewbie 无绑定，可按方案 B 另立 ADR 移除（届时删除端口、guard/authorizer 分支与 `authorization.guard.test.ts` 的 scope 用例）。
 
 ## 跨宿主 / 演进检验
 
