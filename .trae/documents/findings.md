@@ -587,3 +587,21 @@ carry-over 复验：R31-03 **fixed**（前端筛选与运行菜单已含 code-sc
 修复记录（2026-12-20，registry `1bd330e3` 之上）：R114-01/02/03/04/05/07/08/09/10/11/12/13/14 已修，新增 ADR-086（L3 能力声明与落点归属）、ADR-087（执行审计与判定只写事实）、ADR-088（每键独立规则集版本）；R114-06 按建议降 P2 且本轮无代码（真闭合需要"PT 只能经自身准入入口发起"的设计），R114-15 与 R114-16 留 open。验证：宿主容器内 `npx tsc --noEmit` 通过、PT 模块与适配器 77 测试全绿、runner 62 测试全绿、两仓 `format:check` 与 PT 域 eslint 通过；判定与执行侧各做过一次"旧实现下测试红"的阴性对照。R112-10/11/20/21 随 R114-09/01/08/07 一并 fixed；R112-01（缺部分唯一索引）与 R112-02 仍 open。
 
 收口记录（2026-12-21，registry `4e558357` 之上）：四条 open 全部落定——R114-16 与 R112-06 按 ADR-089 修（前置 fence + 终态读行）；R112-01 按 ADR-089 D3 由宿主迁移补上部分唯一索引并验过约束行为；R114-06 与 R112-02 按 ADR-090 修（行读取类门禁进执行侧）；R114-15 复核后 **withdrawn**（现有 `findUsable` 已强制四项约束，剩余部分是登记即信任的边界，写进 ADR-090「非目标」段）。验证：宿主容器 `npx tsc --noEmit` 通过、PT 77 测试全绿、evaluation 骨架 13 用例全绿、迁移 `migrate deploy` 应用成功且"约束拒绝第二条活跃行 / 终态行释放名额 / 重复行收敛后索引可建"各有一次回滚事务实测；R114-16+R112-06 与 R114-06 各做过一次"旧实现下新用例红"的阴性对照（分别 2 红、2 红）。
+
+## round115（2026-12-26，scope=`modules: [backend-monitor]`，结构口径：整洁 / 拆分清晰 / 命名精准）
+
+报告：`.trae/documents/reviews/expert-review-2026-12-26-round115-backend-monitor-structure.md`。锚点：newbie-modules `ff487f17`（0 dirty）、nightwatch-backend `293d833a` → `a59b6f06`（评审期间并行会话只提交 PT/runner；收工 `diff -rq` backend-monitor 仍 exit 0）→ 非 provisional。executed：容器内 prettier `--check` + eslint exit 0、宿主容器模块测试 5/5 pass。**候选 17 条 → 撤回 8 条（无需求出处 5、已声明不做 1、加固建议 2）/ 定级 9 条（P0 0、P1 0、P2 9）**；reviewer-only，未改代码。
+
+| ID | 仓 | 标题 | severity | 暴露面 | 可达性 | basis | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| R115-01 | newbie-modules | 模块内同层文件分布分裂：主 controller/service/test 在根，installation controller/service/test 在子目录，DTO 两个文件两种前缀 | P2 | source | 维护/评审期 | 用户本轮「整洁、拆分清晰」+ health/heartbeat/module-hub 同构布局 | open |
+| R115-02 | newbie-modules + nightwatch-backend | 跨模块可见符号双前缀（`BackendMonitorService` vs `MonitorInstallationService` / `MonitorInstallationView` / `Monitor*Dto` / `MonitorTokenResolver` / `MonitorApplicationRefResolver`），`@ApiTags` 两种写法（`"Backend Monitor"` vs `"backend-monitor"`） | P2 | source / live（Swagger 分组） | 维护/读者 | 用户本轮「命名精准」+ user_profile 命名条文 + 兄弟采集器完整模块前缀 | open |
+| R115-03 | newbie-modules | `MonitorTokenResolver` 名不符实：token 校验在共享 guard，此类只解析宿主 application 身份并节流事实写入，返回类型 `ResolvedMonitorToken` 进一步误导 | P2 | source | 读者/维护 | user_profile「含义模糊、表述别扭的标识符必须重构」+ 类注释自述 | open |
+| R115-04 | newbie-modules + nightwatch-backend | 同一概念 `runtime` 在 host integration API 仍叫 `kind`（`CreateMonitorInstallationDto.kind`、`MonitorInstallationView.kind` 实际读写 `BackendMonitorAgentState.runtime`） | P2 | live（API 契约） | 维护/调用方 | nightwatch-backend ADR-078 §1 与「影响」（不保留旧字段，不做兼容层） | open |
+| R115-05 | newbie-modules | `RequestLogRow` / `ErrorLogRow` 声明 `installation_id`（SQL select 从未选出）且缺 `ingested_at`（select 有、响应 DTO 有）；响应 DTO 无 `installation_id` | P2 | live | API 调用方按类型读行字段 | 类型诚实性 + `backend-monitor.service.ts:57-60` 注释声明的契约 | open |
+| R115-06 | newbie-modules | README、module docstring 与注释停留在旧架构：`@NoGuard`、自建 `BackendMonitorInstallation` token 表、`@newbie/core`、宿主手动 CH DDL，并引用不存在的 `20260930_add_installation_id_to_backend_monitor.sql` | P2 | docs | 读者 | ADR-008 / ADR-009 / ADR-097、nightwatch-backend ADR-078 | open |
+| R115-07 | newbie-modules | `BackendMonitorService` 混合 ingest 写入路径与日志查询路径两类职责（常量/函数交错排列），读写 API 面后续变更轴不同 | P2 | source | 维护 | 用户本轮「拆分清晰」 | open |
+| R115-08 | newbie-modules | 源码内 ADR 引用在本仓编号序列下解析错误或缺仓前缀：`ADR-016`（本仓是 notification 失败框架，应为 ADR-009）、`ADR-078`（本仓是 penetration-testing，应写 `nightwatch-backend ADR-078`）、`ADR-014 baseline`（应为 ADR-008）、测试注释 `ADR-019`（本仓是凭证原语收敛，180s 窗口无对应 ADR） | P2 | docs/source | 读者 | nightwatch-backend AGENTS「跨仓引用一律写 `<repo> ADR-<n>`」+ ADR 存在性 grep | open |
+| R115-09 | newbie-modules | 同一形状多份声明：Facts 三份（`BackendMonitorFacts` / `touchOnIngest` 内联 / `IngestFacts`）；`create`/`list` 入参内联类型复制 DTO；分页返回匿名类型写三遍而 DTO 层已有 `CommonListResponseDto` | P2 | source | 维护 | 用户本轮「整洁、拆分清晰」+ user_profile「同一层只能有一种拼法」 | open |
+
+撤回（§7）：`InstallationController` 类名（无需求出处，三兄弟同名）、根扁平布局本身（无需求出处，已并入 R115-01）、源码字符串断言测试（无需求出处，health 同型模式）、snake_case 响应字段（无需求出处，controller 注释声明 legacy 契约）、DTO 406 行未拆（已声明不做，backlog 明写声明式 DTO 按需再评估）、`getOrThrow` 公开（加固建议 H3）、指纹 util 无独立测试（加固建议 H4）、注释提及 nightwatch（无需求出处，44 个模块文件同样提及且非业务词汇）。加固建议 H1–H6 见报告 §10，不入台账。修复优先级：R115-05 → R115-04 → R115-01/02/03/07/09（结构整改提案待用户确认）→ R115-06/08。
