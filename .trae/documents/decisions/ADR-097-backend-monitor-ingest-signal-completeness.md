@@ -1,7 +1,8 @@
 # ADR-097: backend-monitor 采集信号补齐（进程级异常、自观测、cause 链、runtime 刷新）
 
-状态：提议中
+状态：已采纳
 日期：2026-12-26
+更新：2026-12-26 — 已按 D1–D5 落地（devbie `94224dfb` + `099dc085`，newbie-modules `bb24fa0a`，nightwatch-backend `3b97a219` + `07369a7f` + `293d833a`）
 归属注记：本决策治理 registry 模块 `packages/modules/backend-monitor` 的 ingest 契约（DTO / ClickHouse / PG 事实列）与采集端 `@devbie/backend-monitor-sdk`（真源在 devbie `packages/backend-monitor-sdk`，契约的客户端实现，随本 ADR 同步修改，不另立 ADR）；nightwatch-backend 侧为装配产物、PG 迁移与发布执行，不另立 ADR。
 
 ## 背景
