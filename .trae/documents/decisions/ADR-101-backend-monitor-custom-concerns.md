@@ -40,6 +40,7 @@ resolveConcern({ key });
 - **单参数对象**：`key` 必填，`message` / `severity` / `data` 可选；不再提供 `(key, message?)` 之类的位置重载。
 - **`key` 即身份**：命名约定 `<domain>.<event>`（如 `order.payment.failed`），小写字母/数字与 `._-`，总长 ≤ 200。不要求启动期注册，任意 key 直接可用。
 - **`severity`**：取告警/通知领域五级 `info | low | medium | high | critical`；省略时不传，由服务端按关注点目录配置、再退回 `medium`（保证目录默认级别可覆盖 SDK 缺省）。
+- **枚举导出**：SDK 顶层同时导出 `CONCERN_SEVERITIES`（运行时常量数组）、`ConcernSeverity`（联合类型）与 `isConcernSeverity` 守卫，业务方可直接 `import { CONCERN_SEVERITIES, type ConcernSeverity } from "@devbie/backend-monitor-sdk"` 获得类型提示与运行时枚举。词表在 SDK 内本地定义、不跨包导入（零依赖约束，与 ADR-062 通知域自持词表同口径），服务端 DTO 用同一组五值校验。
 - **`message`**：可选人类可读说明（≤ 4096）。省略时服务端按 key 渲染。
 - **`data`**：可选浅层键值对象（string / number / boolean / null），序列化后 ≤ 8192 字节，超限由 SDK 截断或省略；键直接作为通知模板变量，约定保留 `data.link` 作为通知点击跳转链接（不单独设 `link` 字段）。
 - **恢复**：`resolveConcern({ key })` 触发 `resolved` 生命周期；不在主接口暴露 `state` 字段。
