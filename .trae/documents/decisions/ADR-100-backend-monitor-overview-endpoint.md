@@ -1,7 +1,8 @@
 # ADR-100: backend-monitor 时间窗概览聚合端点
 
-状态：提议中
+状态：已采纳
 日期：2026-12-26
+更新：2026-12-26 — 已落地（newbie-modules `3138d1de`，nightwatch-backend `65fda6ee`，nightwatch-frontend `62f2188a`）
 归属注记：本决策治理 registry 模块 `packages/modules/backend-monitor` 的查询契约（新增只读聚合端点的 DTO / SQL 口径）；采集端无改动。
 
 ## 背景
