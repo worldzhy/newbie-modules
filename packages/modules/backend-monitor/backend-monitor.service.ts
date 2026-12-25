@@ -34,7 +34,7 @@ const REQUEST_LOG_QUERY: LogQuerySpec = {
 
 const ERROR_LOG_QUERY: LogQuerySpec = {
   table: "backend_monitor_error_logs",
-  selectColumns: `application_id, request_id, fingerprint, type, message, stack,
+  selectColumns: `application_id, request_id, fingerprint, type, message, cause, stack,
     route, path, method, status_code, env, instance_id, app_version,
     ip, user_agent, occurred_at, ingested_at`,
   keywordPredicate: "message ILIKE {keyword:String} OR path ILIKE {keyword:String}",
@@ -80,6 +80,7 @@ export interface ErrorLogRow {
   fingerprint: string;
   type: string;
   message: string;
+  cause: string;
   stack: string;
   route: string;
   path: string;
@@ -110,6 +111,7 @@ export class BackendMonitorService {
     const env = body.env ?? "";
     const instanceId = body.instanceId ?? "";
     const appVersion = body.appVersion ?? "";
+    const runtime = body.runtime ?? "";
 
     // Authentication happened upstream in the InstallationAuthGuard (ADR-016);
     // refresh liveness/facts under the resolver's write throttle.
@@ -118,6 +120,9 @@ export class BackendMonitorService {
       env: env || undefined,
       appVersion: appVersion || undefined,
       instanceId: instanceId || undefined,
+      runtime: runtime || undefined,
+      droppedEvents: body.droppedEvents,
+      failedBatches: body.failedBatches,
     });
 
     const requests = body.requests ?? [];
@@ -210,6 +215,7 @@ export class BackendMonitorService {
       fingerprint: computeErrorFingerprint(event.type, event.message, event.stack),
       type: event.type,
       message: event.message,
+      cause: event.cause ?? "",
       stack: event.stack ?? "",
       route: event.route ?? "",
       path: event.path ?? "",

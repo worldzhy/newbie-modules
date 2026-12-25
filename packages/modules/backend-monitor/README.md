@@ -7,7 +7,10 @@ Backend application monitoring ingestion for nightwatch.
 - `POST /backend-monitor/ingest` (`@NoGuard`) — batched request metrics + error
   reports authenticated by a **BackendMonitorInstallation** report token sent as
   `X-Backend-Monitor-Token`, stored in ClickHouse `backend_monitor_request_logs` /
-  `backend_monitor_error_logs`.
+  `backend_monitor_error_logs`. Batch-level optional fields: `runtime` (refreshes
+  the installation's reporter family fact) and the collector self-observability
+  counters `droppedEvents` / `failedBatches`; error events carry an optional
+  `cause` (serialized `Error.cause` chain). See ADR-097.
 - `GET /backend-monitor/request-logs` / `error-logs` — paginated, application-scoped
   log queries for the monitoring UI (query contract unchanged by the
   installation cutover).

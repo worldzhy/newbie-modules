@@ -17,6 +17,8 @@ export interface IngestFacts {
   appVersion?: string;
   instanceId?: string;
   runtime?: string;
+  droppedEvents?: number;
+  failedBatches?: number;
 }
 
 /**

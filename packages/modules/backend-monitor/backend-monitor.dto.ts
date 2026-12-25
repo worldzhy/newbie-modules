@@ -126,6 +126,12 @@ export class BackendMonitorErrorEventDto {
   @MaxLength(4096)
   message!: string;
 
+  @ApiPropertyOptional({ description: "Serialized Error.cause chain (Type: message <- ...)" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  cause?: string;
+
   @ApiPropertyOptional({ description: "Full stack trace" })
   @IsOptional()
   @IsString()
@@ -209,6 +215,31 @@ export class CreateBackendMonitorIngestDto {
   @IsString()
   @MaxLength(100)
   appVersion?: string;
+
+  @ApiPropertyOptional({
+    description: "Reporter family label (refreshes the installation runtime fact), e.g. newbie",
+    maxLength: 32,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  runtime?: string;
+
+  @ApiPropertyOptional({
+    description: "Collector self-observability: events dropped by the bounded queue since the reporter started",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  droppedEvents?: number;
+
+  @ApiPropertyOptional({
+    description: "Collector self-observability: batches abandoned after transport failures since the reporter started",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  failedBatches?: number;
 
   @ApiPropertyOptional({
     type: BackendMonitorRequestEventDto,
@@ -336,6 +367,8 @@ export class BackendMonitorErrorLogResponseDto {
   type!: string;
   @ApiProperty({ description: "Error message" })
   message!: string;
+  @ApiProperty({ description: "Serialized Error.cause chain; empty when absent" })
+  cause!: string;
   @ApiProperty({ description: "Full stack trace" })
   stack!: string;
   @ApiProperty()

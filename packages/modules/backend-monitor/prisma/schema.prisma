@@ -34,6 +34,10 @@ model BackendMonitorAgentState {
   // Runtime/reporter family, e.g. "newbie". Named `runtime` so it is not
   // confused with the installation-level `kind` on the shared row.
   runtime String? @db.VarChar(32)
+  // Collector self-observability counters (ADR-097): cumulative values
+  // reported by the current reporter process; reset when it restarts.
+  droppedEvents Int @default(0)
+  failedBatches Int @default(0)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

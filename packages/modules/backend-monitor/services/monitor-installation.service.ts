@@ -31,6 +31,8 @@ interface BackendMonitorFacts {
   appVersion?: string | null;
   instanceId?: string | null;
   runtime?: string | null;
+  droppedEvents?: number | null;
+  failedBatches?: number | null;
 }
 
 /** Projection returned by the host integration API. No credential material. */
@@ -43,6 +45,10 @@ export interface MonitorInstallationView {
   instanceId: string | null;
   /** Reporter family, formerly the fact column `kind` (now `runtime`). */
   kind: string | null;
+  /** Collector self-observability: events dropped since the reporter process started. */
+  droppedEvents: number;
+  /** Collector self-observability: batches abandoned after transport failures since the reporter process started. */
+  failedBatches: number;
   firstSeenAt: Date | null;
   lastSeenAt: Date | null;
   issuedAt: Date;
@@ -192,6 +198,8 @@ export class MonitorInstallationService {
       appVersion?: string;
       instanceId?: string;
       runtime?: string;
+      droppedEvents?: number;
+      failedBatches?: number;
     },
   ) {
     await touchInstallationLiveness(this.prisma, id);
@@ -203,12 +211,16 @@ export class MonitorInstallationService {
         appVersion: facts.appVersion ?? null,
         instanceId: facts.instanceId ?? null,
         runtime: facts.runtime ?? null,
+        droppedEvents: facts.droppedEvents ?? 0,
+        failedBatches: facts.failedBatches ?? 0,
       },
       update: {
         env: facts.env ?? undefined,
         appVersion: facts.appVersion ?? undefined,
         instanceId: facts.instanceId ?? undefined,
         runtime: facts.runtime ?? undefined,
+        droppedEvents: facts.droppedEvents ?? undefined,
+        failedBatches: facts.failedBatches ?? undefined,
       },
     });
   }
@@ -233,6 +245,8 @@ export class MonitorInstallationService {
       appVersion: facts?.appVersion ?? null,
       instanceId: facts?.instanceId ?? null,
       kind: facts?.runtime ?? null,
+      droppedEvents: facts?.droppedEvents ?? 0,
+      failedBatches: facts?.failedBatches ?? 0,
       firstSeenAt: installation.firstSeenAt,
       lastSeenAt: installation.lastSeenAt,
       issuedAt: installation.issuedAt,
