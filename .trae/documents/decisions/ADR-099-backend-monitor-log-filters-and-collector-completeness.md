@@ -1,7 +1,8 @@
 # ADR-099: backend-monitor 日志查询过滤与采集补齐二期
 
-状态：提议中
+状态：已采纳
 日期：2026-12-26
+更新：2026-12-26 — 已按 D1–D3 落地（devbie `5ea510c4` + `3bbf8572`，newbie-modules `86ef81d2`，nightwatch-backend `efcc9274` + `af3f2ac1` + `0f4cd8ae`，nightwatch-frontend `b816ff1d`）
 归属注记：本决策治理 registry 模块 `packages/modules/backend-monitor` 的查询契约（DTO / 查询服务）与采集端 `@devbie/backend-monitor-sdk` / `@devbie/newbie` 的采集语义；真源与 ADR-097 同址（模块契约在 newbie-modules，SDK 客户端实现在 devbie）。不另立 ADR。
 
 ## 背景
