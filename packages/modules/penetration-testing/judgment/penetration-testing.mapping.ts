@@ -32,6 +32,15 @@ const RULE_TABLE: readonly { engine?: string; pattern: RegExp; criterion: string
     criterion: PENETRATION_TESTING_CRITERION_CONFIRMED_EXPLOIT,
   },
   { engine: "connect-probe", pattern: /.*/, criterion: PENETRATION_TESTING_CRITERION_EXPOSED_SERVICE },
+  {
+    // ADR-095: certificate facts from sslyze are their own criterion; the
+    // catch-all below stays for protocol, cipher and implementation flaws.
+    // The pattern is unanchored because it tests the joined ruleId/ruleName/
+    // title/tags haystack, not the ruleId alone.
+    engine: "sslyze",
+    pattern: /certificate-(expired|self-signed|hostname-mismatch|weak-key)/i,
+    criterion: PENETRATION_TESTING_CRITERION_CERTIFICATE_ISSUE,
+  },
   { engine: "sslyze", pattern: /.*/, criterion: PENETRATION_TESTING_CRITERION_TLS_WEAKNESS },
   {
     engine: "httpx",

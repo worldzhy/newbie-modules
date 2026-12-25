@@ -1,9 +1,10 @@
 # ADR-095: sslyze 的证书事实独立映射为 certificate-issue
 
-状态：提议中
+状态：已采纳
 日期：2026-12-25
 归属：registry 模块契约（penetration-testing）；宿主解析实施见 nightwatch-backend ADR-092 D2
 Supersedes: 无（补全 RULE_TABLE 的 sslyze 条目）
+修订（2026-12-25 实施）：D1 的 pattern 去掉锚点——映射对 ruleId/ruleName/title/tags 拼接后的 haystack 做匹配，`^…$` 永不命中。
 
 ## 背景
 
