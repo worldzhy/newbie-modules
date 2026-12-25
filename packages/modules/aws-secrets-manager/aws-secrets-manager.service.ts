@@ -1,13 +1,4 @@
-import {
-  BadGatewayException,
-  BadRequestException,
-  ConflictException,
-  HttpException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  ServiceUnavailableException,
-} from "@nestjs/common";
+import { BadRequestException, HttpException, Injectable, Logger } from "@nestjs/common";
 import { AwsCrossAccountBindingsService } from "@modules/aws-identity/aws-cross-account-bindings.service";
 import {
   CancelRotateSecretCommand,
@@ -21,50 +12,35 @@ import {
   TagResourceCommand,
   UpdateSecretCommand,
 } from "@aws-sdk/client-secrets-manager";
-import type { DescribeSecretResponse, SecretListEntry } from "@aws-sdk/client-secrets-manager";
+import type { DescribeSecretResponse } from "@aws-sdk/client-secrets-manager";
 import {
-  ENV_GROUP_CUSTOM_ENV_FIELD,
-  ENV_GROUP_PLATFORM_FIELD,
-  ENV_GROUP_ROTATION_FIELD,
   MANAGED_TAG_KEY,
   SECRET_TYPE_TAG_KEY,
-  SECRET_TYPES,
   SecretType,
   SecretValueType,
   envGroupSecretName,
 } from "./aws-secrets-manager.types";
 import { DEFAULT_LIST_PAGE_SIZE } from "./aws-secrets-manager.dto";
 import type { SecretValuePayload } from "./aws-secrets-manager.dto";
+import { SecretsManagerClientCache } from "./aws-secrets-manager-client-cache";
+import {
+  assertNoPlatformCollision,
+  buildGroupDocument,
+  parseGroupDocument,
+  type EnvGroupSnapshot,
+} from "./aws-secrets-manager-env-group";
+import {
+  assertManaged,
+  callAws,
+  isAwsNotFound,
+  toHttpException,
+  toSecretResponse,
+} from "./aws-secrets-manager-mappers";
+
+export type { EnvGroupSnapshot } from "./aws-secrets-manager-env-group";
 
 const DEFAULT_ROTATION_DAYS = 30;
 const DELETE_RECOVERY_WINDOW_DAYS = 30;
-
-/** Bounded TTL for cached AWS clients: bounds memory and self-heals rotated credentials. */
-const CLIENT_CACHE_TTL_MS = 5 * 60 * 1000;
-const CLIENT_CACHE_MAX_ENTRIES = 100;
-
-interface ProjectContext {
-  client: SecretsManagerClient;
-  region: string;
-}
-
-interface CachedClient {
-  client: SecretsManagerClient;
-  expiresAt: number;
-}
-
-/** One application's env group as read from AWS (no local mirror). */
-export interface EnvGroupSnapshot {
-  groupName: string;
-  arn: string | null;
-  exists: boolean;
-  /** User-owned variables, written only through the PUT endpoint. */
-  customEnv: Record<string, string>;
-  /** Platform-owned variable names; values are never surfaced over HTTP. */
-  platformKeys: string[];
-  lastChangedAt: Date | null;
-  createdAt: Date | null;
-}
 
 /**
  * Stateless read-through proxy over AWS Secrets Manager. AWS is the single
@@ -75,9 +51,11 @@ export interface EnvGroupSnapshot {
 @Injectable()
 export class AwsSecretsManagerService {
   private readonly logger = new Logger(AwsSecretsManagerService.name);
-  private readonly clientCache = new Map<string, CachedClient>();
+  private readonly clients: SecretsManagerClientCache;
 
-  constructor(private readonly credentialService: AwsCrossAccountBindingsService) {}
+  constructor(private readonly credentialService: AwsCrossAccountBindingsService) {
+    this.clients = new SecretsManagerClientCache(credentialService, this.logger);
+  }
 
   /**
    * Returns a single AWS page (cursor pagination). The opaque nextToken must be
@@ -85,26 +63,28 @@ export class AwsSecretsManagerService {
    * is therefore not returned.
    */
   async listSecrets(params: { projectId: string; pageSize?: number; nextToken?: string; region?: string }) {
-    const { client, region } = await this.getProjectContext(params.projectId, params.region);
+    const { client, region } = await this.clients.getProjectContext(params.projectId, params.region);
 
-    const response = await this.callAws(() =>
-      client.send(
-        new ListSecretsCommand({
-          Filters: [{ Key: "tag-key", Values: [MANAGED_TAG_KEY] }],
-          MaxResults: params.pageSize ?? DEFAULT_LIST_PAGE_SIZE,
-          ...(params.nextToken ? { NextToken: params.nextToken } : {}),
-        }),
-      ),
+    const response = await callAws(
+      () =>
+        client.send(
+          new ListSecretsCommand({
+            Filters: [{ Key: "tag-key", Values: [MANAGED_TAG_KEY] }],
+            MaxResults: params.pageSize ?? DEFAULT_LIST_PAGE_SIZE,
+            ...(params.nextToken ? { NextToken: params.nextToken } : {}),
+          }),
+        ),
+      this.logger,
     );
 
-    const records = (response.SecretList ?? []).map((entry) => this.toSecretResponse(entry, region));
+    const records = (response.SecretList ?? []).map((entry) => toSecretResponse(entry, region));
     return { records, nextToken: response.NextToken ?? null };
   }
 
   async getSecret(projectId: string, name: string, region?: string) {
-    const { client, region: resolvedRegion } = await this.getProjectContext(projectId, region);
+    const { client, region: resolvedRegion } = await this.clients.getProjectContext(projectId, region);
     const entry = await this.describeManagedSecret(client, name);
-    return this.toSecretResponse(entry, resolvedRegion);
+    return toSecretResponse(entry, resolvedRegion);
   }
 
   async getSecretValue(
@@ -112,12 +92,13 @@ export class AwsSecretsManagerService {
     name: string,
     region?: string,
   ): Promise<{ name: string; secretValue: SecretValuePayload; valueType: SecretValueType }> {
-    const { client } = await this.getProjectContext(projectId, region);
+    const { client } = await this.clients.getProjectContext(projectId, region);
     // The project credential may see secrets provisioned outside this plane;
     // only rows this module created (carrying `devbie:managed`) are readable.
     await this.describeManagedSecret(client, name);
-    const response = await this.callAws(() =>
-      client.send(new GetSecretValueCommand({ SecretId: name, VersionStage: "AWSCURRENT" })),
+    const response = await callAws(
+      () => client.send(new GetSecretValueCommand({ SecretId: name, VersionStage: "AWSCURRENT" })),
+      this.logger,
     );
 
     // Value reads are audited by the controller as `secret.value_read` business
@@ -155,21 +136,23 @@ export class AwsSecretsManagerService {
     secretValue: SecretValuePayload;
     region?: string;
   }) {
-    const { client, region } = await this.getProjectContext(params.projectId, params.region);
+    const { client, region } = await this.clients.getProjectContext(params.projectId, params.region);
     // Value and tags are written in a single atomic CreateSecret call, so no
     // compensating cleanup is needed on later failures.
-    await this.callAws(() =>
-      client.send(
-        new CreateSecretCommand({
-          Name: params.name,
-          Description: params.description,
-          SecretString: this.serializeSecretValue(params.secretValue),
-          Tags: [
-            { Key: MANAGED_TAG_KEY, Value: "true" },
-            { Key: SECRET_TYPE_TAG_KEY, Value: params.type },
-          ],
-        }),
-      ),
+    await callAws(
+      () =>
+        client.send(
+          new CreateSecretCommand({
+            Name: params.name,
+            Description: params.description,
+            SecretString: this.serializeSecretValue(params.secretValue),
+            Tags: [
+              { Key: MANAGED_TAG_KEY, Value: "true" },
+              { Key: SECRET_TYPE_TAG_KEY, Value: params.type },
+            ],
+          }),
+        ),
+      this.logger,
     );
     return this.getSecret(params.projectId, params.name, region);
   }
@@ -179,28 +162,32 @@ export class AwsSecretsManagerService {
     name: string,
     data: { secretValue?: SecretValuePayload; description?: string; type?: SecretType; region?: string },
   ) {
-    const { client, region } = await this.getProjectContext(projectId, data.region);
+    const { client, region } = await this.clients.getProjectContext(projectId, data.region);
     await this.describeManagedSecret(client, name);
 
     if (data.secretValue !== undefined || data.description !== undefined) {
-      await this.callAws(() =>
-        client.send(
-          new UpdateSecretCommand({
-            SecretId: name,
-            ...(data.secretValue !== undefined ? { SecretString: this.serializeSecretValue(data.secretValue) } : {}),
-            ...(data.description !== undefined ? { Description: data.description } : {}),
-          }),
-        ),
+      await callAws(
+        () =>
+          client.send(
+            new UpdateSecretCommand({
+              SecretId: name,
+              ...(data.secretValue !== undefined ? { SecretString: this.serializeSecretValue(data.secretValue) } : {}),
+              ...(data.description !== undefined ? { Description: data.description } : {}),
+            }),
+          ),
+        this.logger,
       );
     }
 
     // TagResource overwrites the value of an existing tag key, so a type change
     // is a single call with no untag step.
     if (data.type !== undefined) {
-      await this.callAws(() =>
-        client.send(
-          new TagResourceCommand({ SecretId: name, Tags: [{ Key: SECRET_TYPE_TAG_KEY, Value: data.type! }] }),
-        ),
+      await callAws(
+        () =>
+          client.send(
+            new TagResourceCommand({ SecretId: name, Tags: [{ Key: SECRET_TYPE_TAG_KEY, Value: data.type! }] }),
+          ),
+        this.logger,
       );
     }
 
@@ -208,12 +195,13 @@ export class AwsSecretsManagerService {
   }
 
   async deleteSecret(projectId: string, name: string, region?: string) {
-    const { client } = await this.getProjectContext(projectId, region);
+    const { client } = await this.clients.getProjectContext(projectId, region);
     await this.describeManagedSecret(client, name);
     // A 30-day recovery window is kept; recreating the same name inside the
     // window surfaces the AWS name-collision error unchanged.
-    await this.callAws(() =>
-      client.send(new DeleteSecretCommand({ SecretId: name, RecoveryWindowInDays: DELETE_RECOVERY_WINDOW_DAYS })),
+    await callAws(
+      () => client.send(new DeleteSecretCommand({ SecretId: name, RecoveryWindowInDays: DELETE_RECOVERY_WINDOW_DAYS })),
+      this.logger,
     );
     return { name };
   }
@@ -229,11 +217,11 @@ export class AwsSecretsManagerService {
    */
   async getEnvGroup(projectId: string, groupId: string, region?: string): Promise<EnvGroupSnapshot> {
     const groupName = envGroupSecretName(projectId, groupId);
-    const { client } = await this.getProjectContext(projectId, region);
+    const { client } = await this.clients.getProjectContext(projectId, region);
 
     let entry: DescribeSecretResponse;
     try {
-      entry = await this.callAws(() => client.send(new DescribeSecretCommand({ SecretId: groupName })));
+      entry = await callAws(() => client.send(new DescribeSecretCommand({ SecretId: groupName })), this.logger);
     } catch (error) {
       if (error instanceof HttpException && error.getStatus() === 404) {
         return {
@@ -248,7 +236,7 @@ export class AwsSecretsManagerService {
       }
       throw error;
     }
-    this.assertManaged(entry);
+    assertManaged(entry);
 
     const document = await this.readGroupDocument(client, groupName);
     return {
@@ -278,34 +266,38 @@ export class AwsSecretsManagerService {
     region?: string;
   }): Promise<EnvGroupSnapshot> {
     const groupName = envGroupSecretName(params.projectId, params.groupId);
-    const { client, region } = await this.getProjectContext(params.projectId, params.region);
+    const { client, region } = await this.clients.getProjectContext(params.projectId, params.region);
     const existing = await this.describeOptionalManagedSecret(client, groupName);
 
     if (existing) {
       const document = await this.readGroupDocument(client, groupName);
-      this.assertNoPlatformCollision(params.customEnv, document.platform);
-      const payload = this.buildGroupDocument(params.customEnv, document.platform, document.rotation);
-      await this.callAws(() =>
-        client.send(
-          new UpdateSecretCommand({
-            SecretId: groupName,
-            SecretString: JSON.stringify(payload),
-          }),
-        ),
+      assertNoPlatformCollision(params.customEnv, document.platform);
+      const payload = buildGroupDocument(params.customEnv, document.platform, document.rotation);
+      await callAws(
+        () =>
+          client.send(
+            new UpdateSecretCommand({
+              SecretId: groupName,
+              SecretString: JSON.stringify(payload),
+            }),
+          ),
+        this.logger,
       );
     } else {
-      const payload = this.buildGroupDocument(params.customEnv, {}, undefined);
-      await this.callAws(() =>
-        client.send(
-          new CreateSecretCommand({
-            Name: groupName,
-            SecretString: JSON.stringify(payload),
-            Tags: [
-              { Key: MANAGED_TAG_KEY, Value: "true" },
-              { Key: SECRET_TYPE_TAG_KEY, Value: "GENERIC_SECRET" },
-            ],
-          }),
-        ),
+      const payload = buildGroupDocument(params.customEnv, {}, undefined);
+      await callAws(
+        () =>
+          client.send(
+            new CreateSecretCommand({
+              Name: groupName,
+              SecretString: JSON.stringify(payload),
+              Tags: [
+                { Key: MANAGED_TAG_KEY, Value: "true" },
+                { Key: SECRET_TYPE_TAG_KEY, Value: "GENERIC_SECRET" },
+              ],
+            }),
+          ),
+        this.logger,
       );
     }
 
@@ -329,7 +321,7 @@ export class AwsSecretsManagerService {
     region?: string;
   }): Promise<EnvGroupSnapshot> {
     const groupName = envGroupSecretName(params.projectId, params.groupId);
-    const { client, region } = await this.getProjectContext(params.projectId, params.region);
+    const { client, region } = await this.clients.getProjectContext(params.projectId, params.region);
     const existing = await this.describeOptionalManagedSecret(client, groupName);
 
     let currentPlatform: Record<string, string> = {};
@@ -365,18 +357,20 @@ export class AwsSecretsManagerService {
     // are being set. A no-op merge against a non-existent group creates an
     // empty platform map and exits with arn/metadata populated.
     if (!existing) {
-      const payload = this.buildGroupDocument(customEnv, nextPlatform, undefined);
-      await this.callAws(() =>
-        client.send(
-          new CreateSecretCommand({
-            Name: groupName,
-            SecretString: JSON.stringify(payload),
-            Tags: [
-              { Key: MANAGED_TAG_KEY, Value: "true" },
-              { Key: SECRET_TYPE_TAG_KEY, Value: "GENERIC_SECRET" },
-            ],
-          }),
-        ),
+      const payload = buildGroupDocument(customEnv, nextPlatform, undefined);
+      await callAws(
+        () =>
+          client.send(
+            new CreateSecretCommand({
+              Name: groupName,
+              SecretString: JSON.stringify(payload),
+              Tags: [
+                { Key: MANAGED_TAG_KEY, Value: "true" },
+                { Key: SECRET_TYPE_TAG_KEY, Value: "GENERIC_SECRET" },
+              ],
+            }),
+          ),
+        this.logger,
       );
       return this.getEnvGroup(params.projectId, params.groupId, region);
     }
@@ -385,14 +379,16 @@ export class AwsSecretsManagerService {
       return this.getEnvGroup(params.projectId, params.groupId, region);
     }
 
-    const payload = this.buildGroupDocument(customEnv, nextPlatform, rotation);
-    await this.callAws(() =>
-      client.send(
-        new UpdateSecretCommand({
-          SecretId: groupName,
-          SecretString: JSON.stringify(payload),
-        }),
-      ),
+    const payload = buildGroupDocument(customEnv, nextPlatform, rotation);
+    await callAws(
+      () =>
+        client.send(
+          new UpdateSecretCommand({
+            SecretId: groupName,
+            SecretString: JSON.stringify(payload),
+          }),
+        ),
+      this.logger,
     );
 
     return this.getEnvGroup(params.projectId, params.groupId, region);
@@ -400,24 +396,28 @@ export class AwsSecretsManagerService {
 
   async deleteEnvGroup(projectId: string, groupId: string, region?: string) {
     const groupName = envGroupSecretName(projectId, groupId);
-    const { client } = await this.getProjectContext(projectId, region);
+    const { client } = await this.clients.getProjectContext(projectId, region);
     await this.describeManagedSecret(client, groupName);
-    await this.callAws(() =>
-      client.send(new DeleteSecretCommand({ SecretId: groupName, RecoveryWindowInDays: DELETE_RECOVERY_WINDOW_DAYS })),
+    await callAws(
+      () =>
+        client.send(
+          new DeleteSecretCommand({ SecretId: groupName, RecoveryWindowInDays: DELETE_RECOVERY_WINDOW_DAYS }),
+        ),
+      this.logger,
     );
     return { groupName };
   }
 
   /** Trigger an immediate rotation using the existing rotation configuration. */
   async rotateSecret(projectId: string, name: string, region?: string) {
-    const { client } = await this.getProjectContext(projectId, region);
+    const { client } = await this.clients.getProjectContext(projectId, region);
     await this.describeManagedSecret(client, name);
-    await this.callAws(() => client.send(new RotateSecretCommand({ SecretId: name })));
+    await callAws(() => client.send(new RotateSecretCommand({ SecretId: name })), this.logger);
     return this.getSecret(projectId, name, region);
   }
 
   async setRotation(projectId: string, name: string, data: { isEnabled: boolean; days?: number; region?: string }) {
-    const { client, region } = await this.getProjectContext(projectId, data.region);
+    const { client, region } = await this.clients.getProjectContext(projectId, data.region);
     await this.describeManagedSecret(client, name);
 
     if (data.isEnabled) {
@@ -428,18 +428,20 @@ export class AwsSecretsManagerService {
         );
       }
       // RotateSecret both configures the rotation schedule and starts the first rotation.
-      await this.callAws(() =>
-        client.send(
-          new RotateSecretCommand({
-            SecretId: name,
-            RotationLambdaARN: lambdaArn,
-            RotationRules: { AutomaticallyAfterDays: data.days ?? DEFAULT_ROTATION_DAYS },
-          }),
-        ),
+      await callAws(
+        () =>
+          client.send(
+            new RotateSecretCommand({
+              SecretId: name,
+              RotationLambdaARN: lambdaArn,
+              RotationRules: { AutomaticallyAfterDays: data.days ?? DEFAULT_ROTATION_DAYS },
+            }),
+          ),
+        this.logger,
       );
     } else {
       // CancelRotateSecret turns off automatic rotation and cancels any in-progress one.
-      await this.callAws(() => client.send(new CancelRotateSecretCommand({ SecretId: name })));
+      await callAws(() => client.send(new CancelRotateSecretCommand({ SecretId: name })), this.logger);
     }
 
     return this.getSecret(projectId, name, region);
@@ -450,55 +452,6 @@ export class AwsSecretsManagerService {
   /** Objects are stored as JSON text; plain strings are stored verbatim. */
   private serializeSecretValue(secretValue: SecretValuePayload): string {
     return typeof secretValue === "string" ? secretValue : JSON.stringify(secretValue);
-  }
-
-  private async getProjectContext(projectId: string, region?: string): Promise<ProjectContext> {
-    const credential = await this.credentialService.resolveProjectCredential(projectId);
-    const resolvedRegion = region ?? credential.defaultRegion;
-    // The key is secret-free: the AssumeRole provider refreshes temporary
-    // credentials inside the long-lived SDK client.
-    const cacheKey = `${projectId}:${resolvedRegion}`;
-    const now = Date.now();
-
-    const cached = this.clientCache.get(cacheKey);
-    if (cached) {
-      if (cached.expiresAt > now) {
-        return { client: cached.client, region: resolvedRegion };
-      }
-      this.clientCache.delete(cacheKey);
-      this.disposeClient(cached.client);
-    }
-
-    const client = new SecretsManagerClient({
-      region: resolvedRegion,
-      credentials: credential.credentials,
-    });
-
-    // Bounded LRU-ish eviction: Map preserves insertion order, so the first
-    // key is the oldest entry. TTL expiry bounds staleness after credential
-    // rotation; the entry cap bounds memory across projects/regions.
-    if (this.clientCache.size >= CLIENT_CACHE_MAX_ENTRIES) {
-      const oldestKey = this.clientCache.keys().next().value;
-      if (oldestKey !== undefined) {
-        const oldest = this.clientCache.get(oldestKey);
-        this.clientCache.delete(oldestKey);
-        if (oldest) {
-          this.disposeClient(oldest.client);
-        }
-      }
-    }
-
-    this.clientCache.set(cacheKey, { client, expiresAt: now + CLIENT_CACHE_TTL_MS });
-    return { client, region: resolvedRegion };
-  }
-
-  /** Best-effort socket cleanup for evicted clients; never throws. */
-  private disposeClient(client: SecretsManagerClient): void {
-    try {
-      client.destroy();
-    } catch (error) {
-      this.logger.debug(`Failed to close an evicted AWS client: ${(error as Error)?.name ?? "UnknownError"}`);
-    }
   }
 
   /** The rotation Lambda is account-scoped configuration, resolved through aws-identity. */
@@ -514,8 +467,8 @@ export class AwsSecretsManagerService {
    * exists.
    */
   private async describeManagedSecret(client: SecretsManagerClient, name: string) {
-    const entry = await this.callAws(() => client.send(new DescribeSecretCommand({ SecretId: name })));
-    this.assertManaged(entry);
+    const entry = await callAws(() => client.send(new DescribeSecretCommand({ SecretId: name })), this.logger);
+    assertManaged(entry);
     return entry;
   }
 
@@ -532,175 +485,20 @@ export class AwsSecretsManagerService {
     try {
       entry = await client.send(new DescribeSecretCommand({ SecretId: name }));
     } catch (error) {
-      if (this.isAwsNotFound(error)) {
+      if (isAwsNotFound(error)) {
         return undefined;
       }
-      throw this.toHttpException(error);
+      throw toHttpException(error, this.logger);
     }
-    this.assertManaged(entry);
+    assertManaged(entry);
     return entry;
   }
 
-  /** Reject entries that do not carry the `devbie:managed` ownership tag. */
-  private assertManaged(entry: DescribeSecretResponse): void {
-    const managed = entry.Tags?.some((tag) => tag.Key === MANAGED_TAG_KEY && tag.Value === "true") ?? false;
-    if (!managed) {
-      throw new NotFoundException("Secret not found in AWS Secrets Manager");
-    }
-  }
-
-  private isAwsNotFound(error: unknown): boolean {
-    return (
-      typeof error === "object" && error !== null && (error as { name?: string }).name === "ResourceNotFoundException"
+  private async readGroupDocument(client: SecretsManagerClient, name: string) {
+    const response = await callAws(
+      () => client.send(new GetSecretValueCommand({ SecretId: name, VersionStage: "AWSCURRENT" })),
+      this.logger,
     );
-  }
-
-  /**
-   * Parse a group secret into its user-owned map, platform-owned map and the
-   * reserved `__rotation` recipe. The document shape is
-   * `{ "customEnv": {...}, "__platform": {...}, "__rotation": {...} }`;
-   * malformed documents are rejected rather than silently coerced. A document
-   * written before the `customEnv`/`__platform` split (flat `env`) is treated
-   * as empty — there is deliberately no migration reader for it.
-   */
-  private async readGroupDocument(
-    client: SecretsManagerClient,
-    name: string,
-  ): Promise<{ customEnv: Record<string, string>; platform: Record<string, string>; rotation?: unknown }> {
-    const response = await this.callAws(() =>
-      client.send(new GetSecretValueCommand({ SecretId: name, VersionStage: "AWSCURRENT" })),
-    );
-    const raw = response.SecretString;
-    if (raw === undefined) {
-      return { customEnv: {}, platform: {} };
-    }
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      throw new BadRequestException("Env group secret is not valid JSON");
-    }
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new BadRequestException("Env group secret is not a JSON object");
-    }
-
-    const document = parsed as Record<string, unknown>;
-    return {
-      customEnv: this.readStringMap(document[ENV_GROUP_CUSTOM_ENV_FIELD], ENV_GROUP_CUSTOM_ENV_FIELD),
-      platform: this.readStringMap(document[ENV_GROUP_PLATFORM_FIELD], ENV_GROUP_PLATFORM_FIELD),
-      rotation: document[ENV_GROUP_ROTATION_FIELD],
-    };
-  }
-
-  /** Normalize one flat `string → string` group field; `undefined` maps to `{}`. */
-  private readStringMap(value: unknown, field: string): Record<string, string> {
-    if (value === undefined) {
-      return {};
-    }
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
-      throw new BadRequestException(`Env group secret has an unexpected ${field} field`);
-    }
-
-    const normalized: Record<string, string> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      if (typeof entry !== "string") {
-        throw new BadRequestException(`Env group secret contains a non-string value in ${field}`);
-      }
-      normalized[key] = entry;
-    }
-    return normalized;
-  }
-
-  /**
-   * Reject custom keys that collide with platform-owned keys. The deployment
-   * contract flattens `{ ...platform, ...customEnv }`; allowing a collision
-   * would let a user-supplied value silently override a platform credential.
-   */
-  private assertNoPlatformCollision(customEnv: Record<string, string>, platform: Record<string, string>): void {
-    const collisions = Object.keys(customEnv).filter((key) => key in platform);
-    if (collisions.length > 0) {
-      // Key names are non-sensitive; values are never included.
-      throw new ConflictException(`Custom env keys shadow platform-managed keys: ${collisions.sort().join(", ")}`);
-    }
-  }
-
-  /**
-   * Build the group JSON with the three owned fields. `customEnv` and
-   * `__platform` are always written (empty maps included); `__rotation` is
-   * written only when present.
-   */
-  private buildGroupDocument(
-    customEnv: Record<string, string>,
-    platform: Record<string, string>,
-    rotation: unknown,
-  ): Record<string, unknown> {
-    const document: Record<string, unknown> = {
-      [ENV_GROUP_CUSTOM_ENV_FIELD]: customEnv,
-      [ENV_GROUP_PLATFORM_FIELD]: platform,
-    };
-    if (rotation !== undefined) {
-      document[ENV_GROUP_ROTATION_FIELD] = rotation;
-    }
-    return document;
-  }
-
-  private toSecretResponse(entry: SecretListEntry, region: string) {
-    const type = entry.Tags?.find((tag) => tag.Key === SECRET_TYPE_TAG_KEY)?.Value ?? null;
-    return {
-      name: entry.Name!,
-      arn: entry.ARN!,
-      description: entry.Description ?? null,
-      type: type && (SECRET_TYPES as readonly string[]).includes(type) ? (type as SecretType) : null,
-      region,
-      isRotationEnabled: entry.RotationEnabled ?? false,
-      rotationLambdaArn: entry.RotationLambdaARN ?? null,
-      rotationRules: entry.RotationRules ?? null,
-      lastRotatedAt: entry.LastRotatedDate ?? null,
-      lastChangedAt: entry.LastChangedDate ?? null,
-      createdAt: entry.CreatedDate ?? null,
-    };
-  }
-
-  /**
-   * Map AWS SDK errors onto HTTP semantics. Logs only the non-sensitive error
-   * name, HTTP status and AWS requestId — raw SDK messages can contain ARNs
-   * and account IDs and must never reach the log sink.
-   */
-  private toHttpException(error: unknown): HttpException {
-    const { name, $metadata } = (error ?? {}) as {
-      name?: string;
-      $metadata?: { httpStatusCode?: number; requestId?: string };
-    };
-    this.logger.warn(
-      `AWS Secrets Manager call failed: name=${name ?? "UnknownError"} ` +
-        `status=${$metadata?.httpStatusCode ?? "n/a"} requestId=${$metadata?.requestId ?? "n/a"}`,
-    );
-    switch (name) {
-      case "ResourceNotFoundException":
-        return new NotFoundException("Secret not found in AWS Secrets Manager");
-      case "ResourceExistsException":
-        return new ConflictException("A secret with this name already exists in AWS Secrets Manager");
-      case "InvalidParameterException":
-      case "InvalidRequestException":
-      case "ValidationException":
-        return new BadRequestException("Invalid request for AWS Secrets Manager");
-      case "TimeoutError":
-      case "NetworkingError":
-      case "ETIMEDOUT":
-      case "ECONNRESET":
-      case "EPIPE":
-        return new ServiceUnavailableException("AWS Secrets Manager is temporarily unavailable");
-      default:
-        return new BadGatewayException("AWS Secrets Manager request failed");
-    }
-  }
-
-  private async callAws<T>(operation: () => Promise<T>): Promise<T> {
-    try {
-      return await operation();
-    } catch (error) {
-      throw this.toHttpException(error);
-    }
+    return parseGroupDocument(response.SecretString);
   }
 }
