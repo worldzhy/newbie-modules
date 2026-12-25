@@ -133,7 +133,7 @@ export class UserController {
 
     // [step 3] Return users through the response allowlist (password and
     // secret columns stripped); map roles to name strings.
-    result.records = result.records.map((record) => {
+    result.records = result.records.map((record: unknown) => {
       const { roles, ...user } = record as User & {
         roles: { role: { name: string } }[];
       };

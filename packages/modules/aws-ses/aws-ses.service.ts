@@ -57,7 +57,7 @@ export class AwsSesService {
     };
 
     // [step 1] Get template
-    const templatePath = Object.keys(params.template)[0];
+    const templatePath = Object.keys(params.template)[0] as keyof SendEmailWithTemplateParams["template"];
     const templateMarkdown = await this.readTemplate(templatePath);
 
     // [step 2] Replace information in template

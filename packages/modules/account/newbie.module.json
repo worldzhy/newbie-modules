@@ -74,6 +74,7 @@
       "@types/passport-google-oauth20": "latest",
       "@types/passport-local": "latest",
       "@types/qrcode": "latest",
+      "@types/randomcolor": "latest",
       "@types/validator": "latest"
     }
   }

@@ -34,6 +34,7 @@ import {
   NotificationCenterSettingDto,
   NotificationDeliveryAttemptDto,
   NotificationPushFailureDto,
+  NotificationRecordDto,
   SimulateDeliveryRequestDto,
   SimulateDeliveryResultDto,
   TestPushResultDto,
@@ -656,9 +657,9 @@ export class NotificationCenterService {
 
     const readIds = await this.getReadIds(
       userId,
-      result.records.map((record) => record.id),
+      result.records.map((record: NotificationRecordDto) => record.id),
     );
-    result.records = result.records.map((record) => ({
+    result.records = result.records.map((record: NotificationRecordDto) => ({
       ...record,
       read: readIds.has(record.id),
     }));

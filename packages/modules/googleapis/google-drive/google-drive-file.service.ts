@@ -240,7 +240,7 @@ export class GoogleDriveFileService {
       visited.add(currentId);
 
       // Prefer the local cache, fall back to live Google Drive metadata.
-      const localFile = await this.prisma.googleDriveFile.findUnique({
+      const localFile: FilePathNode | null = await this.prisma.googleDriveFile.findUnique({
         where: { id: currentId },
       });
       if (localFile) {
