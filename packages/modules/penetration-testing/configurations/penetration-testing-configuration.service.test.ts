@@ -262,10 +262,38 @@ describe("penetration-testing execution scope", () => {
       /L3_FINDING_NOT_VERIFIABLE/,
     );
 
+    // ADR-094: the same POST coordinate passes once its request template is frozen.
+    const postWithTemplate = harness({
+      levels: ["L3"],
+      finding: {
+        standardKey: "vulnerability-scan",
+        criterionKey: "injection",
+        metadata: {
+          verificationTarget: {
+            url: "https://example.com/login",
+            method: "POST",
+            parameter: "q",
+            request: { contentType: "application/json", fields: { q: "1" } },
+          },
+        },
+      },
+    });
+    const admitted = await postWithTemplate.service.requireForRun("subject-1", "L3", {
+      findingId: "finding-1",
+      attackClass: "sql-injection",
+    });
+    assert.deepEqual(admitted.snapshot.findingLocation, {
+      url: "https://example.com/login",
+      method: "POST",
+      parameter: "q",
+      request: { contentType: "application/json", fields: { q: "1" } },
+    });
+
     // ADR-094: a request template on GET makes the location malformed.
     assert.throws(
       () =>
         normalizeConfigurationSnapshot("L3", {
+          allowedCidrs: [],
           findingLocation: {
             url: "https://example.com/login",
             method: "GET",
@@ -277,6 +305,7 @@ describe("penetration-testing execution scope", () => {
     assert.throws(
       () =>
         normalizeConfigurationSnapshot("L3", {
+          allowedCidrs: [],
           findingLocation: {
             url: "https://example.com/login",
             method: "PUT",
