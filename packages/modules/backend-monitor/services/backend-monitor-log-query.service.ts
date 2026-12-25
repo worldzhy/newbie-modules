@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { ClickHouseService } from "@devbie/newbie-clickhouse";
+import { ClickHouseService, toClickHouseDateTime } from "@devbie/newbie-clickhouse";
 import type { CommonListResponseDto } from "@devbie/newbie/common.dto";
 import { ListBackendMonitorErrorLogsRequestDto, ListBackendMonitorRequestLogsRequestDto } from "../backend-monitor.dto";
 
@@ -7,6 +7,8 @@ interface LogQuerySpec {
   table: string;
   selectColumns: string;
   keywordPredicate: string;
+  /** Event time column the startTime/endTime window applies to. */
+  timeColumn: string;
   allowedSortFields: ReadonlySet<string>;
   defaultSortField: string;
 }
@@ -18,6 +20,7 @@ const REQUEST_LOG_QUERY: LogQuerySpec = {
     request_at, response_at, duration_ms, env, instance_id, app_version,
     ip, user_agent, ingested_at`,
   keywordPredicate: "path ILIKE {keyword:String}",
+  timeColumn: "request_at",
   allowedSortFields: new Set(["path", "method", "status_code", "duration_ms", "request_at"]),
   defaultSortField: "request_at",
 };
@@ -28,6 +31,7 @@ const ERROR_LOG_QUERY: LogQuerySpec = {
     route, path, method, status_code, env, instance_id, app_version,
     ip, user_agent, occurred_at, ingested_at`,
   keywordPredicate: "message ILIKE {keyword:String} OR path ILIKE {keyword:String}",
+  timeColumn: "occurred_at",
   allowedSortFields: new Set(["type", "message", "path", "status_code", "occurred_at"]),
   defaultSortField: "occurred_at",
 };
@@ -108,19 +112,39 @@ export class BackendMonitorLogQueryService {
     const safeField = spec.allowedSortFields.has(query.sortField ?? "") ? query.sortField! : spec.defaultSortField;
     const safeOrder = orderDirection(query.sortOrder);
     const keyword = query.keyword ? `%${query.keyword}%` : "%";
+    const startTime = query.startTime ? toClickHouseDateTime(new Date(query.startTime)) : "";
+    const endTime = query.endTime ? toClickHouseDateTime(new Date(query.endTime)) : "";
     const { page = 0, pageSize = 20 } = query;
     const queryParams = {
       applicationId: query.applicationId,
       hasKeyword: query.keyword ? 1 : 0,
       keyword,
+      hasStartTime: startTime ? 1 : 0,
+      startTime,
+      hasEndTime: endTime ? 1 : 0,
+      endTime,
+      hasStatusCode: query.statusCode !== undefined ? 1 : 0,
+      statusCode: query.statusCode ?? 0,
+      hasEnv: query.env ? 1 : 0,
+      env: query.env ?? "",
+      hasInstanceId: query.instanceId ? 1 : 0,
+      instanceId: query.instanceId ?? "",
     };
+    const where = `
+        WHERE application_id = {applicationId:UUID}
+          AND ({hasKeyword:UInt8} = 0 OR ${spec.keywordPredicate})
+          AND ({hasStartTime:UInt8} = 0 OR ${spec.timeColumn} >= toDateTime64({startTime:String}, 3, 'UTC'))
+          AND ({hasEndTime:UInt8} = 0 OR ${spec.timeColumn} <= toDateTime64({endTime:String}, 3, 'UTC'))
+          AND ({hasStatusCode:UInt8} = 0 OR status_code = {statusCode:UInt16})
+          AND ({hasEnv:UInt8} = 0 OR env = {env:String})
+          AND ({hasInstanceId:UInt8} = 0 OR instance_id = {instanceId:String})
+      `;
 
     const countResult = await this.clickhouse.query({
       query: `
         SELECT count() AS total
         FROM ${spec.table}
-        WHERE application_id = {applicationId:UUID}
-          AND ({hasKeyword:UInt8} = 0 OR ${spec.keywordPredicate})
+        ${where}
       `,
       query_params: queryParams,
       format: "JSONEachRow",
@@ -132,8 +156,7 @@ export class BackendMonitorLogQueryService {
       query: `
         SELECT ${spec.selectColumns}
         FROM ${spec.table}
-        WHERE application_id = {applicationId:UUID}
-          AND ({hasKeyword:UInt8} = 0 OR ${spec.keywordPredicate})
+        ${where}
         ORDER BY ${safeField} ${safeOrder}
         LIMIT {limit:UInt32} OFFSET {offset:UInt32}
       `,

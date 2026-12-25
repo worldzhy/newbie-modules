@@ -14,8 +14,8 @@ Backend application monitoring ingestion and log queries.
   `failedBatches`; error events carry an optional `cause` (serialized
   `Error.cause` chain). See ADR-097.
 - `GET /backend-monitor/request-logs` / `error-logs` — paginated, application-scoped
-  log queries for the monitoring UI (query contract unchanged by the
-  installation cutover).
+  log queries for the monitoring UI; optional `startTime` / `endTime` (ISO 8601,
+  inclusive), `statusCode`, `env`, `instanceId` filters (ADR-099).
 - Host integration API (platform JWT):
   - `POST /backend-monitor/installations` — enroll; `{ label, externalRef?, env?, runtime? }`,
     the plaintext token is returned **once**.

@@ -50,6 +50,16 @@ describe("BackendMonitorLogQueryService log queries", () => {
       applicationId: "application-1",
       hasKeyword: 1,
       keyword: "%api%",
+      hasStartTime: 0,
+      startTime: "",
+      hasEndTime: 0,
+      endTime: "",
+      hasStatusCode: 0,
+      statusCode: 0,
+      hasEnv: 0,
+      env: "",
+      hasInstanceId: 0,
+      instanceId: "",
       limit: 10,
       offset: 20,
     });
@@ -75,6 +85,52 @@ describe("BackendMonitorLogQueryService log queries", () => {
       applicationId: "application-1",
       hasKeyword: 0,
       keyword: "%",
+      hasStartTime: 0,
+      startTime: "",
+      hasEndTime: 0,
+      endTime: "",
+      hasStatusCode: 0,
+      statusCode: 0,
+      hasEnv: 0,
+      env: "",
+      hasInstanceId: 0,
+      instanceId: "",
+      limit: 20,
+      offset: 0,
+    });
+  });
+
+  it("applies the time window and dimension filters with bound parameters", async () => {
+    const { service, calls } = createService([{ request_id: "request-1" }]);
+
+    await service.listErrorLogs({
+      applicationId: "application-1",
+      startTime: "2026-12-26T00:00:00.000Z",
+      endTime: "2026-12-26T01:00:00.000Z",
+      statusCode: 500,
+      env: "prod",
+      instanceId: "host-1",
+    });
+
+    assert.ok(calls[0].query.includes("occurred_at >= toDateTime64({startTime:String}, 3, 'UTC')"));
+    assert.ok(calls[0].query.includes("occurred_at <= toDateTime64({endTime:String}, 3, 'UTC')"));
+    assert.ok(calls[0].query.includes("status_code = {statusCode:UInt16}"));
+    assert.ok(calls[0].query.includes("env = {env:String}"));
+    assert.ok(calls[0].query.includes("instance_id = {instanceId:String}"));
+    assert.deepEqual(calls[1].query_params, {
+      applicationId: "application-1",
+      hasKeyword: 0,
+      keyword: "%",
+      hasStartTime: 1,
+      startTime: "2026-12-26 00:00:00.000",
+      hasEndTime: 1,
+      endTime: "2026-12-26 01:00:00.000",
+      hasStatusCode: 1,
+      statusCode: 500,
+      hasEnv: 1,
+      env: "prod",
+      hasInstanceId: 1,
+      instanceId: "host-1",
       limit: 20,
       offset: 0,
     });

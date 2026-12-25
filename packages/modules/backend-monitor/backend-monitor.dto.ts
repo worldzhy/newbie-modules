@@ -277,6 +277,36 @@ export class ListBackendMonitorRequestLogsRequestDto extends CommonListRequestDt
   @MaxLength(200)
   keyword?: string;
 
+  @ApiPropertyOptional({ description: "Inclusive start of request_at (ISO 8601)" })
+  @IsOptional()
+  @IsDateString()
+  startTime?: string;
+
+  @ApiPropertyOptional({ description: "Inclusive end of request_at (ISO 8601)" })
+  @IsOptional()
+  @IsDateString()
+  endTime?: string;
+
+  @ApiPropertyOptional({ description: "Exact HTTP response status code filter" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(599)
+  statusCode?: number;
+
+  @ApiPropertyOptional({ description: "Exact deployment environment filter", maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  env?: string;
+
+  @ApiPropertyOptional({ description: "Exact reporting instance id filter", maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  instanceId?: string;
+
   @ApiPropertyOptional({
     description: "Sort field: path | method | status_code | duration_ms | request_at",
   })
@@ -306,6 +336,36 @@ export class ListBackendMonitorErrorLogsRequestDto extends CommonListRequestDto 
   @IsString()
   @MaxLength(200)
   keyword?: string;
+
+  @ApiPropertyOptional({ description: "Inclusive start of occurred_at (ISO 8601)" })
+  @IsOptional()
+  @IsDateString()
+  startTime?: string;
+
+  @ApiPropertyOptional({ description: "Inclusive end of occurred_at (ISO 8601)" })
+  @IsOptional()
+  @IsDateString()
+  endTime?: string;
+
+  @ApiPropertyOptional({ description: "Exact HTTP status code filter (0 = non-HTTP errors)" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(599)
+  statusCode?: number;
+
+  @ApiPropertyOptional({ description: "Exact deployment environment filter", maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  env?: string;
+
+  @ApiPropertyOptional({ description: "Exact reporting instance id filter", maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  instanceId?: string;
 
   @ApiPropertyOptional({
     description: "Sort field: type | message | path | status_code | occurred_at",
