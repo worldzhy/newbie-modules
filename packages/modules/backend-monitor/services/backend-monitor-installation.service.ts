@@ -157,7 +157,7 @@ export class BackendMonitorInstallationService {
     return presenceByRef;
   }
 
-  async getOrThrow(id: string) {
+  private async getOrThrow(id: string) {
     const installation = await this.prisma.installation.findFirst({
       where: { id, kind: InstallationKind.BACKEND_MONITOR },
     });

@@ -36,7 +36,7 @@ import {
     BackendMonitorIngestIdentityResolver,
   ],
   // BackendMonitorInstallationService is exported for consuming projects whose
-  // application layer provisions installations (e.g. nightwatch).
+  // application layer provisions installations.
   exports: [BackendMonitorService, BackendMonitorInstallationService],
 })
 export class BackendMonitorModule {
