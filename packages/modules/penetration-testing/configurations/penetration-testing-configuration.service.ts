@@ -27,6 +27,7 @@ import type {
   PenetrationTestingConfigurationSnapshot,
   PenetrationTestingFindingLocation,
   PenetrationTestingMaintenanceWindow,
+  PenetrationTestingRequestTemplate,
   PenetrationTestingRunInputs,
 } from "../ports/penetration-testing.contracts";
 
@@ -443,14 +444,51 @@ function readVerificationTarget(finding: FindingRow | null): PenetrationTestingF
   return readFindingLocation(metadata.verificationTarget);
 }
 
+const FINDING_LOCATION_METHODS = new Set(["GET", "POST"]);
+const REQUEST_TEMPLATE_CONTENT_TYPES = new Set(["application/x-www-form-urlencoded", "application/json"]);
+const REQUEST_TEMPLATE_MAX_FIELDS = 16;
+const REQUEST_TEMPLATE_MAX_VALUE_LENGTH = 256;
+
 function readFindingLocation(value: unknown): PenetrationTestingFindingLocation | undefined {
   if (!isRecord(value)) return undefined;
   const url = typeof value.url === "string" ? value.url.trim() : "";
   if (!isAbsoluteHttpUrl(url)) return undefined;
   const method = typeof value.method === "string" ? value.method.trim().toUpperCase() : "";
-  if (method && !/^[A-Z]+$/.test(method)) return undefined;
+  if (method && !FINDING_LOCATION_METHODS.has(method)) return undefined;
   const parameter = typeof value.parameter === "string" ? value.parameter.trim() : "";
-  return { url, ...(method ? { method } : {}), ...(parameter ? { parameter } : {}) };
+  const request = readRequestTemplate(value.request);
+  if (request === null) return undefined;
+  // ADR-094: a request template belongs to POST only.
+  if (request && method !== "POST") return undefined;
+  return {
+    url,
+    ...(method ? { method: method as "GET" | "POST" } : {}),
+    ...(parameter ? { parameter } : {}),
+    ...(request ? { request } : {}),
+  };
+}
+
+/**
+ * Read the controlled POST body template (ADR-094). `undefined` means absent;
+ * `null` means present but malformed, so the caller treats the location as invalid.
+ */
+function readRequestTemplate(value: unknown): PenetrationTestingRequestTemplate | null | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isRecord(value)) return null;
+  const contentType = typeof value.contentType === "string" ? value.contentType.trim() : "";
+  if (!REQUEST_TEMPLATE_CONTENT_TYPES.has(contentType)) return null;
+  if (!isRecord(value.fields)) return null;
+  const entries = Object.entries(value.fields);
+  if (entries.length > REQUEST_TEMPLATE_MAX_FIELDS) return null;
+  const fields: Record<string, string> = {};
+  for (const [key, entry] of entries) {
+    if (typeof entry !== "string" || entry.length > REQUEST_TEMPLATE_MAX_VALUE_LENGTH) return null;
+    fields[key] = entry;
+  }
+  return {
+    contentType: contentType as PenetrationTestingRequestTemplate["contentType"],
+    fields,
+  };
 }
 
 function isAbsoluteHttpUrl(value: string): boolean {

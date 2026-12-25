@@ -33,15 +33,29 @@ export interface PenetrationTestingConfigurationSnapshot {
 }
 
 /**
- * Where a verifiable finding lives inside the target (ADR-085 D1/D2): the
- * approved URL plus the injection point, if any. Engine parameters are still
- * translated by the runner, so no engine vocabulary enters the contract.
+ * Where a verifiable finding lives inside the target (ADR-085 D1/D2, ADR-094):
+ * the approved URL, the injection point and — for POST coordinates — the
+ * controlled request template frozen from the finding's own verificationTarget.
+ * Engine parameters are still translated by the runner, so no engine vocabulary
+ * enters the contract.
  */
 export interface PenetrationTestingFindingLocation {
   url: string;
-  method?: string;
+  /** Absent means GET; only GET and POST are verifiable (ADR-094). */
+  method?: "GET" | "POST";
   /** Name of the injection point to verify; absent means the whole response. */
   parameter?: string;
+  /**
+   * POST only (ADR-094): the controlled body template. Field values are sent
+   * verbatim; the engine injects into the named `parameter` field only.
+   */
+  request?: PenetrationTestingRequestTemplate;
+}
+
+/** Controlled POST body template (ADR-094): form or JSON, string fields only. */
+export interface PenetrationTestingRequestTemplate {
+  contentType: "application/x-www-form-urlencoded" | "application/json";
+  fields: Record<string, string>;
 }
 
 /**

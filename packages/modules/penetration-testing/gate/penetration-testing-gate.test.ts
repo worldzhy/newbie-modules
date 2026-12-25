@@ -142,7 +142,12 @@ describe("penetration-testing gate", () => {
       level: "L3",
       findingId: "finding-1",
       attackClass: "sql-injection",
-      findingLocation: { url: "https://example.com/login", method: "POST", parameter: "q" },
+      findingLocation: {
+        url: "https://example.com/login",
+        method: "POST",
+        parameter: "q",
+        request: { contentType: "application/x-www-form-urlencoded", fields: { q: "1" } },
+      },
     });
     const scanFinding = { standardKey: "vulnerability-scan", criterionKey: "injection" };
     const missingFinding = evaluatePenetrationTestingGate(
@@ -207,7 +212,12 @@ describe("penetration-testing gate", () => {
         configuration: configuration({
           ...l3,
           attackClass: "unrestricted-file-upload",
-          findingLocation: { url: "https://example.com/upload", method: "PUT", parameter: "file" },
+          findingLocation: {
+            url: "https://example.com/upload",
+            method: "POST",
+            parameter: "file",
+            request: { contentType: "application/x-www-form-urlencoded", fields: { file: "" } },
+          },
         }),
         testObject: null,
         finding: { standardKey: "vulnerability-scan", criterionKey: "unrestricted-upload" },
@@ -229,6 +239,52 @@ describe("penetration-testing gate", () => {
     if (!decision.ok) {
       assert.equal(decision.reason, "L3_FINDING_NOT_VERIFIABLE");
       assert.equal(decision.detail, "injection");
+    }
+  });
+
+  it("refuses a POST location without its request template or with the parameter outside the fields", () => {
+    const finding = { standardKey: "vulnerability-scan", criterionKey: "injection" };
+    const missingTemplate = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: configuration({
+          level: "L3",
+          findingId: "finding-1",
+          attackClass: "sql-injection",
+          findingLocation: { url: "https://example.com/login", method: "POST", parameter: "q" },
+        }),
+        testObject: null,
+        finding,
+      }),
+    );
+    assert.equal(missingTemplate.ok, false);
+    if (!missingTemplate.ok) {
+      assert.equal(missingTemplate.reason, "L3_FINDING_NOT_VERIFIABLE");
+      assert.equal(missingTemplate.detail, "request-template-missing");
+    }
+
+    const parameterOutsideFields = evaluatePenetrationTestingGate(
+      input({
+        level: "L3",
+        configuration: configuration({
+          level: "L3",
+          findingId: "finding-1",
+          attackClass: "sql-injection",
+          findingLocation: {
+            url: "https://example.com/login",
+            method: "POST",
+            parameter: "q",
+            request: { contentType: "application/x-www-form-urlencoded", fields: { other: "1" } },
+          },
+        }),
+        testObject: null,
+        finding,
+      }),
+    );
+    assert.equal(parameterOutsideFields.ok, false);
+    if (!parameterOutsideFields.ok) {
+      assert.equal(parameterOutsideFields.reason, "L3_FINDING_NOT_VERIFIABLE");
+      assert.equal(parameterOutsideFields.detail, "parameter-missing:q");
     }
   });
 

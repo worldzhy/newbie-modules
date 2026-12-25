@@ -1,9 +1,10 @@
 # ADR-094: L3 落点携带受控请求模板，放开 POST 验证
 
-状态：提议中
+状态：已采纳
 日期：2026-12-25
 归属：registry 模块契约（penetration-testing）；宿主 runner 实施见 nightwatch-backend ADR-092
 Supersedes: 无（补全 ADR-085 D1 的 `PenetrationTestingFindingLocation` 形状；D1 的"落点由模块解析并冻结、只来自 finding"不变）
+修订（2026-12-25 实施）：`method` 只接受 `GET` / `POST`（其它方法使落点无效）；POST 缺 `request` 或 `parameter` 不在 `fields` 里由 gate 报 `L3_FINDING_NOT_VERIFIABLE`（detail 分别为 `request-template-missing` 与 `parameter-missing:<name>`）。
 
 ## 背景
 
