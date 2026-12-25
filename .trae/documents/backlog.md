@@ -102,6 +102,6 @@ Unfinished engineering tasks. Completed items are deleted (git history is the ar
 
 ## registry 超大文件拆分（2026-12-25 已处理）
 
-2026-12-25 已按职责拆完四个行为型大文件（lark / notification-center / aws-identity / task-management），公开导出不变。其余 >650 行文件（`aws-secrets-manager.service.ts` 706、`developer-evaluation.dto.ts` 701、`security-evaluation-asset.service.ts` 684、`aws-s3-file.service.ts` 678、`security-evaluation.dto.ts` 668）按需再评估。
+2026-12-25 已按职责拆完七个行为型大文件（lark / notification-center / aws-identity / task-management / aws-secrets-manager 706→495 / security-evaluation-asset 684→470 / aws-s3-file 678→426），公开导出与构造签名不变。其余 >650 行文件（`developer-evaluation.dto.ts` 701、`security-evaluation.dto.ts` 668）为声明式 DTO，按需再评估。
 
 - [ ] **不建议拆**：`security-evaluation/judgment/aws-config/security-evaluation-aws-config.rulebook.ts`（1085）是声明式规则表，按规则条目拆反而割裂数据。模块总量参考：security-evaluation 10410、account 8171、frontend-monitor 6170、penetration-testing 4464（排除 `message-tracker/sst/**` vendored 代码）。
