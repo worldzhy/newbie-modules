@@ -54,7 +54,11 @@ const RULE_TABLE: readonly { engine?: string; pattern: RegExp; criterion: string
   },
   { engine: "httpx", pattern: /.*/, criterion: PENETRATION_TESTING_CRITERION_EXPOSED_SERVICE },
   {
-    pattern: /(sql[\s-]?injection|sqli|sqlmap|command[\s-]?injection|ssti|template[\s-]?injection)/i,
+    // XSS is an injection too (nightwatch-backend ADR-101 D5): ZAP's active
+    // reflected-XSS alerts read "Cross Site Scripting (Reflected)", which the
+    // SQL/command-only roots could not match and fell through to unclassified.
+    pattern:
+      /(sql[\s-]?injection|sqli|sqlmap|command[\s-]?injection|ssti|template[\s-]?injection|cross[\s-]?site[\s-]?scripting|xss)/i,
     criterion: PENETRATION_TESTING_CRITERION_INJECTION,
   },
   {

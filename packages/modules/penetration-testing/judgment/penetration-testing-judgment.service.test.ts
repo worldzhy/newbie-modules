@@ -56,7 +56,31 @@ describe("penetration-testing mapping", () => {
         { ...nucleiFinding, ruleId: "xss-reflected", title: "Reflected XSS" },
         new Set(["injection", "unclassified"]),
       ),
+      "injection",
+    );
+    assert.equal(
+      mapEngineFindingCriterion(
+        { ...nucleiFinding, ruleId: "generic-detection", title: "Something the table does not know" },
+        new Set(["injection", "unclassified"]),
+      ),
       "unclassified",
+    );
+  });
+
+  it("maps a ZAP active reflected-XSS alert to injection (ADR-101 D5)", () => {
+    assert.equal(
+      mapEngineFindingCriterion(
+        {
+          ...nucleiFinding,
+          engine: "zap",
+          ruleId: "40012",
+          ruleName: "Cross Site Scripting (Reflected)",
+          title: "Cross Site Scripting (Reflected)",
+          tags: ["zap"],
+        },
+        new Set(["injection", "unclassified"]),
+      ),
+      "injection",
     );
   });
 
