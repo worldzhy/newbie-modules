@@ -5,22 +5,26 @@ import { AllowAnyOrigin } from "@devbie/newbie/cors/allow-any-origin.decorator";
 import { Installation, PermissionAction } from "@generated/prisma/client";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
 import { InstallationAuth } from "@modules/security/authentication/installation/installation.decorator";
-import { BackendMonitorService } from "./backend-monitor.service";
 import {
   CreateBackendMonitorIngestDto,
   ListBackendMonitorErrorLogsRequestDto,
   ListBackendMonitorErrorLogsResponseDto,
   ListBackendMonitorRequestLogsRequestDto,
   ListBackendMonitorRequestLogsResponseDto,
-} from "./backend-monitor.dto";
+} from "../backend-monitor.dto";
+import { BackendMonitorLogQueryService } from "../services/backend-monitor-log-query.service";
+import { BackendMonitorService } from "../services/backend-monitor.service";
 
 @ApiTags("Backend Monitor")
 @Controller("backend-monitor")
 export class BackendMonitorController {
-  constructor(private readonly backendMonitorService: BackendMonitorService) {}
+  constructor(
+    private readonly backendMonitorService: BackendMonitorService,
+    private readonly logQuery: BackendMonitorLogQueryService,
+  ) {}
 
   /**
-   * Batched ingestion endpoint for backend applications (ADR-016).
+   * Batched ingestion endpoint for backend applications (ADR-009).
    * Authentication is the installation report token presented
    * as `Authorization: Bearer <token>` (X-Backend-Monitor-Token is a
    * deprecated alias during the SDK migration window), resolved by the
@@ -58,7 +62,7 @@ export class BackendMonitorController {
   @Get("request-logs")
   @RequirePermission(PermissionAction.List, "BackendMonitorLog")
   async listRequestLogs(@Query() query: ListBackendMonitorRequestLogsRequestDto) {
-    return await this.backendMonitorService.listRequestLogs(query);
+    return await this.logQuery.listRequestLogs(query);
   }
 
   /** Paginated error logs for one application. */
@@ -67,6 +71,6 @@ export class BackendMonitorController {
   @Get("error-logs")
   @RequirePermission(PermissionAction.List, "BackendMonitorLog")
   async listErrorLogs(@Query() query: ListBackendMonitorErrorLogsRequestDto) {
-    return await this.backendMonitorService.listErrorLogs(query);
+    return await this.logQuery.listErrorLogs(query);
   }
 }

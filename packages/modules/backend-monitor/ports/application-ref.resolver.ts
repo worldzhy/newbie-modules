@@ -7,9 +7,9 @@
  * it. The mapping convention belongs to the host, which binds this port from
  * its application layer; the module fails to boot when the port is unbound.
  */
-export const monitorApplicationRefResolverToken = "BACKEND_MONITOR_APPLICATION_REF_RESOLVER";
+export const backendMonitorApplicationRefResolverToken = "BACKEND_MONITOR_APPLICATION_REF_RESOLVER";
 
-export interface MonitorApplicationRefResolver {
+export interface BackendMonitorApplicationRefResolver {
   /**
    * Resolve the application id for an externalRef, or null when the ref has
    * no application mapping (the report token is then rejected on ingest).

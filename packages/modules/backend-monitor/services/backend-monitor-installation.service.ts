@@ -9,6 +9,7 @@ import {
   InstallationPresence,
   isInstallationOnline,
 } from "@modules/security/installation/installation-presence";
+import { CreateBackendMonitorInstallationDto, ListBackendMonitorInstallationsQueryDto } from "../backend-monitor.dto";
 
 /** Probes flush roughly every minute; three missed batches marks stale. */
 export const REPORT_INTERVAL_SECONDS = 60;
@@ -25,8 +26,8 @@ const INSTALLATION_AUDIT_ACTIONS = {
 
 type InstallationAuditEventName = keyof typeof INSTALLATION_AUDIT_ACTIONS;
 
-/** Facts stored per installation (module/backend-monitor). */
-interface BackendMonitorFacts {
+/** Self-reported facts stored per installation (module/backend-monitor). */
+export interface BackendMonitorFacts {
   env?: string | null;
   appVersion?: string | null;
   instanceId?: string | null;
@@ -36,15 +37,15 @@ interface BackendMonitorFacts {
 }
 
 /** Projection returned by the host integration API. No credential material. */
-export interface MonitorInstallationView {
+export interface BackendMonitorInstallationView {
   id: string;
   label: string;
   externalRef: string | null;
   env: string | null;
   appVersion: string | null;
   instanceId: string | null;
-  /** Reporter family, formerly the fact column `kind` (now `runtime`). */
-  kind: string | null;
+  /** Reporter family, e.g. newbie (reported as `runtime` on ingest). */
+  runtime: string | null;
   /** Collector self-observability: events dropped since the reporter process started. */
   droppedEvents: number;
   /** Collector self-observability: batches abandoned after transport failures since the reporter process started. */
@@ -57,14 +58,15 @@ export interface MonitorInstallationView {
 }
 
 /**
- * Registry of backend-monitor deployment endpoints (module-hub design §9.2,
- * Phase 3 pilot). Identity and credential live in the shared `Installation`
- * row; this service adds the ingest fact projection and liveness queries the
- * host consumes. The running process presents its token as
- * X-Backend-Monitor-Token on /backend-monitor/ingest.
+ * Registry of backend-monitor deployment endpoints. Identity and credential
+ * live in the shared `Installation` row (module/security, nightwatch-backend
+ * ADR-078); this service adds the ingest fact projection and liveness queries
+ * the host consumes. The running process presents its token as
+ * `Authorization: Bearer <token>` on /backend-monitor/ingest
+ * (X-Backend-Monitor-Token is a deprecated alias).
  */
 @Injectable()
-export class MonitorInstallationService {
+export class BackendMonitorInstallationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly credentials: InstallationCredentialService,
@@ -72,7 +74,7 @@ export class MonitorInstallationService {
   ) {}
 
   /** Enroll a new installation. The plaintext token is returned ONCE. */
-  async create(input: { label: string; externalRef?: string; env?: string; kind?: string }, actor?: string) {
+  async create(input: CreateBackendMonitorInstallationDto, actor?: string) {
     const { installation, token } = await this.credentials.create({
       kind: InstallationKind.BACKEND_MONITOR,
       label: input.label,
@@ -83,11 +85,11 @@ export class MonitorInstallationService {
       create: {
         installationId: installation.id,
         env: input.env ?? null,
-        runtime: input.kind ?? null,
+        runtime: input.runtime ?? null,
       },
       update: {
         env: input.env ?? undefined,
-        runtime: input.kind ?? undefined,
+        runtime: input.runtime ?? undefined,
       },
     });
     await this.recordAudit("backend-monitor.installation.created", installation.id, actor, {
@@ -97,7 +99,7 @@ export class MonitorInstallationService {
     return { ...this.toView(installation, facts), token };
   }
 
-  async list(query: { externalRef?: string }) {
+  async list(query: ListBackendMonitorInstallationsQueryDto) {
     const installations = await this.prisma.installation.findMany({
       where: {
         kind: InstallationKind.BACKEND_MONITOR,
@@ -191,17 +193,7 @@ export class MonitorInstallationService {
    * once (COALESCE); the fact row keeps the latest non-null value per column.
    * Called by the resolver under a write throttle — ingest is high-volume.
    */
-  async touchOnIngest(
-    id: string,
-    facts: {
-      env?: string;
-      appVersion?: string;
-      instanceId?: string;
-      runtime?: string;
-      droppedEvents?: number;
-      failedBatches?: number;
-    },
-  ) {
+  async touchOnIngest(id: string, facts: BackendMonitorFacts) {
     await touchInstallationLiveness(this.prisma, id);
     await this.prisma.backendMonitorAgentState.upsert({
       where: { installationId: id },
@@ -235,7 +227,7 @@ export class MonitorInstallationService {
     return new Map(rows.map((row) => [row.installationId, row]));
   }
 
-  private toView(installation: Installation, facts: BackendMonitorFacts | null): MonitorInstallationView {
+  private toView(installation: Installation, facts: BackendMonitorFacts | null): BackendMonitorInstallationView {
     const online = !installation.revokedAt && isInstallationOnline(installation.lastSeenAt, ONLINE_THRESHOLD_SECONDS);
     return {
       id: installation.id,
@@ -244,7 +236,7 @@ export class MonitorInstallationService {
       env: facts?.env ?? null,
       appVersion: facts?.appVersion ?? null,
       instanceId: facts?.instanceId ?? null,
-      kind: facts?.runtime ?? null,
+      runtime: facts?.runtime ?? null,
       droppedEvents: facts?.droppedEvents ?? 0,
       failedBatches: facts?.failedBatches ?? 0,
       firstSeenAt: installation.firstSeenAt,

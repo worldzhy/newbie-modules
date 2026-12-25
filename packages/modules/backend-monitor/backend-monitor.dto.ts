@@ -243,7 +243,7 @@ export class CreateBackendMonitorIngestDto {
 
   @ApiPropertyOptional({
     type: BackendMonitorRequestEventDto,
-    description: "Request metric events (max 500)",
+    description: `Request metric events (max ${INGEST_BATCH_LIMIT})`,
     isArray: true,
   })
   @IsOptional()
@@ -254,7 +254,7 @@ export class CreateBackendMonitorIngestDto {
 
   @ApiPropertyOptional({
     type: BackendMonitorErrorEventDto,
-    description: "Error events (max 500)",
+    description: `Error events (max ${INGEST_BATCH_LIMIT})`,
     isArray: true,
   })
   @IsOptional()
@@ -403,4 +403,41 @@ export class ListBackendMonitorRequestLogsResponseDto extends CommonListResponse
 export class ListBackendMonitorErrorLogsResponseDto extends CommonListResponseDto<BackendMonitorErrorLogResponseDto> {
   @ApiProperty({ type: BackendMonitorErrorLogResponseDto, isArray: true })
   declare records: BackendMonitorErrorLogResponseDto[];
+}
+
+/** Host integration API: enroll a backend-monitor installation (plaintext token returned once). */
+export class CreateBackendMonitorInstallationDto {
+  @ApiProperty({ description: 'Human-readable label, e.g. "api-prod"' })
+  @IsString()
+  @MaxLength(255)
+  label!: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Opaque platform-owned tag; the module never parses it. The host-bound BackendMonitorApplicationRefResolver port maps it to the applicationId stamped on ClickHouse rows.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  externalRef?: string;
+
+  @ApiPropertyOptional({ description: "Deployment environment, e.g. prod" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  env?: string;
+
+  @ApiPropertyOptional({ description: "Reporter family, e.g. newbie (refreshed by ingest)", maxLength: 32 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  runtime?: string;
+}
+
+/** Query parameters for listing backend-monitor installations. */
+export class ListBackendMonitorInstallationsQueryDto {
+  @ApiPropertyOptional({ description: "Filter by platform-owned externalRef" })
+  @IsOptional()
+  @IsString()
+  externalRef?: string;
 }

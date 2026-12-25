@@ -6,7 +6,7 @@
 
 // Self-reported facts of a backend-monitor installation, which reports backend
 // request metrics and error logs. Identity and credential live in the shared
-// `Installation` row (module/security, ADR-078); this table is 1:1 with it and
+// `Installation` row (module/security, nightwatch-backend ADR-078); this table is 1:1 with it and
 // keeps only what an ingest batch carries.
 //
 // Host-side grouping stays in the shared row's opaque `externalRef`
