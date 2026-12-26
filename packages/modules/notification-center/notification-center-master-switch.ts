@@ -13,15 +13,15 @@ import {
   TestPushResultDto,
   UpdateNotificationCenterSettingDto,
 } from "./notification-center.dto";
-import { NotificationPushFailures } from "./notification-push-failures";
-import type { NotificationPushPort, PushDeliveryResult } from "./notification-push.types";
+import { NotificationPushFailures } from "./notification-center-push-failures";
+import type { NotificationPushPort, PushDeliveryResult } from "./notification-center-push.types";
 
 /**
  * Center-level push switch and the host push port diagnostics: the singleton
  * setting row (created lazily, read without writing on preview paths), its
  * audited updates and the test-push probe.
  */
-export class NotificationCenterSettings {
+export class NotificationCenterMasterSwitch {
   constructor(
     private readonly prisma: PrismaService,
     private readonly pushFailures: NotificationPushFailures,

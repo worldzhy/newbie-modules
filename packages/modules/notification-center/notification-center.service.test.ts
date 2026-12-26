@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { BadRequestException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { NotificationCenterService } from "./notification-center.service";
-import { NotificationDeliveryRuleService } from "./notification-delivery-rule.service";
-import { NotificationSettingService } from "./notification-setting.service";
+import { NotificationDeliveryRuleService } from "./notification-center-delivery-rule.service";
+import { NotificationSettingService } from "./notification-center-setting.service";
 import {
   matchesDeliveryCondition,
   validateDeliveryCondition,

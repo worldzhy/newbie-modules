@@ -3,7 +3,7 @@ import { Prisma } from "@generated/prisma/client";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import { AuditAction, AuditActorType, AuditEvent, AuditLogService } from "@modules/audit/audit-log.service";
 import { DEFAULT_NOTIFICATION_PUSH_ENABLED, DEFAULT_NOTIFICATION_SCOPE } from "./notification-center.constants";
-import { NotificationRegistryService } from "./notification-registry.service";
+import { NotificationRegistryService } from "./notification-center-registry.service";
 
 export interface NotificationSettingListItem {
   key: string;

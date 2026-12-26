@@ -6,8 +6,8 @@ import { NoAuditNeeded } from "@modules/audit/no-audit-needed.decorator";
 import { RequireOwner } from "@modules/security/authorization/require-owner.decorator";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
 import { NotificationCenterService, NotifyResult } from "./notification-center.service";
-import { NotificationDeliveryRuleService } from "./notification-delivery-rule.service";
-import { NotificationSettingService } from "./notification-setting.service";
+import { NotificationDeliveryRuleService } from "./notification-center-delivery-rule.service";
+import { NotificationSettingService } from "./notification-center-setting.service";
 import {
   NOTIFICATION_VISIBILITY_PORT,
   NotificationVisibilityPort,

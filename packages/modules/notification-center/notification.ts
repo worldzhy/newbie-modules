@@ -1,5 +1,5 @@
 import { Inject, Logger, OnModuleInit } from "@nestjs/common";
-import { NotificationRegistryService } from "./notification-registry.service";
+import { NotificationRegistryService } from "./notification-center-registry.service";
 import {
   DEFAULT_NOTIFICATION_SCOPE,
   type NotificationKind,

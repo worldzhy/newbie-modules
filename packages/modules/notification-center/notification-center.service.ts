@@ -38,22 +38,22 @@ import {
   UnreadCountResponseDto,
   UpdateNotificationCenterSettingDto,
 } from "./notification-center.dto";
-import { NotificationRegistryService } from "./notification-registry.service";
-import { NotificationDeliveryRuleService } from "./notification-delivery-rule.service";
+import { NotificationRegistryService } from "./notification-center-registry.service";
+import { NotificationDeliveryRuleService } from "./notification-center-delivery-rule.service";
 import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
 import { AuditLogService } from "@modules/audit/audit-log.service";
-import { NotificationCenterSettings } from "./notification-center-settings";
-import { NotificationPushFailures } from "./notification-push-failures";
-import { NotificationRecordQuery } from "./notification-record-query";
+import { NotificationCenterMasterSwitch } from "./notification-center-master-switch";
+import { NotificationPushFailures } from "./notification-center-push-failures";
+import { NotificationRecordQuery } from "./notification-center-record-query";
 import {
   describeSuppression,
   isSafeNotificationLink,
   renderTemplate,
   resolveRuntimeReason,
-} from "./notification-delivery-runtime";
-import type { NotificationPushPort, PushDeliveryResult } from "./notification-push.types";
+} from "./notification-center-delivery-runtime";
+import type { NotificationPushPort, PushDeliveryResult } from "./notification-center-push.types";
 
-export type { NotificationPushPort, PushDeliveryResult } from "./notification-push.types";
+export type { NotificationPushPort, PushDeliveryResult } from "./notification-center-push.types";
 
 // The prune walks every old row, so it runs on the notify path at most once an
 // hour instead of once per delivery (R47-04 follows the event-emitter pattern).
@@ -125,7 +125,7 @@ export class NotificationCenterService {
   private readonly retentionDays = NOTIFICATION_RECORD_RETENTION_DAYS;
   private lastPruneAt = 0;
   private readonly pushFailures: NotificationPushFailures;
-  private readonly settings: NotificationCenterSettings;
+  private readonly masterSwitch: NotificationCenterMasterSwitch;
   private readonly records: NotificationRecordQuery;
 
   constructor(
@@ -141,7 +141,12 @@ export class NotificationCenterService {
     auditLogService?: AuditLogService,
   ) {
     this.pushFailures = new NotificationPushFailures(this.prisma);
-    this.settings = new NotificationCenterSettings(this.prisma, this.pushFailures, this.pushPort, auditLogService);
+    this.masterSwitch = new NotificationCenterMasterSwitch(
+      this.prisma,
+      this.pushFailures,
+      this.pushPort,
+      auditLogService,
+    );
     this.records = new NotificationRecordQuery(this.prisma);
   }
 
@@ -162,7 +167,7 @@ export class NotificationCenterService {
       const declaration = this.registry.get(result.labels.notificationKey);
       const [setting, center] = await Promise.all([
         this.prisma.notificationSetting.findUnique({ where: { key: result.labels.notificationKey } }),
-        this.settings.readCenterSetting(),
+        this.masterSwitch.readCenterSetting(),
       ]);
       if (declaration && setting) {
         runtimeReason = resolveRuntimeReason({
@@ -238,7 +243,7 @@ export class NotificationCenterService {
       throw new NotFoundException(`Notification declaration missing in database: ${input.notificationKey}`);
     }
 
-    const center = await this.settings.getOrCreateCenterSetting();
+    const center = await this.masterSwitch.getOrCreateCenterSetting();
 
     // Lifecycle state (ADR-065 §6). Event-kind notifications have no lifecycle,
     // so a state passed for one is ignored.
@@ -402,18 +407,18 @@ export class NotificationCenterService {
   // --- Center settings -----------------------------------------------------
 
   async getCenterSettings(): Promise<NotificationCenterSettingDto> {
-    return this.settings.getCenterSettings();
+    return this.masterSwitch.getCenterSettings();
   }
 
   async updateCenterSettings(
     body: UpdateNotificationCenterSettingDto,
     actorId?: string,
   ): Promise<NotificationCenterSettingDto> {
-    return this.settings.updateCenterSettings(body, actorId);
+    return this.masterSwitch.updateCenterSettings(body, actorId);
   }
 
   async testPush(): Promise<TestPushResultDto> {
-    return this.settings.testPush();
+    return this.masterSwitch.testPush();
   }
 
   // --- Notification reads --------------------------------------------------

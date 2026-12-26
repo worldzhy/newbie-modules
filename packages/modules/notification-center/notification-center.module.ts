@@ -1,9 +1,9 @@
 import { Global, Module } from "@nestjs/common";
 import { NotificationCenterController } from "./notification-center.controller";
 import { NotificationCenterService } from "./notification-center.service";
-import { NotificationDeliveryRuleService } from "./notification-delivery-rule.service";
-import { NotificationRegistryService } from "./notification-registry.service";
-import { NotificationSettingService } from "./notification-setting.service";
+import { NotificationDeliveryRuleService } from "./notification-center-delivery-rule.service";
+import { NotificationRegistryService } from "./notification-center-registry.service";
+import { NotificationSettingService } from "./notification-center-setting.service";
 
 @Global()
 @Module({

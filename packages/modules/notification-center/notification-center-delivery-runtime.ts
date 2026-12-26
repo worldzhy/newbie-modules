@@ -1,5 +1,5 @@
 import type { DeliveryDecisionReason, DeliveryRuntimeReason } from "./notification-center.constants";
-import type { RegisteredNotification } from "./notification-registry.service";
+import type { RegisteredNotification } from "./notification-center-registry.service";
 
 // Links stored on a notification are rendered as anchors. Site-relative paths
 // and http(s) URLs are the only forms the UI can open safely (R5-P2-02).
