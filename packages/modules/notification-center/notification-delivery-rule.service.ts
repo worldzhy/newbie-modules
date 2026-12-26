@@ -19,6 +19,7 @@ import {
   matchesDeliveryCondition,
   PG_UNIQUE_VIOLATION,
   validateDeliveryCondition,
+  validateRoutingLabels,
 } from "./notification-center.constants";
 import type { DeliveryLabels, DeliveryRuleAction, DeliveryVerdict } from "./notification-center.constants";
 import {
@@ -301,7 +302,7 @@ export class NotificationDeliveryRuleService implements OnApplicationBootstrap {
   private async labelsFromRecord(recordId: string, visibleProjectIds: string[]): Promise<DeliveryLabels> {
     const record = await this.prisma.notificationRecord.findUnique({
       where: { id: recordId },
-      select: { notificationKey: true, severity: true, projectId: true, status: true },
+      select: { notificationKey: true, severity: true, projectId: true, status: true, routingLabels: true },
     });
     // A record outside the caller's visible projects reads as not-found, the
     // same way reads and delivery attempts behave, so the simulator cannot be
@@ -309,11 +310,13 @@ export class NotificationDeliveryRuleService implements OnApplicationBootstrap {
     if (!record || (record.projectId && !visibleProjectIds.includes(record.projectId))) {
       throw new NotFoundException(`Notification not found: ${recordId}`);
     }
+    const routingLabels = this.routingLabelsFromJson(record.routingLabels);
     return {
       state: record.status === "resolved" ? "resolved" : "firing",
       severity: record.severity,
       notificationKey: record.notificationKey,
       projectId: record.projectId ?? undefined,
+      ...(routingLabels ? { routingLabels } : {}),
     };
   }
 
@@ -321,12 +324,31 @@ export class NotificationDeliveryRuleService implements OnApplicationBootstrap {
     if (!input.notificationKey || !input.severity) {
       throw new BadRequestException("Provide either recordId, or both notificationKey and severity.");
     }
+    if (input.routingLabels !== undefined) {
+      const problems = validateRoutingLabels(input.routingLabels);
+      if (problems.length > 0) {
+        throw new BadRequestException(`Invalid routing labels: ${problems.join("; ")}`);
+      }
+    }
     return {
       state: input.state === "resolved" ? "resolved" : "firing",
       severity: input.severity,
       notificationKey: input.notificationKey,
       projectId: input.projectId,
+      ...(input.routingLabels ? { routingLabels: input.routingLabels } : {}),
     };
+  }
+
+  /** Narrows a persisted routingLabels JSON column back to a string map. */
+  private routingLabelsFromJson(value: Prisma.JsonValue): Record<string, string> | undefined {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return undefined;
+    }
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 0 || entries.some(([, entryValue]) => typeof entryValue !== "string")) {
+      return undefined;
+    }
+    return value as Record<string, string>;
   }
 
   private async getRuleOrThrow(id: string): Promise<void> {

@@ -4,7 +4,11 @@ import { BadRequestException, ForbiddenException, NotFoundException } from "@nes
 import { NotificationCenterService } from "./notification-center.service";
 import { NotificationDeliveryRuleService } from "./notification-delivery-rule.service";
 import { NotificationSettingService } from "./notification-setting.service";
-import { matchesDeliveryCondition, validateDeliveryCondition } from "./notification-center.constants";
+import {
+  matchesDeliveryCondition,
+  validateDeliveryCondition,
+  validateRoutingLabels,
+} from "./notification-center.constants";
 
 function newService(state: { settingQueried: boolean }) {
   const prisma = {
@@ -77,6 +81,34 @@ test("notify rejects a severity outside the vocabulary", async () => {
   const service = newService(state);
   await assert.rejects(service.notify({ notificationKey: "k", severity: "urgent" as never }), BadRequestException);
   assert.equal(state.settingQueried, false);
+});
+
+test("notify rejects malformed routing labels before reading settings", async () => {
+  const state = { settingQueried: false };
+  const service = newService(state);
+  await assert.rejects(
+    service.notify({ notificationKey: "k", severity: "high", routingLabels: { notificationKey: "x" } }),
+    BadRequestException,
+  );
+  await assert.rejects(
+    service.notify({ notificationKey: "k", severity: "high", routingLabels: { concernKey: "" } }),
+    BadRequestException,
+  );
+  assert.equal(state.settingQueried, false);
+});
+
+test("validateRoutingLabels enforces key grammar, reserved key, value bounds and entry cap", () => {
+  assert.deepEqual(validateRoutingLabels({}), []);
+  assert.deepEqual(validateRoutingLabels({ concernKey: "order.payment.failed", "a.b-c_d": "v" }), []);
+  assert.equal(validateRoutingLabels({ "bad key": "v" }).length, 1);
+  assert.equal(validateRoutingLabels({ ["k".repeat(65)]: "v" }).length, 1);
+  assert.equal(validateRoutingLabels({ notificationKey: "x" }).length, 1);
+  assert.equal(validateRoutingLabels({ concernKey: "" }).length, 1);
+  assert.equal(validateRoutingLabels({ concernKey: "v".repeat(201) }).length, 1);
+  assert.equal(validateRoutingLabels({ concernKey: 1 }).length, 1);
+  assert.equal(validateRoutingLabels([]).length, 1);
+  const tooMany = Object.fromEntries(Array.from({ length: 21 }, (_, index) => [`k${index}`, "v"]));
+  assert.equal(validateRoutingLabels(tooMany).length, 1);
 });
 
 function newSimulatingService(centerPushEnabled: boolean, scope: string) {
@@ -341,7 +373,65 @@ test("validateDeliveryCondition keeps malformed rules out of the JSON column", (
   assert.equal(validateDeliveryCondition({ phase: "firing" }).length, 1);
   assert.equal(validateDeliveryCondition({ notificationKeys: [""] }).length, 1);
   assert.equal(validateDeliveryCondition({ unknownField: 1 }).length, 1);
-  assert.equal(validateDeliveryCondition({ tags: { env: 1 } }).length, 1);
+  assert.deepEqual(validateDeliveryCondition({ routingLabels: { concernKey: "order.payment.failed" } }), []);
+  assert.equal(validateDeliveryCondition({ routingLabels: { env: 1 } }).length, 1);
+  // `tags` was renamed to routingLabels (ADR-101): the legacy key is unknown now.
+  assert.equal(validateDeliveryCondition({ tags: { env: "prod" } }).length, 1);
+});
+
+test("matchesDeliveryCondition matches routing labels by exact key/value and rejects a missing label", () => {
+  const bare = { state: "firing" as const, severity: "high", notificationKey: "k", projectId: "p1" };
+  const labelled = { ...bare, routingLabels: { concernKey: "order.payment.failed" } };
+  assert.equal(matchesDeliveryCondition({ routingLabels: {} }, labelled), false);
+  assert.equal(matchesDeliveryCondition({ routingLabels: { concernKey: "order.payment.failed" } }, bare), false);
+  assert.equal(matchesDeliveryCondition({ routingLabels: { concernKey: "order.payment.failed" } }, labelled), true);
+  assert.equal(matchesDeliveryCondition({ routingLabels: { concernKey: "other" } }, labelled), false);
+  assert.equal(
+    matchesDeliveryCondition({ routingLabels: { concernKey: "order.payment.failed", env: "prod" } }, labelled),
+    false,
+  );
+});
+
+test("notify forwards routingLabels to rule evaluation and persists them on the record", async () => {
+  const { service, created, evaluated } = newServiceWithCenter("critical", HIGH_RULE);
+
+  await service.notify({
+    notificationKey: "k",
+    severity: "critical",
+    routingLabels: { concernKey: "order.payment.failed" },
+  });
+
+  assert.deepEqual(evaluated(), {
+    state: "firing",
+    severity: "critical",
+    notificationKey: "k",
+    projectId: undefined,
+    routingLabels: { concernKey: "order.payment.failed" },
+  });
+  assert.deepEqual(created[0].routingLabels, { concernKey: "order.payment.failed" });
+});
+
+test("a routingLabels rule condition can suppress one concern while others fall through", async () => {
+  const { service } = newServiceWithCenter("critical", [
+    { priority: 10, condition: { routingLabels: { concernKey: "order.payment.failed" } }, action: "suppress" },
+    { priority: 20, condition: { severityAtLeast: "high" }, action: "deliver" },
+  ]);
+
+  const muted = await service.notify({
+    notificationKey: "k",
+    severity: "critical",
+    routingLabels: { concernKey: "order.payment.failed" },
+  });
+  const other = await service.notify({
+    notificationKey: "k",
+    severity: "critical",
+    routingLabels: { concernKey: "order.refund.failed" },
+  });
+  const bare = await service.notify({ notificationKey: "k", severity: "critical" });
+
+  assert.equal(muted.decision, "suppress");
+  assert.equal(other.decision, "deliver");
+  assert.equal(bare.decision, "deliver");
 });
 
 function newRuleStore(
@@ -486,6 +576,51 @@ test("simulate reports the index of the deciding rule", async () => {
 test("simulate requires either a record or a key with severity", async () => {
   const { service } = newRuleStore([{ condition: {}, action: "deliver" }]);
   await assert.rejects(service.simulate({ notificationKey: "k" }, []), BadRequestException);
+});
+
+test("simulate manual mode carries routingLabels and rejects malformed labels", async () => {
+  const { service } = newRuleStore([
+    { condition: { routingLabels: { concernKey: "order.payment.failed" } }, action: "suppress" },
+    { condition: {}, action: "deliver" },
+  ]);
+
+  const result = await service.simulate(
+    { notificationKey: "k", severity: "critical", routingLabels: { concernKey: "order.payment.failed" } },
+    [],
+  );
+  assert.equal(result.decision, "suppress");
+  assert.deepEqual(result.labels.routingLabels, { concernKey: "order.payment.failed" });
+
+  await assert.rejects(
+    service.simulate({ notificationKey: "k", severity: "critical", routingLabels: { notificationKey: "k" } }, []),
+    BadRequestException,
+  );
+});
+
+test("simulate replay reads the record's stored routingLabels", async () => {
+  const prisma = {
+    notificationRecord: {
+      findUnique: async () => ({
+        notificationKey: "k",
+        severity: "high",
+        projectId: "p1",
+        status: "firing",
+        routingLabels: { concernKey: "order.payment.failed" },
+      }),
+    },
+    notificationDeliveryRule: {
+      findMany: async () => [
+        { id: "r1", condition: { routingLabels: { concernKey: "order.payment.failed" } }, action: "suppress" },
+      ],
+    },
+  };
+  const service = new NotificationDeliveryRuleService(prisma as never);
+
+  const result = await service.simulate({ recordId: "record-1" } as never, ["p1"]);
+
+  assert.equal(result.decision, "suppress");
+  assert.equal(result.matchedRuleId, "r1");
+  assert.deepEqual(result.labels.routingLabels, { concernKey: "order.payment.failed" });
 });
 
 test("markAllRead pages through unread records instead of materialising them all", async () => {

@@ -50,6 +50,10 @@ model NotificationRecord {
   // Structured context passed to notify(); preserved for the notification
   // detail panels and downstream consumers.
   payload   Json?
+  // Routing labels carried by the delivery event (ADR-101): matched against
+  // delivery rule conditions and retained for simulator replay. Null on rows
+  // written before the column existed.
+  routingLabels Json?
   // Optional idempotency key: when set, notify() is a no-op if a row already
   // carries it. Nullable unique allows multiple nulls.
   deduplicationKey String? @db.VarChar(255)
@@ -146,7 +150,7 @@ model NotificationDeliveryRule {
   // Ascending evaluation order; lower runs first.
   priority  Int      @unique
   // DeliveryCondition object: state, severityAtLeast, notificationKeys,
-  // projectIds, tags. Absent fields do not filter; `[]` never matches.
+  // projectIds, routingLabels. Absent fields do not filter; `[]` never matches.
   condition Json
   action    String   @db.VarChar(10)
   isEnabled Boolean  @default(true)

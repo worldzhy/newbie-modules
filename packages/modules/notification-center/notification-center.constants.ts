@@ -105,7 +105,7 @@ export interface DeliveryCondition {
   severityAtLeast?: NotificationSeverity;
   notificationKeys?: string[];
   projectIds?: string[];
-  tags?: Record<string, string>;
+  routingLabels?: Record<string, string>;
 }
 
 /** Labels of one delivery event, matched against a rule condition. */
@@ -114,7 +114,7 @@ export interface DeliveryLabels {
   severity: string;
   notificationKey: string;
   projectId?: string;
-  tags?: Record<string, string>;
+  routingLabels?: Record<string, string>;
 }
 
 /**
@@ -147,19 +147,19 @@ export function matchesDeliveryCondition(condition: unknown, labels: DeliveryLab
       return false;
     }
   }
-  if (rule.tags) {
-    const entries = Object.entries(rule.tags);
-    if (entries.length === 0 || !labels.tags) {
+  if (rule.routingLabels) {
+    const entries = Object.entries(rule.routingLabels);
+    if (entries.length === 0 || !labels.routingLabels) {
       return false;
     }
-    if (!entries.every(([key, value]) => labels.tags?.[key] === value)) {
+    if (!entries.every(([key, value]) => labels.routingLabels?.[key] === value)) {
       return false;
     }
   }
   return true;
 }
 
-const CONDITION_FIELDS = ["state", "severityAtLeast", "notificationKeys", "projectIds", "tags"] as const;
+const CONDITION_FIELDS = ["state", "severityAtLeast", "notificationKeys", "projectIds", "routingLabels"] as const;
 const CONDITION_STATES = ["firing", "resolved"] as const;
 
 /**
@@ -191,12 +191,58 @@ export function validateDeliveryCondition(condition: unknown): string[] {
       problems.push(`${key} must be an array of non-empty strings`);
     }
   }
-  if (rule.tags !== undefined) {
-    const tags = rule.tags;
-    if (tags === null || typeof tags !== "object" || Array.isArray(tags)) {
-      problems.push("tags must be an object of string values");
-    } else if (Object.values(tags).some((value) => typeof value !== "string")) {
-      problems.push("tags must be an object of string values");
+  if (rule.routingLabels !== undefined) {
+    const routingLabels = rule.routingLabels;
+    if (routingLabels === null || typeof routingLabels !== "object" || Array.isArray(routingLabels)) {
+      problems.push("routingLabels must be an object of string values");
+    } else if (Object.values(routingLabels).some((value) => typeof value !== "string")) {
+      problems.push("routingLabels must be an object of string values");
+    }
+  }
+  return problems;
+}
+
+// --- Routing labels (ADR-101) ----------------------------------------------
+
+/** Key grammar of a routing label crossing the notify boundary. */
+export const ROUTING_LABEL_KEY_PATTERN = /^[a-zA-Z0-9._-]{1,64}$/;
+/** Maximum routing label entries accepted on one delivery. */
+export const ROUTING_LABEL_MAX_ENTRIES = 20;
+/** Maximum length of one routing label value. */
+export const ROUTING_LABEL_MAX_VALUE_LENGTH = 200;
+/**
+ * Built-in label carried next to routingLabels (template selection and chat
+ * subscription matching); it is reserved and must not appear inside the map.
+ */
+export const NOTIFICATION_KEY_LABEL = "notificationKey";
+
+/**
+ * Validate routing labels on the notify boundary. Returns the problems found;
+ * empty means valid. Rejecting instead of dropping keeps caller defects visible.
+ */
+export function validateRoutingLabels(value: unknown): string[] {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return ["routingLabels must be an object of string values"];
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  const problems: string[] = [];
+  if (entries.length > ROUTING_LABEL_MAX_ENTRIES) {
+    problems.push(`routingLabels must contain at most ${ROUTING_LABEL_MAX_ENTRIES} entries`);
+  }
+  for (const [key, labelValue] of entries) {
+    if (!ROUTING_LABEL_KEY_PATTERN.test(key)) {
+      problems.push(`routingLabels key "${key}" must match ${ROUTING_LABEL_KEY_PATTERN.source}`);
+    } else if (key === NOTIFICATION_KEY_LABEL) {
+      problems.push(`routingLabels must not use the reserved key "${NOTIFICATION_KEY_LABEL}"`);
+    }
+    if (
+      typeof labelValue !== "string" ||
+      labelValue.length === 0 ||
+      labelValue.length > ROUTING_LABEL_MAX_VALUE_LENGTH
+    ) {
+      problems.push(
+        `routingLabels value for "${key}" must be a non-empty string of at most ${ROUTING_LABEL_MAX_VALUE_LENGTH} characters`,
+      );
     }
   }
   return problems;

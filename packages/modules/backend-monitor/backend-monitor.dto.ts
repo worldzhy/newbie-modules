@@ -5,13 +5,18 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
+  Validate,
   ValidateNested,
+  ValidatorConstraint,
+  ValidatorConstraintInterface,
 } from "class-validator";
 import { Type } from "class-transformer";
 import { CommonListRequestDto, CommonListResponseDto } from "@devbie/newbie/common.dto";
@@ -186,6 +191,88 @@ export class BackendMonitorErrorEventDto {
   occurredAt!: string;
 }
 
+/** Severity vocabulary for concern events, aligned with the alert domain (ADR-062). */
+const CONCERN_SEVERITIES = ["info", "low", "medium", "high", "critical"] as const;
+const CONCERN_STATES = ["firing", "resolved"] as const;
+const CONCERN_KEY_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+/** Serialized byte budget of the shallow concern data object. */
+const CONCERN_DATA_MAX_BYTES = 8192;
+
+/**
+ * Validates the shallow `data` object of a concern event: plain object with
+ * string / number / boolean / null values, JSON form within the byte budget.
+ */
+@ValidatorConstraint({ name: "isConcernData", async: false })
+class IsConcernDataConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return false;
+    }
+    for (const item of Object.values(value as Record<string, unknown>)) {
+      const scalar = item === null || typeof item === "string" || typeof item === "number" || typeof item === "boolean";
+      if (!scalar) {
+        return false;
+      }
+    }
+    return Buffer.byteLength(JSON.stringify(value), "utf8") <= CONCERN_DATA_MAX_BYTES;
+  }
+
+  defaultMessage(): string {
+    return `data must be a shallow object of string/number/boolean/null values serialized within ${CONCERN_DATA_MAX_BYTES} bytes`;
+  }
+}
+
+/**
+ * One business concern event reported by the SDK (`reportConcern` /
+ * `resolveConcern`, ADR-101). The module stores no concern rows itself; the
+ * event is handed to the optional host concern sink after validation.
+ */
+export class BackendMonitorConcernEventDto {
+  @ApiProperty({
+    description: "Concern key, convention <domain>.<event>",
+    example: "order.payment.failed",
+    maxLength: 200,
+  })
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(200)
+  @Matches(CONCERN_KEY_PATTERN, {
+    message:
+      "key must start with a lowercase letter or digit and contain only lowercase letters, digits, '.', '_' or '-'",
+  })
+  key!: string;
+
+  @ApiPropertyOptional({
+    enum: CONCERN_STATES,
+    description: "Lifecycle state; defaults to firing",
+  })
+  @IsOptional()
+  @IsString()
+  @IsIn(CONCERN_STATES as unknown as string[])
+  state?: "firing" | "resolved";
+
+  @ApiPropertyOptional({ enum: CONCERN_SEVERITIES, description: "Severity level; defaults to medium" })
+  @IsOptional()
+  @IsString()
+  @IsIn(CONCERN_SEVERITIES as unknown as string[])
+  severity?: string;
+
+  @ApiPropertyOptional({ description: "Optional human-readable explanation", maxLength: 4096 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  message?: string;
+
+  @ApiPropertyOptional({
+    type: Object,
+    description: `Shallow key/value data (string/number/boolean/null, max ${CONCERN_DATA_MAX_BYTES} JSON bytes)`,
+  })
+  @IsOptional()
+  @IsObject()
+  @Validate(IsConcernDataConstraint)
+  data?: Record<string, string | number | boolean | null>;
+}
+
 /**
  * Batched ingestion payload. Deployment dimensions are set once for the whole
  * batch (a single process reports one env/version/instance) and copied onto
@@ -262,6 +349,17 @@ export class CreateBackendMonitorIngestDto {
   @ValidateNested({ each: true })
   @Type(() => BackendMonitorErrorEventDto)
   errors?: BackendMonitorErrorEventDto[];
+
+  @ApiPropertyOptional({
+    type: BackendMonitorConcernEventDto,
+    description: `Business concern events (max ${INGEST_BATCH_LIMIT})`,
+    isArray: true,
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => BackendMonitorConcernEventDto)
+  concerns?: BackendMonitorConcernEventDto[];
 }
 
 /** Query parameters for listing backend request logs. */

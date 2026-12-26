@@ -15,6 +15,7 @@ import {
   PG_UNIQUE_VIOLATION,
   SEVERITIES,
   isNotificationSeverity,
+  validateRoutingLabels,
 } from "./notification-center.constants";
 import type {
   DeliveryDecisionReason,
@@ -72,6 +73,13 @@ export interface NotifyInput {
   projectId?: string;
   /** Deep-link the frontend opens when the notification is clicked. */
   link?: string;
+  /**
+   * Routing labels carried by the event (ADR-101), matched by delivery rule
+   * conditions and forwarded to host push routing. Validated on the boundary:
+   * keys `[a-zA-Z0-9._-]{1,64}`, non-empty values <= 200, at most 20 entries;
+   * `notificationKey` is reserved and forbidden inside this map.
+   */
+  routingLabels?: Record<string, string>;
   /**
    * Optional idempotency key. When provided, a second notify() with the same
    * key is a no-op (the existing record is returned).
@@ -218,6 +226,12 @@ export class NotificationCenterService {
     if (input.link && !isSafeNotificationLink(input.link)) {
       throw new BadRequestException(`Notification link scheme is not allowed: ${input.link}`);
     }
+    if (input.routingLabels !== undefined) {
+      const problems = validateRoutingLabels(input.routingLabels);
+      if (problems.length > 0) {
+        throw new BadRequestException(`Invalid routing labels: ${problems.join("; ")}`);
+      }
+    }
 
     const setting = await this.prisma.notificationSetting.findUnique({ where: { key: input.notificationKey } });
     if (!setting) {
@@ -236,6 +250,7 @@ export class NotificationCenterService {
       severity,
       notificationKey: input.notificationKey,
       projectId: input.projectId,
+      ...(input.routingLabels ? { routingLabels: input.routingLabels } : {}),
     });
     if (verdict.action === "suppress") {
       this.logger.debug(`Notification ${input.notificationKey} recorded without push: ${describeSuppression(verdict)}`);
@@ -255,6 +270,7 @@ export class NotificationCenterService {
       title,
       detail,
       payload: (input.context ?? null) as unknown as Prisma.InputJsonValue,
+      routingLabels: (input.routingLabels ?? null) as unknown as Prisma.InputJsonValue,
       deduplicationKey: input.deduplicationKey ?? null,
       projectId: input.projectId ?? null,
       link: input.link ?? null,
