@@ -6,6 +6,8 @@ import { Installation, PermissionAction } from "@generated/prisma/client";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
 import { InstallationAuth } from "@modules/security/authentication/installation/installation.decorator";
 import {
+  BackendMonitorOverviewRequestDto,
+  BackendMonitorOverviewResponseDto,
   CreateBackendMonitorIngestDto,
   ListBackendMonitorErrorLogsRequestDto,
   ListBackendMonitorErrorLogsResponseDto,
@@ -52,10 +54,19 @@ export class BackendMonitorController {
     await this.backendMonitorService.ingest(req.installation, body);
   }
 
+  /** Windowed aggregate metrics backing the monitoring overview cards (ADR-100). */
+  @ApiOperation({ summary: "Get windowed overview aggregates for an application" })
+  @ApiResponse({ status: 200, type: BackendMonitorOverviewResponseDto })
+  @Get("overview")
+  @RequirePermission(PermissionAction.List, "BackendMonitorLog")
+  async getOverview(@Query() query: BackendMonitorOverviewRequestDto) {
+    return await this.logQuery.getOverview(query);
+  }
+
   /**
    * Paginated request logs for one application. Backs the monitoring UI list;
-   * keeps the legacy query contract (applicationId/page/pageSize/keyword/
-   * sortField/sortOrder) and snake_case row shape.
+   * keeps the snake_case row shape and the legacy query contract extended with
+   * optional time-window / status / dimension filters (ADR-099).
    */
   @ApiOperation({ summary: "List backend request logs for an application" })
   @ApiResponse({ status: 200, type: ListBackendMonitorRequestLogsResponseDto })
@@ -65,7 +76,7 @@ export class BackendMonitorController {
     return await this.logQuery.listRequestLogs(query);
   }
 
-  /** Paginated error logs for one application. */
+  /** Paginated error logs for one application (same optional filters, ADR-099). */
   @ApiOperation({ summary: "List backend error logs for an application" })
   @ApiResponse({ status: 200, type: ListBackendMonitorErrorLogsResponseDto })
   @Get("error-logs")

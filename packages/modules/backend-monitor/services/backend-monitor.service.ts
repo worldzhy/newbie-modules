@@ -1,13 +1,20 @@
-import { BadRequestException, Injectable, PayloadTooLargeException } from "@nestjs/common";
+import { BadRequestException, Inject, Injectable, Logger, Optional, PayloadTooLargeException } from "@nestjs/common";
 import { Installation } from "@generated/prisma/client";
 import { ClickHouseService, toClickHouseDateTime } from "@devbie/newbie-clickhouse";
+import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
 import { computeErrorFingerprint } from "../error-fingerprint.util";
 import {
+  BackendMonitorConcernEventDto,
   BackendMonitorErrorEventDto,
   BackendMonitorRequestEventDto,
   CreateBackendMonitorIngestDto,
   INGEST_BATCH_LIMIT,
 } from "../backend-monitor.dto";
+import {
+  BackendMonitorConcernContext,
+  BackendMonitorConcernSink,
+  backendMonitorConcernSinkToken,
+} from "../ports/concern-sink";
 import { BackendMonitorIngestIdentityResolver } from "./backend-monitor-ingest-identity.resolver";
 
 /** Accepted client-clock skew into the past. */
@@ -65,12 +72,19 @@ interface ErrorLogWriteRow {
   occurred_at: string;
 }
 
-/** Ingests batches of backend request/error events into ClickHouse. */
+/** Ingests batches of backend request/error events into ClickHouse and forwards concerns. */
 @Injectable()
 export class BackendMonitorService {
+  private readonly logger = new Logger(BackendMonitorService.name);
+
   constructor(
     private readonly clickhouse: ClickHouseService,
     private readonly ingestIdentity: BackendMonitorIngestIdentityResolver,
+    // Optional so hosts without a concern consumer still accept the events;
+    // the host binds this port from its application layer when it has one.
+    @Optional()
+    @Inject(backendMonitorConcernSinkToken)
+    private readonly concernSink?: BackendMonitorConcernSink,
   ) {}
 
   /**
@@ -98,10 +112,15 @@ export class BackendMonitorService {
 
     const requests = body.requests ?? [];
     const errors = body.errors ?? [];
-    if (requests.length === 0 && errors.length === 0) {
-      throw new BadRequestException('At least one of "requests" or "errors" must be non-empty.');
+    const concerns = body.concerns ?? [];
+    if (requests.length === 0 && errors.length === 0 && concerns.length === 0) {
+      throw new BadRequestException('At least one of "requests", "errors" or "concerns" must be non-empty.');
     }
-    if (requests.length > INGEST_BATCH_LIMIT || errors.length > INGEST_BATCH_LIMIT) {
+    if (
+      requests.length > INGEST_BATCH_LIMIT ||
+      errors.length > INGEST_BATCH_LIMIT ||
+      concerns.length > INGEST_BATCH_LIMIT
+    ) {
       throw new PayloadTooLargeException(`Each event array must contain at most ${INGEST_BATCH_LIMIT} items.`);
     }
 
@@ -127,6 +146,28 @@ export class BackendMonitorService {
         values: errors.map((event) => this.toErrorRow(event, context)),
         format: "JSONEachRow",
       });
+    }
+
+    // Concerns are forwarded in order to the host port after validation. One
+    // failing concern is logged and skipped so the rest of the batch still
+    // reaches the producer-visible rows above (ADR-101).
+    if (concerns.length > 0 && this.concernSink) {
+      await this.forwardConcerns(concerns, context);
+    }
+  }
+
+  private async forwardConcerns(
+    concerns: BackendMonitorConcernEventDto[],
+    context: BackendMonitorConcernContext,
+  ): Promise<void> {
+    const sink = this.concernSink;
+    if (!sink) return;
+    for (const event of concerns) {
+      try {
+        await sink.handle(event, context);
+      } catch (error) {
+        this.logger.warn(`Concern sink failed for key "${event.key}": ${getErrorMessage(error)}`);
+      }
     }
   }
 

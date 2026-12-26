@@ -46,6 +46,14 @@ export class NotificationRecordDto {
   })
   payload!: Record<string, unknown> | null;
 
+  @ApiProperty({
+    type: Object,
+    required: false,
+    nullable: true,
+    description: "Routing labels carried by the delivery event (ADR-101); null on older rows",
+  })
+  routingLabels!: Record<string, string> | null;
+
   @ApiProperty({ type: String, required: false, nullable: true })
   deduplicationKey!: string | null;
 
@@ -89,6 +97,15 @@ export class NotifyDto {
   @IsOptional()
   @IsObject()
   context?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    type: Object,
+    description:
+      "Routing labels matched by delivery rules and host push routing (ADR-101); keys [a-zA-Z0-9._-]{1,64}, non-empty values <= 200, max 20 entries, 'notificationKey' reserved",
+  })
+  @IsOptional()
+  @IsObject()
+  routingLabels?: Record<string, string>;
 
   @ApiProperty({ enum: SEVERITIES, description: "Severity of this delivery; required" })
   @IsIn(SEVERITIES as unknown as string[])
@@ -281,10 +298,13 @@ export class DeliveryConditionDto {
   @IsString({ each: true })
   projectIds?: string[];
 
-  @ApiPropertyOptional({ type: Object, description: "Tag key/value pairs the event must carry" })
+  @ApiPropertyOptional({
+    type: Object,
+    description: "Routing label key/value pairs the event must carry (exact match)",
+  })
   @IsOptional()
   @IsObject()
-  tags?: Record<string, string>;
+  routingLabels?: Record<string, string>;
 }
 
 export class DeliveryRuleDto {
@@ -378,6 +398,11 @@ export class SimulateDeliveryRequestDto {
   @IsOptional()
   @IsUUID()
   projectId?: string;
+
+  @ApiPropertyOptional({ type: Object, description: "Manual mode: routing labels to evaluate (ADR-101)" })
+  @IsOptional()
+  @IsObject()
+  routingLabels?: Record<string, string>;
 }
 
 export class DeliveryLabelsDto {
@@ -392,6 +417,9 @@ export class DeliveryLabelsDto {
 
   @ApiPropertyOptional({ type: String, nullable: true })
   projectId?: string;
+
+  @ApiPropertyOptional({ type: Object, description: "Routing labels evaluated against rule conditions" })
+  routingLabels?: Record<string, string>;
 }
 
 export class SimulateDeliveryResultDto {

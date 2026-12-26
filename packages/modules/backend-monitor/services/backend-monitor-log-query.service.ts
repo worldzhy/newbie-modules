@@ -1,14 +1,31 @@
 import { Injectable } from "@nestjs/common";
-import { ClickHouseService } from "@devbie/newbie-clickhouse";
+import { ClickHouseService, toClickHouseDateTime } from "@devbie/newbie-clickhouse";
 import type { CommonListResponseDto } from "@devbie/newbie/common.dto";
-import { ListBackendMonitorErrorLogsRequestDto, ListBackendMonitorRequestLogsRequestDto } from "../backend-monitor.dto";
+import {
+  BackendMonitorOverviewRequestDto,
+  ListBackendMonitorErrorLogsRequestDto,
+  ListBackendMonitorRequestLogsRequestDto,
+} from "../backend-monitor.dto";
 
 interface LogQuerySpec {
   table: string;
   selectColumns: string;
-  keywordPredicate: string;
+  keywordPredicate?: string;
+  /** Event time column the startTime/endTime window applies to. */
+  timeColumn: string;
   allowedSortFields: ReadonlySet<string>;
   defaultSortField: string;
+}
+
+/** Filters shared by the log list queries and the overview aggregates (ADR-099/100). */
+interface LogFilterInput {
+  applicationId: string;
+  keyword?: string;
+  startTime?: string;
+  endTime?: string;
+  statusCode?: number;
+  env?: string;
+  instanceId?: string;
 }
 
 /** Trusted query fragments; client values remain bound parameters. */
@@ -18,6 +35,7 @@ const REQUEST_LOG_QUERY: LogQuerySpec = {
     request_at, response_at, duration_ms, env, instance_id, app_version,
     ip, user_agent, ingested_at`,
   keywordPredicate: "path ILIKE {keyword:String}",
+  timeColumn: "request_at",
   allowedSortFields: new Set(["path", "method", "status_code", "duration_ms", "request_at"]),
   defaultSortField: "request_at",
 };
@@ -28,13 +46,37 @@ const ERROR_LOG_QUERY: LogQuerySpec = {
     route, path, method, status_code, env, instance_id, app_version,
     ip, user_agent, occurred_at, ingested_at`,
   keywordPredicate: "message ILIKE {keyword:String} OR path ILIKE {keyword:String}",
+  timeColumn: "occurred_at",
   allowedSortFields: new Set(["type", "message", "path", "status_code", "occurred_at"]),
+  defaultSortField: "occurred_at",
+};
+
+/** Overview aggregates reuse the list filter semantics without a keyword clause. */
+const OVERVIEW_REQUEST_QUERY: LogQuerySpec = {
+  table: "backend_monitor_request_logs",
+  selectColumns: "",
+  timeColumn: "request_at",
+  allowedSortFields: new Set(),
+  defaultSortField: "request_at",
+};
+
+const OVERVIEW_ERROR_QUERY: LogQuerySpec = {
+  table: "backend_monitor_error_logs",
+  selectColumns: "",
+  timeColumn: "occurred_at",
+  allowedSortFields: new Set(),
   defaultSortField: "occurred_at",
 };
 
 /** ClickHouse ORDER BY direction for a validated query sort order. */
 function orderDirection(sortOrder: "asc" | "desc" | undefined): "ASC" | "DESC" {
   return sortOrder === "asc" ? "ASC" : "DESC";
+}
+
+/** Coerces a ClickHouse JSON value (UInt64 arrives as a string) into a finite number. */
+function toNumber(value: unknown): number {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 /**
@@ -83,6 +125,16 @@ export interface ErrorLogRow {
   ingested_at: string;
 }
 
+/** Windowed aggregate metrics backing the monitoring overview (ADR-100). */
+export interface BackendMonitorOverview {
+  requestCount: number;
+  clientErrorCount: number;
+  serverErrorCount: number;
+  errorEventCount: number;
+  avgDurationMs: number;
+  p95DurationMs: number;
+}
+
 /** Paginated log list payload matching the framework list response envelope. */
 export type BackendMonitorLogPage<T> = Pick<CommonListResponseDto<T>, "records" | "pagination">;
 
@@ -101,28 +153,64 @@ export class BackendMonitorLogQueryService {
     return this.queryLogs<ErrorLogRow>(query, ERROR_LOG_QUERY);
   }
 
+  /** Queries windowed overview aggregates from the request and error tables. */
+  async getOverview(query: BackendMonitorOverviewRequestDto): Promise<BackendMonitorOverview> {
+    const requestFilter = this.buildFilter(query, OVERVIEW_REQUEST_QUERY);
+    const requestResult = await this.clickhouse.query({
+      query: `
+        SELECT
+          count() AS requestCount,
+          countIf(status_code >= 400 AND status_code < 500) AS clientErrorCount,
+          countIf(status_code >= 500) AS serverErrorCount,
+          ifNotFinite(round(avg(duration_ms)), 0) AS avgDurationMs,
+          ifNotFinite(round(quantile(0.95)(duration_ms)), 0) AS p95DurationMs
+        FROM ${OVERVIEW_REQUEST_QUERY.table}
+        ${requestFilter.where}
+      `,
+      query_params: requestFilter.params,
+      format: "JSONEachRow",
+    });
+    const requestRows = (await requestResult.json()) as Array<Record<string, unknown>>;
+    const row = requestRows[0] ?? {};
+
+    const errorFilter = this.buildFilter(query, OVERVIEW_ERROR_QUERY);
+    const errorResult = await this.clickhouse.query({
+      query: `
+        SELECT count() AS errorEventCount
+        FROM ${OVERVIEW_ERROR_QUERY.table}
+        ${errorFilter.where}
+      `,
+      query_params: errorFilter.params,
+      format: "JSONEachRow",
+    });
+    const errorRows = (await errorResult.json()) as Array<Record<string, unknown>>;
+
+    return {
+      requestCount: toNumber(row.requestCount),
+      clientErrorCount: toNumber(row.clientErrorCount),
+      serverErrorCount: toNumber(row.serverErrorCount),
+      errorEventCount: toNumber(errorRows[0]?.errorEventCount),
+      avgDurationMs: toNumber(row.avgDurationMs),
+      p95DurationMs: toNumber(row.p95DurationMs),
+    };
+  }
+
   private async queryLogs<T>(
     query: ListBackendMonitorRequestLogsRequestDto | ListBackendMonitorErrorLogsRequestDto,
     spec: LogQuerySpec,
   ): Promise<BackendMonitorLogPage<T>> {
     const safeField = spec.allowedSortFields.has(query.sortField ?? "") ? query.sortField! : spec.defaultSortField;
     const safeOrder = orderDirection(query.sortOrder);
-    const keyword = query.keyword ? `%${query.keyword}%` : "%";
+    const { where, params } = this.buildFilter(query, spec);
     const { page = 0, pageSize = 20 } = query;
-    const queryParams = {
-      applicationId: query.applicationId,
-      hasKeyword: query.keyword ? 1 : 0,
-      keyword,
-    };
 
     const countResult = await this.clickhouse.query({
       query: `
         SELECT count() AS total
         FROM ${spec.table}
-        WHERE application_id = {applicationId:UUID}
-          AND ({hasKeyword:UInt8} = 0 OR ${spec.keywordPredicate})
+        ${where}
       `,
-      query_params: queryParams,
+      query_params: params,
       format: "JSONEachRow",
     });
     const countRows = (await countResult.json()) as Array<{ total: string }>;
@@ -132,12 +220,11 @@ export class BackendMonitorLogQueryService {
       query: `
         SELECT ${spec.selectColumns}
         FROM ${spec.table}
-        WHERE application_id = {applicationId:UUID}
-          AND ({hasKeyword:UInt8} = 0 OR ${spec.keywordPredicate})
+        ${where}
         ORDER BY ${safeField} ${safeOrder}
         LIMIT {limit:UInt32} OFFSET {offset:UInt32}
       `,
-      query_params: { ...queryParams, limit: pageSize, offset: page * pageSize },
+      query_params: { ...params, limit: pageSize, offset: page * pageSize },
       format: "JSONEachRow",
     });
     const records = (await dataResult.json()) as T[];
@@ -146,5 +233,38 @@ export class BackendMonitorLogQueryService {
       records,
       pagination: { page, pageSize, countOfCurrentPage: records.length, countOfTotal: total },
     };
+  }
+
+  /** Builds the bound WHERE clause shared by list queries and overview aggregates. */
+  private buildFilter(query: LogFilterInput, spec: LogQuerySpec): { where: string; params: Record<string, unknown> } {
+    const startTime = query.startTime ? toClickHouseDateTime(new Date(query.startTime)) : "";
+    const endTime = query.endTime ? toClickHouseDateTime(new Date(query.endTime)) : "";
+    const params: Record<string, unknown> = {
+      applicationId: query.applicationId,
+      hasStartTime: startTime ? 1 : 0,
+      startTime,
+      hasEndTime: endTime ? 1 : 0,
+      endTime,
+      hasStatusCode: query.statusCode !== undefined ? 1 : 0,
+      statusCode: query.statusCode ?? 0,
+      hasEnv: query.env ? 1 : 0,
+      env: query.env ?? "",
+      hasInstanceId: query.instanceId ? 1 : 0,
+      instanceId: query.instanceId ?? "",
+    };
+    const clauses = ["application_id = {applicationId:UUID}"];
+    if (spec.keywordPredicate) {
+      params.hasKeyword = query.keyword ? 1 : 0;
+      params.keyword = query.keyword ? `%${query.keyword}%` : "%";
+      clauses.push(`({hasKeyword:UInt8} = 0 OR ${spec.keywordPredicate})`);
+    }
+    clauses.push(
+      `({hasStartTime:UInt8} = 0 OR ${spec.timeColumn} >= toDateTime64({startTime:String}, 3, 'UTC'))`,
+      `({hasEndTime:UInt8} = 0 OR ${spec.timeColumn} <= toDateTime64({endTime:String}, 3, 'UTC'))`,
+      "({hasStatusCode:UInt8} = 0 OR status_code = {statusCode:UInt16})",
+      "({hasEnv:UInt8} = 0 OR env = {env:String})",
+      "({hasInstanceId:UInt8} = 0 OR instance_id = {instanceId:String})",
+    );
+    return { where: `WHERE ${clauses.join("\n          AND ")}`, params };
   }
 }

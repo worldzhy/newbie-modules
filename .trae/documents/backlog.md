@@ -106,6 +106,4 @@ Unfinished engineering tasks. Completed items are deleted (git history is the ar
 
 - [ ] **不建议拆**：`security-evaluation/judgment/aws-config/security-evaluation-aws-config.rulebook.ts`（1085）是声明式规则表，按规则条目拆反而割裂数据。模块总量参考：security-evaluation 10410、account 8171、frontend-monitor 6170、penetration-testing 4464（排除 `message-tracker/sst/**` vendored 代码）。
 
-## backend-monitor 查询契约后续（2026-12-26，ADR-097 之外）
 
-- [ ] **日志列表 API 补时间窗与维度过滤**：`request-logs` / `error-logs` 目前只有 `applicationId` + `keyword` + 分页 + 排序，没有 `startTime` / `endTime` / `statusCode` / `env` / `instanceId` 过滤，也没有汇总端点；聚合统计目前由 nightwatch copilot SQL 侧承接。

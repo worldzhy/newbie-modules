@@ -13,9 +13,22 @@ Backend application monitoring ingestion and log queries.
   family fact) and the collector self-observability counters `droppedEvents` /
   `failedBatches`; error events carry an optional `cause` (serialized
   `Error.cause` chain). See ADR-097.
+  Optional `concerns[]` (ADR-101): business concern events (`key`, `state`
+  firing/resolved, `severity`, `message`, shallow `data` ≤ 8192 JSON bytes)
+  reported by `@devbie/backend-monitor-sdk` `reportConcern` / `resolveConcern`.
+  At least one of `requests` / `errors` / `concerns` must be non-empty. The
+  batch is accepted for all three; concerns are forwarded in order to the
+  optional host port `BACKEND_MONITOR_CONCERN_SINK`
+  (`ports/concern-sink.ts` — `handle(event, context)` with applicationId /
+  installationId / env / instanceId / appVersion). An unbound port accepts and
+  ignores concerns; a failing event is logged and skipped without affecting the
+  rest of the batch. The module stores no concern rows itself.
 - `GET /backend-monitor/request-logs` / `error-logs` — paginated, application-scoped
-  log queries for the monitoring UI (query contract unchanged by the
-  installation cutover).
+  log queries for the monitoring UI; optional `startTime` / `endTime` (ISO 8601,
+  inclusive), `statusCode`, `env`, `instanceId` filters (ADR-099).
+- `GET /backend-monitor/overview` — windowed aggregates sharing the same optional
+  window / `env` / `instanceId` filters: `requestCount`, `clientErrorCount`,
+  `serverErrorCount`, `errorEventCount`, `avgDurationMs`, `p95DurationMs` (ADR-100).
 - Host integration API (platform JWT):
   - `POST /backend-monitor/installations` — enroll; `{ label, externalRef?, env?, runtime? }`,
     the plaintext token is returned **once**.
