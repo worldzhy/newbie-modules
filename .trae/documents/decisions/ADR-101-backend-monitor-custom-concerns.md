@@ -1,7 +1,8 @@
 # ADR-101: backend-monitor 业务关注点（SDK 声明 → 告警 → 按路由标签分流通知）
 
-状态：提议中
+状态：已采纳
 日期：2026-12-26
+更新：2026-12-26 — 已落地（newbie-modules `944af855`，devbie `f4bf5649` 发布 `@devbie/backend-monitor-sdk@1.6.0`，nightwatch-backend `2c55fcce` 装配 + 迁移 `20261226100000_backend_monitor_custom_concerns`，nightwatch-frontend `ff60d51d`）
 归属注记：本决策治理 `packages/modules/backend-monitor` 的 ingest 契约（可选 `concerns` 事件面与关注点端口）、采集端 `@devbie/backend-monitor-sdk`（真源在 devbie `packages/backend-monitor-sdk`，契约的客户端实现随本 ADR 同步修改，不另立 ADR）、通知域的路由标签契约（`routingLabels`）与群订阅匹配契约；nightwatch-backend / nightwatch-frontend 侧的关注点目录、告警适配、群订阅与界面是宿主层实施，沿用本 ADR，不另立宿主 ADR（群绑定与推送仍归宿主 `src/application`，ADR-090/091 不变）。
 
 ## 背景
