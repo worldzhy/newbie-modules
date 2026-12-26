@@ -73,6 +73,13 @@ function orderDirection(sortOrder: "asc" | "desc" | undefined): "ASC" | "DESC" {
   return sortOrder === "asc" ? "ASC" : "DESC";
 }
 
+/**
+ * Placeholder bound when an optional window bound is absent. ClickHouse
+ * evaluates both operands of the flag-guarded OR, so the DateTime64 cast must
+ * always parse even when `hasStartTime` / `hasEndTime` is 0.
+ */
+const ABSENT_BOUND_DATETIME = "1970-01-01 00:00:00.000";
+
 /** Coerces a ClickHouse JSON value (UInt64 arrives as a string) into a finite number. */
 function toNumber(value: unknown): number {
   const parsed = Number(value ?? 0);
@@ -237,13 +244,13 @@ export class BackendMonitorLogQueryService {
 
   /** Builds the bound WHERE clause shared by list queries and overview aggregates. */
   private buildFilter(query: LogFilterInput, spec: LogQuerySpec): { where: string; params: Record<string, unknown> } {
-    const startTime = query.startTime ? toClickHouseDateTime(new Date(query.startTime)) : "";
-    const endTime = query.endTime ? toClickHouseDateTime(new Date(query.endTime)) : "";
+    const startTime = query.startTime ? toClickHouseDateTime(new Date(query.startTime)) : ABSENT_BOUND_DATETIME;
+    const endTime = query.endTime ? toClickHouseDateTime(new Date(query.endTime)) : ABSENT_BOUND_DATETIME;
     const params: Record<string, unknown> = {
       applicationId: query.applicationId,
-      hasStartTime: startTime ? 1 : 0,
+      hasStartTime: query.startTime ? 1 : 0,
       startTime,
-      hasEndTime: endTime ? 1 : 0,
+      hasEndTime: query.endTime ? 1 : 0,
       endTime,
       hasStatusCode: query.statusCode !== undefined ? 1 : 0,
       statusCode: query.statusCode ?? 0,
