@@ -480,6 +480,67 @@ export class ListBackendMonitorErrorLogsRequestDto extends CommonListRequestDto 
   sortOrder?: "asc" | "desc";
 }
 
+/** Query parameters for listing backend concern events (ADR-102). */
+export class ListBackendMonitorConcernEventsRequestDto extends CommonListRequestDto {
+  @ApiProperty({ type: String, description: "Application ID (UUID)" })
+  @IsNotEmpty()
+  @IsUUID()
+  applicationId!: string;
+
+  @ApiPropertyOptional({ description: "Search by concern key or message keyword" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  keyword?: string;
+
+  @ApiPropertyOptional({ description: "Exact concern key filter", maxLength: 200 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  key?: string;
+
+  @ApiPropertyOptional({ enum: CONCERN_STATES, description: "Lifecycle state filter" })
+  @IsOptional()
+  @IsString()
+  @IsIn(CONCERN_STATES as unknown as string[])
+  state?: "firing" | "resolved";
+
+  @ApiPropertyOptional({ description: "Inclusive start of occurred_at (ISO 8601)" })
+  @IsOptional()
+  @IsDateString()
+  startTime?: string;
+
+  @ApiPropertyOptional({ description: "Inclusive end of occurred_at (ISO 8601)" })
+  @IsOptional()
+  @IsDateString()
+  endTime?: string;
+
+  @ApiPropertyOptional({ description: "Exact deployment environment filter", maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  env?: string;
+
+  @ApiPropertyOptional({ description: "Exact reporting instance id filter", maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  instanceId?: string;
+
+  @ApiPropertyOptional({
+    description: "Sort field: key | state | severity | occurred_at",
+  })
+  @IsOptional()
+  @IsString()
+  sortField?: string;
+
+  @ApiPropertyOptional({ description: "Sort direction: asc | desc" })
+  @IsOptional()
+  @IsString()
+  @IsIn(SORT_ORDERS)
+  sortOrder?: "asc" | "desc";
+}
+
 /** Query parameters for the windowed overview aggregates (ADR-100). */
 export class BackendMonitorOverviewRequestDto {
   @ApiProperty({ type: String, description: "Application ID (UUID)" })
@@ -520,6 +581,8 @@ export class BackendMonitorOverviewResponseDto {
   serverErrorCount!: number;
   @ApiProperty({ description: "Error event rows in the window" })
   errorEventCount!: number;
+  @ApiProperty({ description: "Concern event rows in the window" })
+  concernEventCount!: number;
   @ApiProperty({ description: "Rounded average request duration in milliseconds" })
   avgDurationMs!: number;
   @ApiProperty({ description: "Rounded 95th percentile request duration in milliseconds" })
@@ -608,6 +671,39 @@ export class ListBackendMonitorRequestLogsResponseDto extends CommonListResponse
 export class ListBackendMonitorErrorLogsResponseDto extends CommonListResponseDto<BackendMonitorErrorLogResponseDto> {
   @ApiProperty({ type: BackendMonitorErrorLogResponseDto, isArray: true })
   declare records: BackendMonitorErrorLogResponseDto[];
+}
+
+/** One row of backend_monitor_concern_events (ClickHouse snake_case shape). */
+export class BackendMonitorConcernEventResponseDto {
+  @ApiProperty()
+  application_id!: string;
+  @ApiProperty({ description: "Concern key, convention <domain>.<event>" })
+  key!: string;
+  @ApiProperty({ description: "Lifecycle state: firing | resolved" })
+  state!: string;
+  @ApiProperty({ description: "Severity as reported; empty when omitted" })
+  severity!: string;
+  @ApiProperty({ description: "Optional human-readable explanation" })
+  message!: string;
+  @ApiProperty({ description: "JSON text of the shallow payload; empty when omitted" })
+  data!: string;
+  @ApiProperty()
+  env!: string;
+  @ApiProperty()
+  instance_id!: string;
+  @ApiProperty()
+  app_version!: string;
+  @ApiProperty({ description: "Position inside the ingest batch" })
+  event_index!: number;
+  @ApiProperty({ description: "Server receive time" })
+  occurred_at!: string;
+  @ApiProperty()
+  ingested_at!: string;
+}
+
+export class ListBackendMonitorConcernEventsResponseDto extends CommonListResponseDto<BackendMonitorConcernEventResponseDto> {
+  @ApiProperty({ type: BackendMonitorConcernEventResponseDto, isArray: true })
+  declare records: BackendMonitorConcernEventResponseDto[];
 }
 
 /** Host integration API: enroll a backend-monitor installation (plaintext token returned once). */

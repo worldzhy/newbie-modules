@@ -9,6 +9,8 @@ import {
   BackendMonitorOverviewRequestDto,
   BackendMonitorOverviewResponseDto,
   CreateBackendMonitorIngestDto,
+  ListBackendMonitorConcernEventsRequestDto,
+  ListBackendMonitorConcernEventsResponseDto,
   ListBackendMonitorErrorLogsRequestDto,
   ListBackendMonitorErrorLogsResponseDto,
   ListBackendMonitorRequestLogsRequestDto,
@@ -83,5 +85,18 @@ export class BackendMonitorController {
   @RequirePermission(PermissionAction.List, "BackendMonitorLog")
   async listErrorLogs(@Query() query: ListBackendMonitorErrorLogsRequestDto) {
     return await this.logQuery.listErrorLogs(query);
+  }
+
+  /**
+   * Paginated concern events for one application (newbie-modules ADR-102).
+   * Reads the stored event stream; catalog and alert projections stay on the
+   * host application layer.
+   */
+  @ApiOperation({ summary: "List backend concern events for an application" })
+  @ApiResponse({ status: 200, type: ListBackendMonitorConcernEventsResponseDto })
+  @Get("concern-events")
+  @RequirePermission(PermissionAction.List, "BackendMonitorLog")
+  async listConcernEvents(@Query() query: ListBackendMonitorConcernEventsRequestDto) {
+    return await this.logQuery.listConcernEvents(query);
   }
 }

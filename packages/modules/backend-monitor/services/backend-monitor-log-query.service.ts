@@ -3,6 +3,7 @@ import { ClickHouseService, toClickHouseDateTime } from "@devbie/newbie-clickhou
 import type { CommonListResponseDto } from "@devbie/newbie/common.dto";
 import {
   BackendMonitorOverviewRequestDto,
+  ListBackendMonitorConcernEventsRequestDto,
   ListBackendMonitorErrorLogsRequestDto,
   ListBackendMonitorRequestLogsRequestDto,
 } from "../backend-monitor.dto";
@@ -15,6 +16,10 @@ interface LogQuerySpec {
   timeColumn: string;
   allowedSortFields: ReadonlySet<string>;
   defaultSortField: string;
+  /** False for tables without a status_code column (concern events). */
+  hasStatusCode?: boolean;
+  /** Additional exact-match string filters rendered as flag-guarded predicates. */
+  exactFilters?: ReadonlyArray<{ param: string; column: string }>;
 }
 
 /** Filters shared by the log list queries and the overview aggregates (ADR-099/100). */
@@ -26,6 +31,15 @@ interface LogFilterInput {
   statusCode?: number;
   env?: string;
   instanceId?: string;
+  key?: string;
+  state?: string;
+}
+
+interface LogListQuery extends LogFilterInput {
+  sortField?: string;
+  sortOrder?: "asc" | "desc";
+  page?: number;
+  pageSize?: number;
 }
 
 /** Trusted query fragments; client values remain bound parameters. */
@@ -66,6 +80,30 @@ const OVERVIEW_ERROR_QUERY: LogQuerySpec = {
   timeColumn: "occurred_at",
   allowedSortFields: new Set(),
   defaultSortField: "occurred_at",
+};
+
+const CONCERN_EVENT_QUERY: LogQuerySpec = {
+  table: "backend_monitor_concern_events",
+  selectColumns: `application_id, key, state, severity, message, data,
+    env, instance_id, app_version, event_index, occurred_at, ingested_at`,
+  keywordPredicate: "key ILIKE {keyword:String} OR message ILIKE {keyword:String}",
+  timeColumn: "occurred_at",
+  allowedSortFields: new Set(["key", "state", "severity", "occurred_at"]),
+  defaultSortField: "occurred_at",
+  hasStatusCode: false,
+  exactFilters: [
+    { param: "key", column: "key" },
+    { param: "state", column: "state" },
+  ],
+};
+
+const OVERVIEW_CONCERN_QUERY: LogQuerySpec = {
+  table: "backend_monitor_concern_events",
+  selectColumns: "",
+  timeColumn: "occurred_at",
+  allowedSortFields: new Set(),
+  defaultSortField: "occurred_at",
+  hasStatusCode: false,
 };
 
 /** ClickHouse ORDER BY direction for a validated query sort order. */
@@ -132,12 +170,29 @@ export interface ErrorLogRow {
   ingested_at: string;
 }
 
+/** One row of backend_monitor_concern_events returned by the list API. */
+export interface ConcernEventRow {
+  application_id: string;
+  key: string;
+  state: string;
+  severity: string;
+  message: string;
+  data: string;
+  env: string;
+  instance_id: string;
+  app_version: string;
+  event_index: number;
+  occurred_at: string;
+  ingested_at: string;
+}
+
 /** Windowed aggregate metrics backing the monitoring overview (ADR-100). */
 export interface BackendMonitorOverview {
   requestCount: number;
   clientErrorCount: number;
   serverErrorCount: number;
   errorEventCount: number;
+  concernEventCount: number;
   avgDurationMs: number;
   p95DurationMs: number;
 }
@@ -158,6 +213,13 @@ export class BackendMonitorLogQueryService {
   /** Queries paginated error logs. All values are bound as query parameters. */
   async listErrorLogs(query: ListBackendMonitorErrorLogsRequestDto): Promise<BackendMonitorLogPage<ErrorLogRow>> {
     return this.queryLogs<ErrorLogRow>(query, ERROR_LOG_QUERY);
+  }
+
+  /** Queries paginated concern events. All values are bound as query parameters. */
+  async listConcernEvents(
+    query: ListBackendMonitorConcernEventsRequestDto,
+  ): Promise<BackendMonitorLogPage<ConcernEventRow>> {
+    return this.queryLogs<ConcernEventRow>(query, CONCERN_EVENT_QUERY);
   }
 
   /** Queries windowed overview aggregates from the request and error tables. */
@@ -192,20 +254,30 @@ export class BackendMonitorLogQueryService {
     });
     const errorRows = (await errorResult.json()) as Array<Record<string, unknown>>;
 
+    const concernFilter = this.buildFilter(query, OVERVIEW_CONCERN_QUERY);
+    const concernResult = await this.clickhouse.query({
+      query: `
+        SELECT count() AS concernEventCount
+        FROM ${OVERVIEW_CONCERN_QUERY.table}
+        ${concernFilter.where}
+      `,
+      query_params: concernFilter.params,
+      format: "JSONEachRow",
+    });
+    const concernRows = (await concernResult.json()) as Array<Record<string, unknown>>;
+
     return {
       requestCount: toNumber(row.requestCount),
       clientErrorCount: toNumber(row.clientErrorCount),
       serverErrorCount: toNumber(row.serverErrorCount),
       errorEventCount: toNumber(errorRows[0]?.errorEventCount),
+      concernEventCount: toNumber(concernRows[0]?.concernEventCount),
       avgDurationMs: toNumber(row.avgDurationMs),
       p95DurationMs: toNumber(row.p95DurationMs),
     };
   }
 
-  private async queryLogs<T>(
-    query: ListBackendMonitorRequestLogsRequestDto | ListBackendMonitorErrorLogsRequestDto,
-    spec: LogQuerySpec,
-  ): Promise<BackendMonitorLogPage<T>> {
+  private async queryLogs<T>(query: LogListQuery, spec: LogQuerySpec): Promise<BackendMonitorLogPage<T>> {
     const safeField = spec.allowedSortFields.has(query.sortField ?? "") ? query.sortField! : spec.defaultSortField;
     const safeOrder = orderDirection(query.sortOrder);
     const { where, params } = this.buildFilter(query, spec);
@@ -252,13 +324,15 @@ export class BackendMonitorLogQueryService {
       startTime,
       hasEndTime: query.endTime ? 1 : 0,
       endTime,
-      hasStatusCode: query.statusCode !== undefined ? 1 : 0,
-      statusCode: query.statusCode ?? 0,
       hasEnv: query.env ? 1 : 0,
       env: query.env ?? "",
       hasInstanceId: query.instanceId ? 1 : 0,
       instanceId: query.instanceId ?? "",
     };
+    if (spec.hasStatusCode !== false) {
+      params.hasStatusCode = query.statusCode !== undefined ? 1 : 0;
+      params.statusCode = query.statusCode ?? 0;
+    }
     const clauses = ["application_id = {applicationId:UUID}"];
     if (spec.keywordPredicate) {
       params.hasKeyword = query.keyword ? 1 : 0;
@@ -268,10 +342,21 @@ export class BackendMonitorLogQueryService {
     clauses.push(
       `({hasStartTime:UInt8} = 0 OR ${spec.timeColumn} >= toDateTime64({startTime:String}, 3, 'UTC'))`,
       `({hasEndTime:UInt8} = 0 OR ${spec.timeColumn} <= toDateTime64({endTime:String}, 3, 'UTC'))`,
-      "({hasStatusCode:UInt8} = 0 OR status_code = {statusCode:UInt16})",
+    );
+    if (spec.hasStatusCode !== false) {
+      clauses.push("({hasStatusCode:UInt8} = 0 OR status_code = {statusCode:UInt16})");
+    }
+    clauses.push(
       "({hasEnv:UInt8} = 0 OR env = {env:String})",
       "({hasInstanceId:UInt8} = 0 OR instance_id = {instanceId:String})",
     );
+    for (const filter of spec.exactFilters ?? []) {
+      const value = (query as unknown as Record<string, unknown>)[filter.param];
+      const hasFlag = `has${filter.param.charAt(0).toUpperCase()}${filter.param.slice(1)}`;
+      params[hasFlag] = value ? 1 : 0;
+      params[filter.param] = value ?? "";
+      clauses.push(`({${hasFlag}:UInt8} = 0 OR ${filter.column} = {${filter.param}:String})`);
+    }
     return { where: `WHERE ${clauses.join("\n          AND ")}`, params };
   }
 }

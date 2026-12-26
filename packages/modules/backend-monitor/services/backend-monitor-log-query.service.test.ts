@@ -136,11 +136,68 @@ describe("BackendMonitorLogQueryService log queries", () => {
     });
   });
 
+  it("lists concern events with keyword, key, state and shared dimension filters", async () => {
+    const { service, calls } = createService([{ key: "order.payment.failed", state: "firing" }]);
+
+    const result = await service.listConcernEvents({
+      applicationId: "application-1",
+      keyword: "payment",
+      key: "order.payment.failed",
+      state: "firing",
+      startTime: "2026-12-26T00:00:00.000Z",
+      endTime: "2026-12-26T01:00:00.000Z",
+      env: "prod",
+      instanceId: "host-1",
+      sortField: "severity",
+      sortOrder: "asc",
+      page: 1,
+      pageSize: 5,
+    });
+
+    assert.deepEqual(result.records, [{ key: "order.payment.failed", state: "firing" }]);
+    assert.deepEqual(result.pagination, { page: 1, pageSize: 5, countOfCurrentPage: 1, countOfTotal: 1 });
+    assert.ok(calls[0].query.includes("FROM backend_monitor_concern_events"));
+    assert.ok(calls[0].query.includes("key ILIKE {keyword:String} OR message ILIKE {keyword:String}"));
+    assert.ok(!calls[0].query.includes("status_code"));
+    assert.ok(calls[1].query.includes("ORDER BY severity ASC"));
+    assert.ok(calls[1].query.includes("data"));
+    assert.deepEqual(calls[1].query_params, {
+      applicationId: "application-1",
+      hasKeyword: 1,
+      keyword: "%payment%",
+      hasStartTime: 1,
+      startTime: "2026-12-26 00:00:00.000",
+      hasEndTime: 1,
+      endTime: "2026-12-26 01:00:00.000",
+      hasEnv: 1,
+      env: "prod",
+      hasInstanceId: 1,
+      instanceId: "host-1",
+      hasKey: 1,
+      key: "order.payment.failed",
+      hasState: 1,
+      state: "firing",
+      limit: 5,
+      offset: 5,
+    });
+  });
+
+  it("falls back to occurred_at for an unknown concern sort field", async () => {
+    const { service, calls } = createService([{ key: "order.payment.failed" }]);
+
+    await service.listConcernEvents({ applicationId: "application-1", sortField: "message" });
+
+    assert.ok(calls[1].query.includes("ORDER BY occurred_at DESC"));
+    assert.equal(calls[1].query_params.hasKey, 0);
+    assert.equal(calls[1].query_params.hasState, 0);
+  });
+
   it("aggregates windowed overview metrics with the shared filters", async () => {
     const calls: QueryCall[] = [];
     const responses = [
       [{ requestCount: "12", clientErrorCount: "2", serverErrorCount: "1", avgDurationMs: "45", p95DurationMs: "120" }],
       [{ errorEventCount: "3" }],
+      [{ concernEventCount: "4" }],
     ];
     const clickhouse = {
       query: async (call: QueryCall) => {
@@ -163,16 +220,20 @@ describe("BackendMonitorLogQueryService log queries", () => {
       clientErrorCount: 2,
       serverErrorCount: 1,
       errorEventCount: 3,
+      concernEventCount: 4,
       avgDurationMs: 45,
       p95DurationMs: 120,
     });
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
     assert.ok(calls[0].query.includes("FROM backend_monitor_request_logs"));
     assert.ok(calls[0].query.includes("quantile(0.95)(duration_ms)"));
     assert.ok(calls[0].query.includes("request_at >= toDateTime64({startTime:String}, 3, 'UTC')"));
     assert.ok(!calls[0].query.includes("hasKeyword"));
     assert.ok(calls[1].query.includes("FROM backend_monitor_error_logs"));
     assert.ok(calls[1].query.includes("occurred_at >= toDateTime64({startTime:String}, 3, 'UTC')"));
+    assert.ok(calls[2].query.includes("FROM backend_monitor_concern_events"));
+    assert.ok(calls[2].query.includes("occurred_at >= toDateTime64({startTime:String}, 3, 'UTC')"));
+    assert.ok(!calls[2].query.includes("status_code"));
     assert.deepEqual(calls[0].query_params, {
       applicationId: "application-1",
       hasStartTime: 1,
@@ -181,6 +242,17 @@ describe("BackendMonitorLogQueryService log queries", () => {
       endTime: "2026-12-26 01:00:00.000",
       hasStatusCode: 0,
       statusCode: 0,
+      hasEnv: 1,
+      env: "prod",
+      hasInstanceId: 1,
+      instanceId: "host-1",
+    });
+    assert.deepEqual(calls[2].query_params, {
+      applicationId: "application-1",
+      hasStartTime: 1,
+      startTime: "2026-12-26 00:00:00.000",
+      hasEndTime: 1,
+      endTime: "2026-12-26 01:00:00.000",
       hasEnv: 1,
       env: "prod",
       hasInstanceId: 1,
