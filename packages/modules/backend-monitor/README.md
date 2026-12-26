@@ -13,16 +13,15 @@ Backend application monitoring ingestion and log queries.
   family fact) and the collector self-observability counters `droppedEvents` /
   `failedBatches`; error events carry an optional `cause` (serialized
   `Error.cause` chain). See ADR-097.
-  Optional `concerns[]` (ADR-101): business concern events (`key`, `state`
-  firing/resolved, `severity`, `message`, shallow `data` ≤ 8192 JSON bytes)
-  reported by `@devbie/backend-monitor-sdk` `reportConcern` / `resolveConcern`.
-  At least one of `requests` / `errors` / `concerns` must be non-empty. The
-  batch is accepted for all three; concerns are forwarded in order to the
-  optional host port `BACKEND_MONITOR_CONCERN_SINK`
-  (`ports/concern-sink.ts` — `handle(event, context)` with applicationId /
-  installationId / env / instanceId / appVersion). An unbound port accepts and
-  ignores concerns; a failing event is logged and skipped without affecting the
-  rest of the batch. The module stores no concern rows itself.
+  Optional `concerns[]` (ADR-101, ADR-102): business concern events (`key`,
+  `state` firing/resolved, `severity`, `message`, shallow `data` ≤ 8192 JSON
+  bytes) reported by `@devbie/backend-monitor-sdk` `reportConcern` /
+  `resolveConcern`. At least one of `requests` / `errors` / `concerns` must be
+  non-empty. The batch is accepted for all three; concerns are stored in
+  ClickHouse `backend_monitor_concern_events` like requests and errors (with
+  `event_index` preserving batch order and server `occurred_at`). Ingest only
+  stores the events — catalog rows and alert lifecycles are projected by host
+  consumers from the table.
 - `GET /backend-monitor/request-logs` / `error-logs` — paginated, application-scoped
   log queries for the monitoring UI; optional `startTime` / `endTime` (ISO 8601,
   inclusive), `statusCode`, `env`, `instanceId` filters (ADR-099).
@@ -73,4 +72,7 @@ alias.
   creates `backend_monitor_request_logs` / `backend_monitor_error_logs` with
   `installation_id UUID` after `application_id`; `application_id` stays the
   leading partition/sort dimension. `V20261226000000` adds the error `cause`
-  column (ADR-097).
+  column (ADR-097). `V20261227000000` adds `backend_monitor_concern_events`
+  (ADR-102): one row per concern event, ordered by
+  `(ingested_at, installation_id, event_index, key)` for cursor polling and
+  kept for 90 days.

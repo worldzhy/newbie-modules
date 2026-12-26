@@ -3,12 +3,8 @@ import { describe, it } from "node:test";
 import { BadRequestException, PayloadTooLargeException } from "@nestjs/common";
 
 import { BackendMonitorService } from "./backend-monitor.service";
-import type { BackendMonitorConcernEventDto } from "../backend-monitor.dto";
-import type { BackendMonitorConcernContext } from "../ports/concern-sink";
 
-function concernService(sink?: {
-  handle: (event: BackendMonitorConcernEventDto, context: BackendMonitorConcernContext) => Promise<void> | void;
-}) {
+function createService() {
   const inserted: Array<{ table: string; values: Array<Record<string, unknown>> }> = [];
   const clickhouse = {
     insert: async (call: { table: string; values: Array<Record<string, unknown>> }) => {
@@ -19,7 +15,7 @@ function concernService(sink?: {
     resolveForIngest: () => ({ installationId: "installation-1", applicationId: "application-1" }),
     touchOnIngest: async () => undefined,
   };
-  const service = new BackendMonitorService(clickhouse as never, resolver as never, sink as never);
+  const service = new BackendMonitorService(clickhouse as never, resolver as never);
   return { service, inserted };
 }
 
@@ -75,31 +71,52 @@ describe("BackendMonitorService ingest", () => {
     assert.equal(inserted[0].values[0].cause, "Error: inner");
   });
 
-  it("accepts a concern-only batch and ignores it when no sink is bound", async () => {
-    const { service, inserted } = concernService();
-
-    await service.ingest({ id: "installation-1" } as never, {
-      concerns: [{ key: "order.payment.failed", state: "firing", severity: "medium" }],
-    });
-
-    assert.equal(inserted.length, 0);
-  });
-
-  it("forwards concerns in order with the batch context, isolates failures, and keeps ClickHouse rows", async () => {
-    const seen: Array<{ key: string; context: BackendMonitorConcernContext }> = [];
-    const { service, inserted } = concernService({
-      handle: async (event, context) => {
-        seen.push({ key: event.key, context });
-        if (event.key === "order.a.failed") {
-          throw new Error("catalog down");
-        }
-      },
-    });
+  it("stores concern events in backend_monitor_concern_events with batch context and order", async () => {
+    const { service, inserted } = createService();
 
     await service.ingest({ id: "installation-1" } as never, {
       env: "prod",
       instanceId: "host-1",
       appVersion: "1.2.3",
+      concerns: [
+        {
+          key: "order.payment.failed",
+          state: "firing",
+          severity: "high",
+          message: "gateway timeout",
+          data: { orderId: "o-1" },
+        },
+        { key: "order.payment.failed", state: "resolved" },
+      ],
+    });
+
+    assert.equal(inserted.length, 1);
+    assert.equal(inserted[0].table, "backend_monitor_concern_events");
+    const [firing, resolved] = inserted[0].values;
+    assert.equal(firing.application_id, "application-1");
+    assert.equal(firing.installation_id, "installation-1");
+    assert.equal(firing.key, "order.payment.failed");
+    assert.equal(firing.state, "firing");
+    assert.equal(firing.severity, "high");
+    assert.equal(firing.message, "gateway timeout");
+    assert.equal(firing.data, JSON.stringify({ orderId: "o-1" }));
+    assert.equal(firing.env, "prod");
+    assert.equal(firing.instance_id, "host-1");
+    assert.equal(firing.app_version, "1.2.3");
+    assert.equal(firing.event_index, 0);
+    assert.equal(typeof firing.occurred_at, "string");
+
+    assert.equal(resolved.state, "resolved");
+    assert.equal(resolved.severity, "");
+    assert.equal(resolved.message, "");
+    assert.equal(resolved.data, "");
+    assert.equal(resolved.event_index, 1);
+  });
+
+  it("stores requests and concerns in their own tables in one batch", async () => {
+    const { service, inserted } = createService();
+
+    await service.ingest({ id: "installation-1" } as never, {
       requests: [
         {
           requestId: "req-1",
@@ -111,29 +128,18 @@ describe("BackendMonitorService ingest", () => {
           responseAt: new Date().toISOString(),
         },
       ],
-      concerns: [
-        { key: "order.a.failed", state: "firing", severity: "high" },
-        { key: "order.b.failed", state: "resolved" },
-      ],
+      concerns: [{ key: "order.b.failed", state: "firing" }],
     });
 
-    assert.equal(inserted.length, 1);
-    assert.equal(inserted[0].table, "backend_monitor_request_logs");
     assert.deepEqual(
-      seen.map((entry) => entry.key),
-      ["order.a.failed", "order.b.failed"],
+      inserted.map((call) => call.table),
+      ["backend_monitor_request_logs", "backend_monitor_concern_events"],
     );
-    assert.deepEqual(seen[0].context, {
-      applicationId: "application-1",
-      installationId: "installation-1",
-      env: "prod",
-      instanceId: "host-1",
-      appVersion: "1.2.3",
-    });
+    assert.equal(inserted[1].values[0].state, "firing");
   });
 
   it("rejects an empty batch across requests, errors and concerns", async () => {
-    const { service } = concernService();
+    const { service } = createService();
     await assert.rejects(
       service.ingest({ id: "installation-1" } as never, {}),
       (error: unknown) => error instanceof BadRequestException && error.message.includes("concerns"),
@@ -141,7 +147,7 @@ describe("BackendMonitorService ingest", () => {
   });
 
   it("rejects a concerns array beyond the batch limit", async () => {
-    const { service } = concernService();
+    const { service } = createService();
     const concerns = Array.from({ length: 501 }, (_, index) => ({ key: `a.${index}` }));
     await assert.rejects(service.ingest({ id: "installation-1" } as never, { concerns }), PayloadTooLargeException);
   });

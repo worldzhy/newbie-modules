@@ -224,8 +224,9 @@ class IsConcernDataConstraint implements ValidatorConstraintInterface {
 
 /**
  * One business concern event reported by the SDK (`reportConcern` /
- * `resolveConcern`, ADR-101). The module stores no concern rows itself; the
- * event is handed to the optional host concern sink after validation.
+ * `resolveConcern`, ADR-101/102). The module stores the event in ClickHouse
+ * `backend_monitor_concern_events`; host consumers project catalog rows and
+ * alert lifecycles from the table.
  */
 export class BackendMonitorConcernEventDto {
   @ApiProperty({

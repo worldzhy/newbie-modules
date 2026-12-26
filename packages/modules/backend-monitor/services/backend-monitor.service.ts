@@ -1,7 +1,6 @@
-import { BadRequestException, Inject, Injectable, Logger, Optional, PayloadTooLargeException } from "@nestjs/common";
+import { BadRequestException, Injectable, PayloadTooLargeException } from "@nestjs/common";
 import { Installation } from "@generated/prisma/client";
 import { ClickHouseService, toClickHouseDateTime } from "@devbie/newbie-clickhouse";
-import { getErrorMessage } from "@devbie/newbie/utilities/error-message.util";
 import { computeErrorFingerprint } from "../error-fingerprint.util";
 import {
   BackendMonitorConcernEventDto,
@@ -10,11 +9,6 @@ import {
   CreateBackendMonitorIngestDto,
   INGEST_BATCH_LIMIT,
 } from "../backend-monitor.dto";
-import {
-  BackendMonitorConcernContext,
-  BackendMonitorConcernSink,
-  backendMonitorConcernSinkToken,
-} from "../ports/concern-sink";
 import { BackendMonitorIngestIdentityResolver } from "./backend-monitor-ingest-identity.resolver";
 
 /** Accepted client-clock skew into the past. */
@@ -72,19 +66,28 @@ interface ErrorLogWriteRow {
   occurred_at: string;
 }
 
-/** Ingests batches of backend request/error events into ClickHouse and forwards concerns. */
+/** Row inserted into backend_monitor_concern_events. */
+interface ConcernLogWriteRow {
+  application_id: string;
+  installation_id: string;
+  key: string;
+  state: string;
+  severity: string;
+  message: string;
+  data: string;
+  env: string;
+  instance_id: string;
+  app_version: string;
+  event_index: number;
+  occurred_at: string;
+}
+
+/** Stores batches of backend request, error and concern events in ClickHouse. */
 @Injectable()
 export class BackendMonitorService {
-  private readonly logger = new Logger(BackendMonitorService.name);
-
   constructor(
     private readonly clickhouse: ClickHouseService,
     private readonly ingestIdentity: BackendMonitorIngestIdentityResolver,
-    // Optional so hosts without a concern consumer still accept the events;
-    // the host binds this port from its application layer when it has one.
-    @Optional()
-    @Inject(backendMonitorConcernSinkToken)
-    private readonly concernSink?: BackendMonitorConcernSink,
   ) {}
 
   /**
@@ -148,27 +151,40 @@ export class BackendMonitorService {
       });
     }
 
-    // Concerns are forwarded in order to the host port after validation. One
-    // failing concern is logged and skipped so the rest of the batch still
-    // reaches the producer-visible rows above (ADR-101).
-    if (concerns.length > 0 && this.concernSink) {
-      await this.forwardConcerns(concerns, context);
+    // Concerns are stored like requests and errors: ingest only validates and
+    // persists the events, consumers project catalog rows and alert lifecycles
+    // from the table (newbie-modules ADR-102).
+    if (concerns.length > 0) {
+      const receivedAt = new Date();
+      await this.clickhouse.insert({
+        table: "backend_monitor_concern_events",
+        values: concerns.map((event, index) => this.toConcernRow(event, context, index, receivedAt)),
+        format: "JSONEachRow",
+      });
     }
   }
 
-  private async forwardConcerns(
-    concerns: BackendMonitorConcernEventDto[],
-    context: BackendMonitorConcernContext,
-  ): Promise<void> {
-    const sink = this.concernSink;
-    if (!sink) return;
-    for (const event of concerns) {
-      try {
-        await sink.handle(event, context);
-      } catch (error) {
-        this.logger.warn(`Concern sink failed for key "${event.key}": ${getErrorMessage(error)}`);
-      }
-    }
+  /** Builds the stored concern event row; `event_index` preserves batch order. */
+  private toConcernRow(
+    event: BackendMonitorConcernEventDto,
+    context: IngestRowContext,
+    eventIndex: number,
+    receivedAt: Date,
+  ): ConcernLogWriteRow {
+    return {
+      application_id: context.applicationId,
+      installation_id: context.installationId,
+      key: event.key,
+      state: event.state ?? "firing",
+      severity: event.severity ?? "",
+      message: event.message ?? "",
+      data: event.data ? JSON.stringify(event.data) : "",
+      env: context.env,
+      instance_id: context.instanceId,
+      app_version: context.appVersion,
+      event_index: eventIndex,
+      occurred_at: toClickHouseDateTime(receivedAt),
+    };
   }
 
   /**
