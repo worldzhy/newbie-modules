@@ -32,6 +32,7 @@ Platform notification center. Business modules declare notifications in code, th
 - `GET /notification-settings`, `PUT /notification-settings/:key`
 - `GET/POST /notification-delivery-rules`, `PUT/DELETE /notification-delivery-rules/:id`, `PUT /notification-delivery-rules/order`, `POST /notification-delivery-rules/simulate` (manual mode accepts `routingLabels`; replay mode reads the record's stored `routingLabels`)
 - `GET/PUT /notification-center-setting`, `POST /notification-center-setting/test-push`
+- `GET /notification-center/push-failures` — bounded (at most 200) list of unresolved per-recipient push failures
 
 ## Audit
 

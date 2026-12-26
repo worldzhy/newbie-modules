@@ -189,14 +189,25 @@ export class NotificationDeliveryRuleService implements OnApplicationBootstrap {
    * "nothing is ever pushed", which is expressed explicitly by disabling the
    * remaining rule (or adding a catch-all suppress rule) instead of by an
    * empty configuration surface.
+   *
+   * The count and the delete run in one transaction holding a row lock on every
+   * rule (R116-03): two concurrent deletes of the last two rules would otherwise
+   * both read count = 2 and empty the table, which never re-seeds while the
+   * process is running (ADR-062 §7: an empty table only exists before the first
+   * seed).
    */
   async remove(id: string, actorId?: string): Promise<{ id: string }> {
-    const count = await this.prisma.notificationDeliveryRule.count();
-    if (count <= 1) {
-      throw new BadRequestException("At least one delivery rule must remain; disable it instead of deleting it.");
-    }
-    await this.getRuleOrThrow(id);
-    await this.prisma.notificationDeliveryRule.delete({ where: { id } });
+    await this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "module/notification-center"."NotificationDeliveryRule" FOR UPDATE`;
+      if (rows.length <= 1) {
+        throw new BadRequestException("At least one delivery rule must remain; disable it instead of deleting it.");
+      }
+      if (!rows.some((row) => row.id === id)) {
+        throw new NotFoundException(`Delivery rule not found: ${id}`);
+      }
+      await tx.notificationDeliveryRule.delete({ where: { id } });
+    });
     void this.auditLogService?.record(AuditEvent.NOTIFICATION_DELIVERY_RULE_DELETED, {
       actorType: actorId ? AuditActorType.USER : AuditActorType.SYSTEM,
       actorId: actorId ?? null,

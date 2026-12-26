@@ -144,6 +144,12 @@ export class AlertCenterService {
     if (!isAlertSeverity(input.severity)) {
       throw new BadRequestException(`Invalid alert severity: ${input.severity}`);
     }
+    // Labels cross into the notification domain as routing labels (ADR-101).
+    // A non-string value would slip past the host's `routing.` extraction and
+    // only fail `notify()` downstream, dropping the whole delivery (R116-02).
+    if (input.labels && Object.values(input.labels).some((value) => typeof value !== "string")) {
+      throw new BadRequestException("Alert labels must map keys to string values.");
+    }
     const now = new Date();
     const fingerprint = buildAlertFingerprint(input);
     const sourceState = await this.prisma.alertSource.findUnique({ where: { key: source.key } });

@@ -39,7 +39,8 @@ Opening or reopening computes `nextNotificationAt = max(notificationPausedUntil 
 
 ## Endpoints
 
-- `POST /alerts`, `POST /alerts/resolve` — require a `scopeId` the caller can write to (see `AlertScopeVisibilityPort`); a scope-less body is treated as platform-scoped.
+- `POST /alerts`, `POST /alerts/resolve` — require a `scopeId` the caller can write to (see `AlertScopeVisibilityPort`); a scope-less body is treated as platform-scoped. `labels` must map keys to string values.
+- `POST /alerts/:id/close` — close a firing alert without claiming recovery; the reason and actor go to the audit log and no recovery notification is sent. It carries no `scopeId`, so it is not guarded by `AlertScopeVisibilityPort` (a host with per-project isolation must add that guard).
 - `GET /alerts`, `GET /alerts/:id`
 - `GET /alert-sources`, `PUT /alert-sources/:key`
 

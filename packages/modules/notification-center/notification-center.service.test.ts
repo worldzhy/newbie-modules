@@ -471,7 +471,14 @@ function newRuleStore(
         return rows.splice(index, 1)[0];
       },
     },
-    $transaction: async (operations: Promise<unknown>[]) => Promise.all(operations),
+    $transaction: async (operation: unknown) => {
+      if (typeof operation === "function") {
+        return (operation as (tx: unknown) => Promise<unknown>)(prisma);
+      }
+      return Promise.all(operation as Promise<unknown>[]);
+    },
+    // Mirrors the `SELECT ... FOR UPDATE` lock the delete path takes on every rule row.
+    $queryRaw: async () => rows.map((row) => ({ id: row.id })),
   };
   return {
     service: new NotificationDeliveryRuleService(prisma as never, recordingAudit(events) as never),
@@ -529,6 +536,34 @@ test("create rejects a condition the matcher cannot understand", async () => {
 test("the last remaining rule cannot be deleted", async () => {
   const { service } = newRuleStore([{ condition: { severityAtLeast: "high" }, action: "deliver" }]);
   await assert.rejects(service.remove("r1"), BadRequestException);
+});
+
+test("remove locks the rules in one transaction and refuses deleting the last one", async () => {
+  const { service, rows } = newRuleStore([
+    { condition: {}, action: "deliver" },
+    { condition: {}, action: "deliver" },
+  ]);
+
+  await service.remove("r1");
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ["r2"],
+  );
+  // The second delete sees a one-row table under the lock and is refused, so
+  // the table can never become empty while the process is running (R116-03).
+  await assert.rejects(service.remove("r2"), BadRequestException);
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ["r2"],
+  );
+});
+
+test("remove reports an unknown rule id as not found when other rules exist", async () => {
+  const { service } = newRuleStore([
+    { condition: {}, action: "deliver" },
+    { condition: {}, action: "deliver" },
+  ]);
+  await assert.rejects(service.remove("missing"), NotFoundException);
 });
 
 test("reorder rewrites priorities from the submitted order", async () => {

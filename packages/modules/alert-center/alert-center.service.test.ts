@@ -162,6 +162,20 @@ test("raise rejects a severity outside the fixed vocabulary", async () => {
   );
 });
 
+test("raise rejects labels whose values are not strings", async () => {
+  const { service, events } = newHarness();
+  await assert.rejects(
+    service.raise({
+      source: "url-check",
+      alertKey: "a",
+      severity: "high",
+      labels: { "routing.count": 5 as never },
+    }),
+    BadRequestException,
+  );
+  assert.equal(events.length, 0);
+});
+
 test("a repeated raise advances occurrences without notifying or resetting the rhythm", async () => {
   const { service, alerts, events } = newHarness();
   const first = await service.raise({ source: "url-check", alertKey: "site-1", severity: "high" });
