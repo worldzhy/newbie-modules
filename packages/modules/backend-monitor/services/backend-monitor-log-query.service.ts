@@ -84,7 +84,7 @@ const OVERVIEW_ERROR_QUERY: LogQuerySpec = {
 
 const CONCERN_EVENT_QUERY: LogQuerySpec = {
   table: "backend_monitor_concern_events",
-  selectColumns: `application_id, key, state, severity, message, data,
+  selectColumns: `application_id, installation_id, key, state, severity, message, data,
     env, instance_id, app_version, event_index, occurred_at, ingested_at`,
   keywordPredicate: "key ILIKE {keyword:String} OR message ILIKE {keyword:String}",
   timeColumn: "occurred_at",
@@ -173,6 +173,7 @@ export interface ErrorLogRow {
 /** One row of backend_monitor_concern_events returned by the list API. */
 export interface ConcernEventRow {
   application_id: string;
+  installation_id: string;
   key: string;
   state: string;
   severity: string;

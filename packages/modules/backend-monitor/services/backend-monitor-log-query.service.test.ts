@@ -161,6 +161,7 @@ describe("BackendMonitorLogQueryService log queries", () => {
     assert.ok(!calls[0].query.includes("status_code"));
     assert.ok(calls[1].query.includes("ORDER BY severity ASC"));
     assert.ok(calls[1].query.includes("data"));
+    assert.ok(calls[1].query.includes("installation_id"));
     assert.deepEqual(calls[1].query_params, {
       applicationId: "application-1",
       hasKeyword: 1,

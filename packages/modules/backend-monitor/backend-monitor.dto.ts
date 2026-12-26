@@ -695,6 +695,8 @@ export class ListBackendMonitorErrorLogsResponseDto extends CommonListResponseDt
 export class BackendMonitorConcernEventResponseDto {
   @ApiProperty()
   application_id!: string;
+  @ApiProperty()
+  installation_id!: string;
   @ApiProperty({ description: "Concern key, convention <domain>.<event>" })
   key!: string;
   @ApiProperty({ description: "Lifecycle state: firing | resolved" })
