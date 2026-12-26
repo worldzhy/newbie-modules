@@ -197,6 +197,14 @@ export interface BackendMonitorOverview {
   p95DurationMs: number;
 }
 
+/** One hourly bucket of the concern event trend. */
+export interface ConcernTrendBucket {
+  bucket: string;
+  firingCount: number;
+  resolvedCount: number;
+  totalCount: number;
+}
+
 /** Paginated log list payload matching the framework list response envelope. */
 export type BackendMonitorLogPage<T> = Pick<CommonListResponseDto<T>, "records" | "pagination">;
 
@@ -220,6 +228,44 @@ export class BackendMonitorLogQueryService {
     query: ListBackendMonitorConcernEventsRequestDto,
   ): Promise<BackendMonitorLogPage<ConcernEventRow>> {
     return this.queryLogs<ConcernEventRow>(query, CONCERN_EVENT_QUERY);
+  }
+
+  /**
+   * Hourly concern event trend. When the caller omits the window it defaults
+   * to the last 24 hours so the chart never scans the whole retention.
+   */
+  async getConcernTrend(query: BackendMonitorOverviewRequestDto): Promise<{ buckets: ConcernTrendBucket[] }> {
+    const end = query.endTime ? new Date(query.endTime) : new Date();
+    const start = query.startTime ? new Date(query.startTime) : new Date(end.getTime() - 24 * 60 * 60 * 1000);
+    const filter = this.buildFilter(
+      { ...query, startTime: start.toISOString(), endTime: end.toISOString() },
+      OVERVIEW_CONCERN_QUERY,
+    );
+    const result = await this.clickhouse.query({
+      query: `
+        SELECT
+          formatDateTime(toStartOfHour(occurred_at), '%Y-%m-%d %H:00:00') AS bucket,
+          countIf(state = 'firing') AS firingCount,
+          countIf(state = 'resolved') AS resolvedCount,
+          count() AS totalCount
+        FROM ${OVERVIEW_CONCERN_QUERY.table}
+        ${filter.where}
+        GROUP BY bucket
+        ORDER BY bucket ASC
+        LIMIT 720
+      `,
+      query_params: filter.params,
+      format: "JSONEachRow",
+    });
+    const rows = (await result.json()) as Array<Record<string, unknown>>;
+    return {
+      buckets: rows.map((row) => ({
+        bucket: String(row.bucket ?? ""),
+        firingCount: toNumber(row.firingCount),
+        resolvedCount: toNumber(row.resolvedCount),
+        totalCount: toNumber(row.totalCount),
+      })),
+    };
   }
 
   /** Queries windowed overview aggregates from the request and error tables. */

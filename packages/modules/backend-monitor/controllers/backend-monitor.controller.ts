@@ -6,6 +6,7 @@ import { Installation, PermissionAction } from "@generated/prisma/client";
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
 import { InstallationAuth } from "@modules/security/authentication/installation/installation.decorator";
 import {
+  BackendMonitorConcernTrendResponseDto,
   BackendMonitorOverviewRequestDto,
   BackendMonitorOverviewResponseDto,
   CreateBackendMonitorIngestDto,
@@ -98,5 +99,17 @@ export class BackendMonitorController {
   @RequirePermission(PermissionAction.List, "BackendMonitorLog")
   async listConcernEvents(@Query() query: ListBackendMonitorConcernEventsRequestDto) {
     return await this.logQuery.listConcernEvents(query);
+  }
+
+  /**
+   * Hourly concern event trend for one application (newbie-modules ADR-102).
+   * Defaults to the last 24 hours when the window is omitted.
+   */
+  @ApiOperation({ summary: "Get hourly backend concern event trend for an application" })
+  @ApiResponse({ status: 200, type: BackendMonitorConcernTrendResponseDto })
+  @Get("concern-trend")
+  @RequirePermission(PermissionAction.List, "BackendMonitorLog")
+  async getConcernTrend(@Query() query: BackendMonitorOverviewRequestDto) {
+    return await this.logQuery.getConcernTrend(query);
   }
 }

@@ -28,6 +28,9 @@ Backend application monitoring ingestion and log queries.
 - `GET /backend-monitor/concern-events` — paginated concern event rows from
   `backend_monitor_concern_events` (ADR-102); optional `keyword` (key/message),
   exact `key`, `state`, `startTime` / `endTime`, `env`, `instanceId` filters.
+- `GET /backend-monitor/concern-trend` — hourly concern event buckets
+  (`bucket`, `firingCount`, `resolvedCount`, `totalCount`) sharing the overview
+  window / `env` / `instanceId` filters; defaults to the last 24 hours (ADR-102).
 - `GET /backend-monitor/overview` — windowed aggregates sharing the same optional
   window / `env` / `instanceId` filters: `requestCount`, `clientErrorCount`,
   `serverErrorCount`, `errorEventCount`, `concernEventCount`, `avgDurationMs`,

@@ -192,6 +192,65 @@ describe("BackendMonitorLogQueryService log queries", () => {
     assert.equal(calls[1].query_params.hasState, 0);
   });
 
+  it("aggregates hourly concern trend buckets with explicit bounds", async () => {
+    const calls: QueryCall[] = [];
+    const clickhouse = {
+      query: async (call: QueryCall) => {
+        calls.push(call);
+        return {
+          json: async () => [{ bucket: "2026-12-26 00:00:00", firingCount: "2", resolvedCount: "1", totalCount: "3" }],
+        };
+      },
+    };
+    const service = new BackendMonitorLogQueryService(clickhouse as never);
+
+    const result = await service.getConcernTrend({
+      applicationId: "application-1",
+      startTime: "2026-12-26T00:00:00.000Z",
+      endTime: "2026-12-26T01:00:00.000Z",
+      env: "prod",
+      instanceId: "host-1",
+    });
+
+    assert.deepEqual(result, {
+      buckets: [{ bucket: "2026-12-26 00:00:00", firingCount: 2, resolvedCount: 1, totalCount: 3 }],
+    });
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].query.includes("FROM backend_monitor_concern_events"));
+    assert.ok(calls[0].query.includes("countIf(state = 'firing')"));
+    assert.ok(calls[0].query.includes("GROUP BY bucket"));
+    assert.deepEqual(calls[0].query_params, {
+      applicationId: "application-1",
+      hasStartTime: 1,
+      startTime: "2026-12-26 00:00:00.000",
+      hasEndTime: 1,
+      endTime: "2026-12-26 01:00:00.000",
+      hasEnv: 1,
+      env: "prod",
+      hasInstanceId: 1,
+      instanceId: "host-1",
+    });
+  });
+
+  it("defaults the concern trend window to the last 24 hours", async () => {
+    const calls: QueryCall[] = [];
+    const clickhouse = {
+      query: async (call: QueryCall) => {
+        calls.push(call);
+        return { json: async () => [] };
+      },
+    };
+    const service = new BackendMonitorLogQueryService(clickhouse as never);
+
+    await service.getConcernTrend({ applicationId: "application-1" });
+
+    assert.equal(calls[0].query_params.hasStartTime, 1);
+    assert.equal(calls[0].query_params.hasEndTime, 1);
+    const start = new Date(String(calls[0].query_params.startTime).replace(" ", "T") + "Z").getTime();
+    const end = new Date(String(calls[0].query_params.endTime).replace(" ", "T") + "Z").getTime();
+    assert.equal(end - start, 24 * 60 * 60 * 1000);
+  });
+
   it("aggregates windowed overview metrics with the shared filters", async () => {
     const calls: QueryCall[] = [];
     const responses = [

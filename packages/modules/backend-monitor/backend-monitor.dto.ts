@@ -589,6 +589,24 @@ export class BackendMonitorOverviewResponseDto {
   p95DurationMs!: number;
 }
 
+/** One hourly bucket of backend concern events (ADR-102). */
+export class BackendMonitorConcernTrendBucketDto {
+  @ApiProperty({ description: "Hour bucket start (UTC, YYYY-MM-DD HH:00:00)" })
+  bucket!: string;
+  @ApiProperty({ description: "Firing events in the bucket" })
+  firingCount!: number;
+  @ApiProperty({ description: "Resolved events in the bucket" })
+  resolvedCount!: number;
+  @ApiProperty({ description: "Total concern events in the bucket" })
+  totalCount!: number;
+}
+
+/** Hourly concern event trend returned by GET /backend-monitor/concern-trend. */
+export class BackendMonitorConcernTrendResponseDto {
+  @ApiProperty({ type: BackendMonitorConcernTrendBucketDto, isArray: true })
+  buckets!: BackendMonitorConcernTrendBucketDto[];
+}
+
 /** One row of backend_monitor_request_logs (ClickHouse snake_case shape). */
 export class BackendMonitorRequestLogResponseDto {
   @ApiProperty()
