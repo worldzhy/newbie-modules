@@ -2,6 +2,7 @@
 
 状态：已采纳
 日期：2026-12-27
+更新：2026-12-27 — 已落地（newbie-modules `0b12fb17` / `a0286107` / `d7179881` / `dc468c7f`，nightwatch-backend `6a690016` / `28fd7c70` / `ee09b84a` / `87402046` / `ec244bf2` / `ed8b6d88` / `2926315a`，nightwatch-frontend `45f043c3` / `604e7395` / `5ea1854c` / `93a492f8`）
 Supersedes: ADR-101 的 D2（关注点不写 ClickHouse、经端口同步转发）与 D4 的同步端口适配器部分
 归属注记：本决策治理 `packages/modules/backend-monitor` 的 ingest 存储契约（新增 `backend_monitor_concern_events` 表、移除 `BACKEND_MONITOR_CONCERN_SINK` 端口），以及 nightwatch-backend 宿主层的关注点事件消费者（定时 job 轮询、目录投影、告警 raise/resolve）。SDK 接口（ADR-101 D1）、告警与通知路由标签契约（ADR-101 D3）、群订阅与前端界面（ADR-101 D4 其余部分）不变。
 
@@ -104,3 +105,9 @@ Supersedes: ADR-101 的 D2（关注点不写 ClickHouse、经端口同步转发�
 2. 消费者需要维护游标与水位，新增一套幂等/顺序约束；
 3. 原始事件 90 天 TTL，长期目录事实（`firstSeenAt` 等）依赖 `CustomConcern` 投影保留；
 4. 关注点 `occurrences` 仍按每条 firing 事件调用一次 `raise` 累加，与旧行为一致。
+
+## 落地补充（2026-12-27）
+
+- **查询与消费面**：模块新增 `GET /backend-monitor/concern-events`（分页 + keyword/key/state/time/env/instance 过滤，返回 `installation_id`）与 `GET /backend-monitor/concern-trend`（按小时分桶，缺省最近 24h）；`GET /backend-monitor/overview` 增加 `concernEventCount`；宿主 copilot overview、`concern_event_trend`/`top_concerns` 模板、项目 panorama 与 analysis 白名单/提示词同步接入 concern 表；前端 BM 页新增 Concerns tab（含趋势图）与 overview 卡片，Alert Center 设置页展示最新事件摘要（`lastState`/`lastSeverity`/`lastMessage`）。
+- **运维与重放**：消费进度由 `application."BackendMonitorConcernCursor"`（单行 `id='default'`）与 `CustomConcern` 的 `lastEventAt/lastEventInstallationId/lastEventIndex` 水位共同决定。需要重放某关注点时，清空该行水位（或删除游标行从头扫描，表内保留 90 天原始事件）；消费者延迟通过 Job Scheduler 的 `backend.consume-concerns` run 记录观察，失败走既有 `job.run-failed` 告警。
+- **已知边界**：旧 ADR-101 端口期只留下目录/告警、没有 ClickHouse 事件行，无法回填历史；90 天 TTL 之后明细不可查，长期事实以 `CustomConcern` 投影为准。
