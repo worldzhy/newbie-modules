@@ -3,6 +3,7 @@
 状态：已采纳
 日期：2026-12-26
 更新：2026-12-26 — 已按 D1–D3 落地（devbie `5ea510c4` + `3bbf8572`，newbie-modules `86ef81d2`，nightwatch-backend `efcc9274` + `af3f2ac1` + `0f4cd8ae`，nightwatch-frontend `b816ff1d`）
+更新：2026-12-27 — D3 导出函数与 reporter 方法由 `observeBackendMonitorException` / `observeException` 更名为 `reportException`（去冗余包名中缀、动词对齐 `reportConcern`；`@devbie/backend-monitor-sdk` 1.7.0 + `@devbie/newbie` 1.26.0）
 归属注记：本决策治理 registry 模块 `packages/modules/backend-monitor` 的查询契约（DTO / 查询服务）与采集端 `@devbie/backend-monitor-sdk` / `@devbie/newbie` 的采集语义；真源与 ADR-097 同址（模块契约在 newbie-modules，SDK 客户端实现在 devbie）。不另立 ADR。
 
 ## 背景
@@ -39,8 +40,8 @@ Express 中间件在响应 `finish` 时：`routeTemplate(request)` 非空则照�
 
 ### D3 守卫阶段异常观测钩子（SDK + newbie 框架）
 
-- SDK 导出 `observeBackendMonitorException(error, statusCode = 500)`：指向当前活跃的 reporter（`start()` 登记、`stop()` 解除），按 AsyncLocalStorage 请求上下文生成错误事件（`requestId` 可空、`statusCode` 取传入值），复用既有错误事件协议，无新线字段；无活跃 reporter 时无副作用。
-- 去重：reporter 维护 `WeakSet<object>` 记录已捕获异常对象；Nest 拦截器上报前先 `markExceptionCaptured(exception)`，`observeException` 遇到已捕获对象直接返回，避免"控制器内异常被拦截器与过滤器各报一次"。
+- SDK 导出 `reportException(error, statusCode = 500)`：指向当前活跃的 reporter（`start()` 登记、`stop()` 解除），按 AsyncLocalStorage 请求上下文生成错误事件（`requestId` 可空、`statusCode` 取传入值），复用既有错误事件协议，无新线字段；无活跃 reporter 时无副作用。
+- 去重：reporter 维护 `WeakSet<object>` 记录已捕获异常对象；Nest 拦截器上报前先 `markExceptionCaptured(exception)`，`reportException` 遇到已捕获对象直接返回，避免"控制器内异常被拦截器与过滤器各报一次"。
 - 接入点在 `@devbie/newbie` 的全局异常过滤器：`HttpExceptionFilter` 在 `httpStatus >= 500` 时调用观测钩子（4xx 不报，维持噪声边界），`AllExceptionFilter`（兜底未匹配异常）始终按 500 调用。过滤器仍自行写响应，观测在写响应前后都不改变响应内容与顺序；非 newbie 宿主可由自己的异常过滤器直接调用同一导出函数。
 
 ## 跨宿主 / 演进检验（registry 模块设计必填）
