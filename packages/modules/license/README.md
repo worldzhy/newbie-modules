@@ -10,8 +10,8 @@ here; consumers add those in their own application layer.
 - `key: license`, `layer: capability`
 - `wiring`: `license.module` / `LicenseModule`, `prisma/schema.prisma`, CLI namespace `license`
 - `requires.modules`: `["security", "audit"]` (no dependency on `account`; `ownerUserId` is a plain scalar)
-- `requires.env`: `LICENSE_KEY_ENCRYPTION_KEY` — base64-encoded 32-byte AES-256-GCM master key that encrypts stored signing private keys. No default: missing or malformed fails closed at signing/keygen time.
-- `requires.config`: `license.keyEncryptionKey` (references the env variable above)
+- `requires.env`: `LICENSE_SIGNING_KEY_ENCRYPTION_KEY` — base64-encoded 32-byte AES-256-GCM master key that encrypts stored signing private keys. No default: missing or malformed fails closed at signing/keygen time.
+- `requires.config`: `license.signingKeyEncryptionKey` (references the env variable above)
 
 ## Data model (`@@schema("module/license")`)
 
@@ -95,7 +95,7 @@ newbie license product create --product <productKey> --name <displayName> [--for
 newbie license keygen --product <productKey> [--rotate]
 ```
 
-Both read `<cwd>/.env` (`PRISMA_DATABASE_URL`, `LICENSE_KEY_ENCRYPTION_KEY`)
+Both read `<cwd>/.env` (`PRISMA_DATABASE_URL`, `LICENSE_SIGNING_KEY_ENCRYPTION_KEY`)
 and write through the host's generated Prisma client. `keygen` refuses to
 replace an active key unless `--rotate` is given; it prints the raw 32-byte
 public key (lowercase hex) and never prints the private key. The private key is

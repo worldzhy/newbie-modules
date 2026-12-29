@@ -3,7 +3,7 @@ import dotenv from "dotenv";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Prisma, PrismaClient } from "@generated/prisma/client";
 import {
-  LICENSE_KEY_ENCRYPTION_ENV,
+  LICENSE_SIGNING_KEY_ENCRYPTION_ENV,
   LICENSE_TOKEN_FORMATS,
   LicenseAuditEvent,
   type LicenseTokenFormatValue,
@@ -11,7 +11,7 @@ import {
 import {
   encryptLicenseSigningPrivateKey,
   generateLicenseSigningKeypair,
-  parseLicenseKeyEncryptionKey,
+  parseLicenseSigningKeyEncryptionKey,
 } from "../license-signing-key-cipher";
 import { isValidProductKey } from "../license-validators";
 
@@ -23,7 +23,7 @@ import { isValidProductKey } from "../license-validators";
  *   newbie license keygen --product <key> [--rotate]
  *
  * Both run in the host project directory, read `<cwd>/.env` for
- * PRISMA_DATABASE_URL and LICENSE_KEY_ENCRYPTION_KEY, and write through the
+ * PRISMA_DATABASE_URL and LICENSE_SIGNING_KEY_ENCRYPTION_KEY, and write through the
  * host's generated Prisma client. The private key is only ever stored encrypted;
  * the public key (raw 32 bytes, lowercase hex) is printed for delivery.
  */
@@ -143,7 +143,7 @@ async function runProductCreate(params: {
 async function runKeygen(params: { cwd: string; product: string; rotate: boolean }): Promise<void> {
   loadProjectEnv(params.cwd);
   const productKey = params.product.trim();
-  const masterKey = parseLicenseKeyEncryptionKey(process.env[LICENSE_KEY_ENCRYPTION_ENV]);
+  const masterKey = parseLicenseSigningKeyEncryptionKey(process.env[LICENSE_SIGNING_KEY_ENCRYPTION_ENV]);
   const prisma = createPrismaClient();
   try {
     const product = await prisma.licenseProduct.findUnique({ where: { productKey } });

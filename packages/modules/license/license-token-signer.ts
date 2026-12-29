@@ -2,8 +2,8 @@ import { BadRequestException, Injectable, ServiceUnavailableException } from "@n
 import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import type { License, LicenseProduct, LicenseDevice } from "@generated/prisma/client";
-import { LICENSE_KEY_ENCRYPTION_CONFIG_PATH } from "./license.constants";
-import { decryptLicenseSigningPrivateKey, parseLicenseKeyEncryptionKey } from "./license-signing-key-cipher";
+import { LICENSE_SIGNING_KEY_ENCRYPTION_CONFIG_PATH } from "./license.constants";
+import { decryptLicenseSigningPrivateKey, parseLicenseSigningKeyEncryptionKey } from "./license-signing-key-cipher";
 import { resolveLicenseTokenCodec, UnsupportedLicenseTokenFormatError } from "./license-token-codec";
 import { buildLicenseTokenClaims, type LicenseTokenClaims } from "./license-token-claims";
 import { licenseTokenClaimsProblems } from "./license-validators";
@@ -71,7 +71,9 @@ export class LicenseTokenSigner {
 
   private decryptPrivateKey(cipherText: string): Buffer {
     try {
-      const masterKey = parseLicenseKeyEncryptionKey(this.config.get<string>(LICENSE_KEY_ENCRYPTION_CONFIG_PATH));
+      const masterKey = parseLicenseSigningKeyEncryptionKey(
+        this.config.get<string>(LICENSE_SIGNING_KEY_ENCRYPTION_CONFIG_PATH),
+      );
       return decryptLicenseSigningPrivateKey(cipherText, masterKey);
     } catch (error) {
       throw new ServiceUnavailableException(

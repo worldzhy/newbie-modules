@@ -1,11 +1,11 @@
 import { createCipheriv, createDecipheriv, generateKeyPairSync, randomBytes } from "node:crypto";
-import { LICENSE_KEY_ENCRYPTION_ENV } from "./license.constants";
+import { LICENSE_SIGNING_KEY_ENCRYPTION_ENV } from "./license.constants";
 
 /**
  * Signing key material handling (ADR-103 D3).
  *
  * The signing private key is stored only as an AES-256-GCM envelope under the
- * module's single master key (`LICENSE_KEY_ENCRYPTION_KEY`, base64 of 32 raw
+ * module's single master key (`LICENSE_SIGNING_KEY_ENCRYPTION_KEY`, base64 of 32 raw
  * bytes). Envelope shape mirrors the host credential cipher: `v1:<iv>:<tag>:<ciphertext>`,
  * every part standard base64. Errors never quote key material.
  */
@@ -19,7 +19,10 @@ const ED25519_KEY_BYTES = 32;
 export class LicenseSigningKeyCipherError extends Error {}
 
 /** Parse the base64-encoded 32-byte master key; missing or wrong length fails closed. */
-export function parseLicenseKeyEncryptionKey(raw: string | undefined, envName = LICENSE_KEY_ENCRYPTION_ENV): Buffer {
+export function parseLicenseSigningKeyEncryptionKey(
+  raw: string | undefined,
+  envName = LICENSE_SIGNING_KEY_ENCRYPTION_ENV,
+): Buffer {
   const value = raw?.trim();
   if (!value) {
     throw new LicenseSigningKeyCipherError(
@@ -80,7 +83,7 @@ export function decryptLicenseSigningPrivateKey(cipherText: string, masterKey: B
     return Buffer.concat([decipher.update(Buffer.from(dataPart, "base64")), decipher.final()]);
   } catch {
     throw new LicenseSigningKeyCipherError(
-      `The stored license signing key cannot be decrypted with the current ${LICENSE_KEY_ENCRYPTION_ENV}.`,
+      `The stored license signing key cannot be decrypted with the current ${LICENSE_SIGNING_KEY_ENCRYPTION_ENV}.`,
     );
   }
 }

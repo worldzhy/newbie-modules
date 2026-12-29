@@ -265,7 +265,7 @@ function buildService(seed: Seed = {}, masterKey = MASTER_KEY_BASE64) {
     },
   } as unknown as AuditLogService;
   const configValues: Record<string, string | undefined> = {
-    "modules.license.keyEncryptionKey": masterKey,
+    "modules.license.signingKeyEncryptionKey": masterKey,
   };
   const config = { get: (key: string) => configValues[key] } as unknown as ConfigService;
   const tokenSigner = new LicenseTokenSigner(prisma as PrismaService, config);

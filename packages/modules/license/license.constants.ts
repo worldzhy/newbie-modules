@@ -11,10 +11,10 @@ export type LicenseTokenFormatValue = (typeof LICENSE_TOKEN_FORMATS)[number];
 export const DEFAULT_LICENSE_TOKEN_FORMAT: LicenseTokenFormatValue = LICENSE_TOKEN_FORMATS[0];
 
 /** Module configuration path generated from `requires.config` (ADR-033). */
-export const LICENSE_KEY_ENCRYPTION_CONFIG_PATH = "modules.license.keyEncryptionKey";
+export const LICENSE_SIGNING_KEY_ENCRYPTION_CONFIG_PATH = "modules.license.signingKeyEncryptionKey";
 
 /** Environment variable holding the base64-encoded 32-byte master key. */
-export const LICENSE_KEY_ENCRYPTION_ENV = "LICENSE_KEY_ENCRYPTION_KEY";
+export const LICENSE_SIGNING_KEY_ENCRYPTION_ENV = "LICENSE_SIGNING_KEY_ENCRYPTION_KEY";
 
 /** Product key shape: lowercase words separated by single hyphens. */
 export const LICENSE_PRODUCT_KEY_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;

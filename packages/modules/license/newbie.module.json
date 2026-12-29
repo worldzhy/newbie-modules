@@ -10,14 +10,14 @@
   "requires": {
     "modules": ["security", "audit"],
     "env": {
-      "LICENSE_KEY_ENCRYPTION_KEY": {
+      "LICENSE_SIGNING_KEY_ENCRYPTION_KEY": {
         "type": "string",
         "description": "Base64-encoded 32-byte AES-256-GCM master key that encrypts stored license signing private keys"
       }
     },
     "config": {
       "license": {
-        "keyEncryptionKey": "process.env.LICENSE_KEY_ENCRYPTION_KEY"
+        "signingKeyEncryptionKey": "process.env.LICENSE_SIGNING_KEY_ENCRYPTION_KEY"
       }
     }
   }

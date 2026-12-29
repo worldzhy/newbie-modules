@@ -6,22 +6,22 @@ import {
   encryptLicenseSigningPrivateKey,
   generateLicenseSigningKeypair,
   LicenseSigningKeyCipherError,
-  parseLicenseKeyEncryptionKey,
+  parseLicenseSigningKeyEncryptionKey,
 } from "./license-signing-key-cipher";
 
 const MASTER_KEY_BASE64 = Buffer.alloc(32, 5).toString("base64");
 const OTHER_MASTER_KEY_BASE64 = Buffer.alloc(32, 6).toString("base64");
 
 test("the master key must be present and decode to exactly 32 bytes", () => {
-  assert.throws(() => parseLicenseKeyEncryptionKey(undefined), LicenseSigningKeyCipherError);
-  assert.throws(() => parseLicenseKeyEncryptionKey(""), LicenseSigningKeyCipherError);
-  assert.throws(() => parseLicenseKeyEncryptionKey("not-base64-32-bytes"), LicenseSigningKeyCipherError);
+  assert.throws(() => parseLicenseSigningKeyEncryptionKey(undefined), LicenseSigningKeyCipherError);
+  assert.throws(() => parseLicenseSigningKeyEncryptionKey(""), LicenseSigningKeyCipherError);
+  assert.throws(() => parseLicenseSigningKeyEncryptionKey("not-base64-32-bytes"), LicenseSigningKeyCipherError);
   assert.throws(
-    () => parseLicenseKeyEncryptionKey(Buffer.alloc(16, 1).toString("base64")),
+    () => parseLicenseSigningKeyEncryptionKey(Buffer.alloc(16, 1).toString("base64")),
     LicenseSigningKeyCipherError,
   );
 
-  const key = parseLicenseKeyEncryptionKey(MASTER_KEY_BASE64);
+  const key = parseLicenseSigningKeyEncryptionKey(MASTER_KEY_BASE64);
   assert.equal(key.length, 32);
 });
 
@@ -35,7 +35,7 @@ test("a generated key pair exposes the raw 32-byte public key matching the priva
 });
 
 test("private key encryption round-trips under the same master key", () => {
-  const masterKey = parseLicenseKeyEncryptionKey(MASTER_KEY_BASE64);
+  const masterKey = parseLicenseSigningKeyEncryptionKey(MASTER_KEY_BASE64);
   const keypair = generateLicenseSigningKeypair();
   const cipherText = encryptLicenseSigningPrivateKey(keypair.privateKeyDer, masterKey);
 
@@ -45,8 +45,8 @@ test("private key encryption round-trips under the same master key", () => {
 });
 
 test("decryption fails closed with a wrong key, a tampered envelope or a bad shape", () => {
-  const masterKey = parseLicenseKeyEncryptionKey(MASTER_KEY_BASE64);
-  const otherKey = parseLicenseKeyEncryptionKey(OTHER_MASTER_KEY_BASE64);
+  const masterKey = parseLicenseSigningKeyEncryptionKey(MASTER_KEY_BASE64);
+  const otherKey = parseLicenseSigningKeyEncryptionKey(OTHER_MASTER_KEY_BASE64);
   const keypair = generateLicenseSigningKeypair();
   const cipherText = encryptLicenseSigningPrivateKey(keypair.privateKeyDer, masterKey);
 

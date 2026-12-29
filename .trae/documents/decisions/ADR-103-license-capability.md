@@ -90,3 +90,11 @@
 - 令牌 payload `seatId` → `deviceId`；`schemaVersion` 保持 `1`（未上线直接改字段，不升版本）。
 - 文案口径：`label` 中文「设备名称」、`maxDevices` 中文「设备上限」。
 - 同步范围：模块 README、DTO/Swagger 描述、service/controller 方法名（`listDevices` / `bindDevice` / `getDevice` / `revokeDevice` / `signForDevice`）、测试夹具；消费方同批改名（nightwatch-backend 装配与 migration、ledger 客户端 `device_id` / `DeviceMismatch`），见各自 ADR 补记。
+
+## 补记（2026-12-29，主密钥环境变量改名）
+
+`LICENSE_KEY_ENCRYPTION_KEY` 与客户端用户粘贴的 license key（签名令牌）撞词，且它实际加密的对象是 `LicenseSigningKey.privateKeyCipher`（Ed25519 签名私钥）。系统未上线、staging / production secret 尚未写入，直接改名、无兼容层：
+
+- 环境变量 `LICENSE_KEY_ENCRYPTION_KEY` → `LICENSE_SIGNING_KEY_ENCRYPTION_KEY`；`requires.config` 路径 `license.keyEncryptionKey` → `license.signingKeyEncryptionKey`。
+- 模块常量 `LICENSE_KEY_ENCRYPTION_ENV` / `LICENSE_KEY_ENCRYPTION_CONFIG_PATH` → `LICENSE_SIGNING_KEY_ENCRYPTION_ENV` / `LICENSE_SIGNING_KEY_ENCRYPTION_CONFIG_PATH`；解析函数 `parseLicenseKeyEncryptionKey` → `parseLicenseSigningKeyEncryptionKey`。
+- 同步：manifest、README、CLI 注释与测试；nightwatch-backend 重新装配并更新 `.env.example` / `deploy/stack.yml` / `modules.config.ts` 与宿主 ADR-103 补记；ledger 无引用。
