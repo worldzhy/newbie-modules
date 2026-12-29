@@ -15,7 +15,7 @@ export interface LarkDirectoryUser {
  */
 interface ContactDirectoryApi {
   department: {
-    list: (req: { path: { department_id: string }; params: Record<string, unknown> }) => Promise<{
+    children: (req: { path: { department_id: string }; params: Record<string, unknown> }) => Promise<{
       code: number;
       msg?: string;
       data?: {
@@ -26,7 +26,7 @@ interface ContactDirectoryApi {
     }>;
   };
   user: {
-    list: (req: { path: { department_id: string }; params: Record<string, unknown> }) => Promise<{
+    findByDepartment: (req: { params: Record<string, unknown> }) => Promise<{
       code: number;
       msg?: string;
       data?: {
@@ -148,9 +148,9 @@ export class LarkDirectory {
       do {
         let res;
         try {
-          res = await contact.user.list({
-            path: { department_id: departmentId },
+          res = await contact.user.findByDepartment({
             params: {
+              department_id: departmentId,
               department_id_type: "open_department_id",
               user_id_type: "open_id",
               page_size: 50,
@@ -185,7 +185,7 @@ export class LarkDirectory {
     const departmentIds = new Set<string>(["0"]);
     let pageToken: string | undefined;
     do {
-      const res = await contact.department.list({
+      const res = await contact.department.children({
         path: { department_id: "0" },
         params: {
           department_id_type: "open_department_id",
