@@ -29,6 +29,27 @@ export const LICENSE_TOKEN_TTL_HOURS_MAX = 8760;
 export const LICENSE_STATUSES = ["active", "expired", "revoked"] as const;
 export type LicenseStatusValue = (typeof LICENSE_STATUSES)[number];
 
+/** Self-service plan terms; each maps to calendar months added to the license expiry. */
+export const LICENSE_TERMS = ["month", "quarter", "year"] as const;
+export type LicenseTermValue = (typeof LICENSE_TERMS)[number];
+
+export const LICENSE_TERM_MONTHS: Record<LicenseTermValue, number> = {
+  month: 1,
+  quarter: 3,
+  year: 12,
+};
+
+/**
+ * License settings applied when self-service provisioning creates a fresh
+ * license. A provisioned license can still be tuned through the admin API.
+ */
+export const LICENSE_SELF_PROVISION_DEFAULTS = {
+  tokenTtlHours: 72,
+  minAppVersion: "0.1.0",
+  maxDevices: 1,
+  entitlements: [] as string[],
+};
+
 /**
  * Audit events emitted by this module (`license.*`). The action column always
  * uses a finite `AuditAction` verb; rows carry only ids and the operator, never

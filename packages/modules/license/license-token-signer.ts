@@ -28,6 +28,29 @@ export class LicenseTokenSigner {
     private readonly config: ConfigService,
   ) {}
 
+  /**
+   * Fails closed with 503 when the product cannot sign right now. Self-service
+   * provisioning calls this before creating or extending a license so missing
+   * or undecryptable key material never leaves a mutated license behind.
+   */
+  async assertProductCanSign(product: LicenseProduct): Promise<void> {
+    const signingKey = await this.prisma.licenseSigningKey.findFirst({
+      where: { productId: product.id, status: "ACTIVE" },
+    });
+    if (!signingKey) {
+      throw new ServiceUnavailableException(`License product '${product.productKey}' has no active signing key.`);
+    }
+    this.decryptPrivateKey(signingKey.privateKeyCipher);
+    try {
+      resolveLicenseTokenCodec(product.tokenFormat);
+    } catch (error) {
+      if (error instanceof UnsupportedLicenseTokenFormatError) {
+        throw new ServiceUnavailableException(error.message);
+      }
+      throw error;
+    }
+  }
+
   async signForDevice(params: {
     product: LicenseProduct;
     license: License;

@@ -5,15 +5,18 @@ import { Prisma, type License, type LicenseProduct, type LicenseDevice } from "@
 import { AuditAction, AuditActorType, AuditLogService } from "@modules/audit/audit-log.service";
 import {
   DEFAULT_LICENSE_TOKEN_FORMAT,
+  LICENSE_SELF_PROVISION_DEFAULTS,
   LICENSE_STATUSES,
   LICENSE_TOKEN_FORMATS,
   LicenseAuditEvent,
   type LicenseStatusValue,
+  type LicenseTermValue,
   type LicenseTokenFormatValue,
 } from "./license.constants";
 import type { LicenseTokenClaims } from "./license-token-claims";
+import { expiryForTerm } from "./license-terms";
 import { LicenseTokenSigner } from "./license-token-signer";
-import { isValidKeyWrap, isValidProductKey, licenseSettingsProblems } from "./license-validators";
+import { isLicenseTerm, isValidKeyWrap, isValidProductKey, licenseSettingsProblems } from "./license-validators";
 
 export interface IssuedLicenseToken {
   token: string;
@@ -61,6 +64,8 @@ export interface IssueSelfTokenInput {
   fingerprint: string;
   label?: string;
   keyWrap?: string;
+  /** Self-service plan term; when present the caller's license is provisioned or extended first. */
+  term?: string;
 }
 
 export interface SelfLicenseDeviceView {
@@ -519,9 +524,15 @@ export class LicenseService {
   }
 
   /**
-   * Self-service activation and renewal (Bearer session): the caller submits
-   * the machine fingerprint for one of their own licenses. The device is bound on
-   * first use and reused afterwards; every call returns a freshly signed token.
+   * Self-service activation, renewal and plan application (Bearer session): the
+   * caller submits the machine fingerprint for one of their own licenses. The
+   * device is bound on first use and reused afterwards; every call returns a
+   * freshly signed token.
+   *
+   * When `term` is present the caller's license for the product is provisioned
+   * or extended first: an existing live or expired (never revoked) license is
+   * extended by the term, and a caller with no license gets one created with the
+   * self-service provisioning defaults. A revoked license is never reopened.
    */
   async issueSelfToken(params: IssueSelfTokenInput): Promise<IssuedLicenseToken> {
     const fingerprint = params.fingerprint.trim();
@@ -532,34 +543,48 @@ export class LicenseService {
     if (!isValidKeyWrap(keyWrap)) {
       throw new BadRequestException("keyWrap must be empty or base64url (no padding) decoding to exactly 32 bytes.");
     }
+    const term = params.term;
+    if (term !== undefined && !isLicenseTerm(term)) {
+      throw new BadRequestException(`Unsupported term '${term}'.`);
+    }
     const product = await this.prisma.licenseProduct.findUnique({ where: { productKey: params.productKey } });
     if (!product) {
       throw new NotFoundException(`License product '${params.productKey}' does not exist.`);
     }
 
-    const license = params.licenseId
-      ? await this.prisma.license.findUnique({
-          where: { licenseId: params.licenseId },
-          include: { product: true },
-        })
-      : await this.prisma.license.findFirst({
-          where: { ownerUserId: params.ownerUserId, productId: product.id, revokedAt: null },
-          orderBy: { createdAt: "desc" },
-          include: { product: true },
-        });
-    // Scope is enforced by the query: a license owned by someone else (or for
-    // another product) is indistinguishable from a missing one.
-    if (!license || license.ownerUserId !== params.ownerUserId || license.productId !== product.id) {
-      throw new NotFoundException(`No license for product '${params.productKey}' belongs to the current user.`);
+    let license: License | null;
+    if (params.licenseId) {
+      license = await this.prisma.license.findUnique({ where: { licenseId: params.licenseId } });
+      // Scope is enforced by the check below: a license owned by someone else
+      // (or for another product) is indistinguishable from a missing one.
+      if (!license || license.ownerUserId !== params.ownerUserId || license.productId !== product.id) {
+        throw new NotFoundException(`No license for product '${params.productKey}' belongs to the current user.`);
+      }
+    } else {
+      license = await this.prisma.license.findFirst({
+        where: { ownerUserId: params.ownerUserId, productId: product.id, revokedAt: null },
+        orderBy: { createdAt: "desc" },
+      });
     }
-    if (license.revokedAt) {
-      throw new BadRequestException(`License '${license.licenseId}' is revoked and cannot issue tokens.`);
-    }
-    if (license.expiresAt <= new Date()) {
-      throw new BadRequestException(`License '${license.licenseId}' has expired.`);
-    }
-    if (!product.isActive) {
-      throw new BadRequestException(`License product '${product.productKey}' is inactive.`);
+
+    if (term !== undefined) {
+      if (!product.isActive) {
+        throw new BadRequestException(`License product '${product.productKey}' is inactive.`);
+      }
+      license = await this.provisionSelfLicense({ ownerUserId: params.ownerUserId, product, term, license });
+    } else {
+      if (!license) {
+        throw new NotFoundException(`No license for product '${params.productKey}' belongs to the current user.`);
+      }
+      if (license.revokedAt) {
+        throw new BadRequestException(`License '${license.licenseId}' is revoked and cannot issue tokens.`);
+      }
+      if (license.expiresAt <= new Date()) {
+        throw new BadRequestException(`License '${license.licenseId}' has expired.`);
+      }
+      if (!product.isActive) {
+        throw new BadRequestException(`License product '${product.productKey}' is inactive.`);
+      }
     }
 
     let device = await this.prisma.licenseDevice.findFirst({
@@ -599,6 +624,74 @@ export class LicenseService {
       detail: { deviceId: device.deviceId },
     });
     return this.toIssuedToken(signed.token, signed.claims);
+  }
+
+  /**
+   * Applies a self-service term: extends the caller's existing license by the
+   * term, or creates one with the provisioning defaults. Signing capability is
+   * checked before any write so missing key material leaves no mutated license.
+   */
+  private async provisionSelfLicense(params: {
+    ownerUserId: string;
+    product: LicenseProduct;
+    term: LicenseTermValue;
+    license: License | null;
+  }): Promise<License> {
+    const { ownerUserId, product, term, license } = params;
+    const now = new Date();
+    if (license) {
+      if (license.revokedAt) {
+        throw new BadRequestException(`License '${license.licenseId}' is revoked and cannot be reopened.`);
+      }
+      await this.tokenSigner.assertProductCanSign(product);
+      const expiresAt = expiryForTerm(term, license.expiresAt, now);
+      const updated = await this.prisma.license.update({
+        where: { licenseId: license.licenseId },
+        data: { expiresAt },
+      });
+      await this.auditLogService.record(LicenseAuditEvent.LICENSE_UPDATED, {
+        actorType: AuditActorType.USER,
+        actorId: ownerUserId,
+        action: AuditAction.UPDATE,
+        resourceType: Prisma.ModelName.License,
+        resourceId: updated.licenseId,
+        detail: { expiresAt: expiresAt.toISOString(), term },
+      });
+      return updated;
+    }
+
+    // The implicit lookup filters revoked licenses out; a caller whose only
+    // license was revoked must not mint a fresh one by applying again.
+    const revoked = await this.prisma.license.findFirst({
+      where: { ownerUserId, productId: product.id, revokedAt: { not: null } },
+    });
+    if (revoked) {
+      throw new BadRequestException(
+        `License '${revoked.licenseId}' is revoked and cannot be reopened by self-service provisioning.`,
+      );
+    }
+    await this.tokenSigner.assertProductCanSign(product);
+    const expiresAt = expiryForTerm(term, null, now);
+    const created = await this.prisma.license.create({
+      data: {
+        productId: product.id,
+        ownerUserId,
+        expiresAt,
+        tokenTtlHours: LICENSE_SELF_PROVISION_DEFAULTS.tokenTtlHours,
+        minAppVersion: LICENSE_SELF_PROVISION_DEFAULTS.minAppVersion,
+        entitlements: [...LICENSE_SELF_PROVISION_DEFAULTS.entitlements],
+        maxDevices: LICENSE_SELF_PROVISION_DEFAULTS.maxDevices,
+      },
+    });
+    await this.auditLogService.record(LicenseAuditEvent.LICENSE_CREATED, {
+      actorType: AuditActorType.USER,
+      actorId: ownerUserId,
+      action: AuditAction.CREATE,
+      resourceType: Prisma.ModelName.License,
+      resourceId: created.licenseId,
+      detail: { productId: product.id, ownerUserId, maxDevices: created.maxDevices, term },
+    });
+    return created;
   }
 
   /**

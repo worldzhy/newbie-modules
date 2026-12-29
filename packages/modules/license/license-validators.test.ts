@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   isDottedNumericVersion,
+  isLicenseTerm,
   isValidKeyWrap,
   isValidProductKey,
   licenseSettingsProblems,
@@ -33,6 +34,15 @@ test("product keys are lowercase hyphenated words within the length bound", () =
     "a".repeat(65),
   ]) {
     assert.equal(isValidProductKey(invalid), false, `${invalid} should be rejected`);
+  }
+});
+
+test("plan terms accept only month, quarter and year", () => {
+  for (const term of ["month", "quarter", "year"]) {
+    assert.equal(isLicenseTerm(term), true, `${term} should be accepted`);
+  }
+  for (const invalid of ["", "Month", "day", "1m", "annual"]) {
+    assert.equal(isLicenseTerm(invalid), false, `${invalid} should be rejected`);
   }
 });
 

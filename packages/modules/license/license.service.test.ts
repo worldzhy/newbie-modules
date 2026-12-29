@@ -7,6 +7,7 @@ import type { AuditLogService } from "@modules/audit/audit-log.service";
 import { Prisma } from "@generated/prisma/client";
 import { encryptLicenseSigningPrivateKey, generateLicenseSigningKeypair } from "./license-signing-key-cipher";
 import { verifyEd25519JsonV1Token } from "./license-ed25519-json-token-codec";
+import { expiryForTerm } from "./license-terms";
 import { LicenseTokenSigner } from "./license-token-signer";
 import { LicenseService } from "./license.service";
 
@@ -897,4 +898,183 @@ test("issueSelfToken rejects revoked/expired licenses and a full device cap", as
       }),
     BadRequestException,
   );
+});
+
+test("issueSelfToken with a term provisions a missing license with defaults and issues a token", async () => {
+  const { service, prisma, auditRecords } = buildService({
+    products: [productRow()],
+    licenses: [],
+    devices: [],
+    signingKeys: [signingKeyRow()],
+  });
+  const before = Date.now();
+  const issued = await service.issueSelfToken({
+    ownerUserId: "user-1",
+    productKey: "example-product",
+    fingerprint: "fingerprint-a",
+    label: "Laptop",
+    term: "quarter",
+  });
+  const after = Date.now();
+
+  const claims = verifyEd25519JsonV1Token(issued.token, KEYPAIR.publicKey);
+  assert.equal(claims.tokenTtlHours, 72);
+  assert.equal(claims.minAppVersion, "0.1.0");
+  assert.deepEqual(claims.entitlements, []);
+
+  const stored = await prisma.license.findFirst({ where: { ownerUserId: "user-1" } });
+  assert.equal(stored.maxDevices, 1);
+  const expiresAt = new Date(stored.expiresAt).getTime();
+  assert.ok(expiresAt >= expiryForTerm("quarter", null, new Date(before)).getTime());
+  assert.ok(expiresAt <= expiryForTerm("quarter", null, new Date(after)).getTime());
+  assert.equal(claims.expiresAt, Math.floor(expiresAt / 1000));
+
+  assert.deepEqual(
+    auditRecords.map((entry) => entry.event),
+    ["license.created", "license.device_bound", "license.issued"],
+  );
+  assert.equal((auditRecords[0].params.detail as { term?: string }).term, "quarter");
+  assert.equal(auditRecords[0].params.actorId, "user-1");
+});
+
+test("issueSelfToken with a term stacks on a live license and keeps its settings", async () => {
+  const currentExpiry = new Date(Date.now() + 10 * 86_400_000);
+  const { service, prisma, auditRecords } = buildService({
+    products: [productRow()],
+    licenses: [
+      licenseRow({
+        expiresAt: currentExpiry,
+        maxDevices: 2,
+        tokenTtlHours: 48,
+        minAppVersion: "0.2.0",
+        entitlements: ["licensed.run"],
+      }),
+    ],
+    devices: [],
+    signingKeys: [signingKeyRow()],
+  });
+
+  const issued = await service.issueSelfToken({
+    ownerUserId: "user-1",
+    productKey: "example-product",
+    fingerprint: "fingerprint-a",
+    term: "month",
+  });
+  const claims = verifyEd25519JsonV1Token(issued.token, KEYPAIR.publicKey);
+  assert.equal(claims.tokenTtlHours, 48);
+  assert.equal(claims.minAppVersion, "0.2.0");
+  assert.deepEqual(claims.entitlements, ["licensed.run"]);
+  const expectedExpiry = expiryForTerm("month", currentExpiry, new Date());
+  assert.equal(claims.expiresAt, Math.floor(expectedExpiry.getTime() / 1000));
+
+  const stored = await prisma.license.findFirst({ where: { ownerUserId: "user-1" } });
+  assert.equal(stored.licenseId, "11111111-1111-4111-8111-111111111111");
+  assert.equal(new Date(stored.expiresAt).getTime(), expectedExpiry.getTime());
+  assert.deepEqual(
+    auditRecords.map((entry) => entry.event),
+    ["license.updated", "license.device_bound", "license.issued"],
+  );
+});
+
+test("issueSelfToken with a term restarts an expired license from now", async () => {
+  const { service, prisma } = buildService({
+    products: [productRow()],
+    licenses: [licenseRow({ expiresAt: PAST })],
+    devices: [],
+    signingKeys: [signingKeyRow()],
+  });
+  const before = Date.now();
+  const issued = await service.issueSelfToken({
+    ownerUserId: "user-1",
+    productKey: "example-product",
+    fingerprint: "fingerprint-a",
+    term: "year",
+  });
+  const after = Date.now();
+
+  const stored = await prisma.license.findFirst({ where: { ownerUserId: "user-1" } });
+  const expiresAt = new Date(stored.expiresAt).getTime();
+  assert.ok(expiresAt >= expiryForTerm("year", null, new Date(before)).getTime());
+  assert.ok(expiresAt <= expiryForTerm("year", null, new Date(after)).getTime());
+  const claims = verifyEd25519JsonV1Token(issued.token, KEYPAIR.publicKey);
+  assert.equal(claims.expiresAt, Math.floor(expiresAt / 1000));
+});
+
+test("issueSelfToken refuses to reopen a revoked license by self-apply", async () => {
+  const { service, auditRecords } = buildService({
+    products: [productRow()],
+    licenses: [licenseRow({ revokedAt: NOW })],
+    devices: [],
+    signingKeys: [signingKeyRow()],
+  });
+
+  await assert.rejects(
+    () =>
+      service.issueSelfToken({
+        ownerUserId: "user-1",
+        productKey: "example-product",
+        fingerprint: "fingerprint-a",
+        term: "month",
+      }),
+    BadRequestException,
+  );
+  await assert.rejects(
+    () =>
+      service.issueSelfToken({
+        ownerUserId: "user-1",
+        productKey: "example-product",
+        licenseId: "11111111-1111-4111-8111-111111111111",
+        fingerprint: "fingerprint-a",
+        term: "month",
+      }),
+    BadRequestException,
+  );
+  assert.equal(auditRecords.length, 0);
+});
+
+test("issueSelfToken with a term refuses invalid terms, inactive products and missing signing keys without writes", async () => {
+  const invalid = buildService({ products: [productRow()], licenses: [], devices: [], signingKeys: [signingKeyRow()] });
+  await assert.rejects(
+    () =>
+      invalid.service.issueSelfToken({
+        ownerUserId: "user-1",
+        productKey: "example-product",
+        fingerprint: "fingerprint-a",
+        term: "decade",
+      }),
+    BadRequestException,
+  );
+
+  const inactive = buildService({
+    products: [productRow({ isActive: false })],
+    licenses: [],
+    devices: [],
+    signingKeys: [signingKeyRow()],
+  });
+  await assert.rejects(
+    () =>
+      inactive.service.issueSelfToken({
+        ownerUserId: "user-1",
+        productKey: "example-product",
+        fingerprint: "fingerprint-a",
+        term: "month",
+      }),
+    BadRequestException,
+  );
+
+  const unsigned = buildService({ products: [productRow()], licenses: [], devices: [], signingKeys: [] });
+  await assert.rejects(
+    () =>
+      unsigned.service.issueSelfToken({
+        ownerUserId: "user-1",
+        productKey: "example-product",
+        fingerprint: "fingerprint-a",
+        term: "month",
+      }),
+    ServiceUnavailableException,
+  );
+  assert.equal(await unsigned.prisma.license.findFirst({ where: { ownerUserId: "user-1" } }), null);
+  assert.equal(unsigned.auditRecords.length, 0);
+  assert.equal(inactive.auditRecords.length, 0);
+  assert.equal(invalid.auditRecords.length, 0);
 });

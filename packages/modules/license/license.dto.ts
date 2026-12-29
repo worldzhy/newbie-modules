@@ -20,6 +20,7 @@ import {
   LICENSE_PRODUCT_KEY_MAX_LENGTH,
   LICENSE_PRODUCT_KEY_PATTERN,
   LICENSE_STATUSES,
+  LICENSE_TERMS,
   LICENSE_TOKEN_FORMATS,
   LICENSE_TOKEN_TTL_HOURS_MAX,
 } from "./license.constants";
@@ -408,6 +409,15 @@ export class IssueSelfLicenseTokenRequestDto {
   @IsString()
   @MaxLength(256)
   keyWrap?: string;
+
+  @ApiPropertyOptional({
+    enum: LICENSE_TERMS,
+    description:
+      "Self-service plan term: creates the caller's license with the provisioning defaults when absent, or extends the existing expiry by the term before issuing the token",
+  })
+  @IsOptional()
+  @IsIn(LICENSE_TERMS as unknown as string[])
+  term?: string;
 }
 
 export class LicenseTokenResponseDto {

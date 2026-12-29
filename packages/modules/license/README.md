@@ -63,10 +63,10 @@ Admin routes require `@RequirePermission(PermissionAction.*, Prisma.ModelName.Li
 Self-service routes use `@RequireOwner()` (any authenticated caller, scoped to
 `ownerUserId = req.user.userId`):
 
-| Method | Path                   | Semantics                                                                                                                                                                                                                                                                                                        |
-| ------ | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET`  | `/licenses/self`       | Returns the caller's own licenses (newest first): `licenseId`, `productKey`, `displayName`, derived `status` (`active` / `expired` / `revoked`), `expiresAt`, `revokedAt`, `maxDevices`, `activeDevices` and active device summaries (`deviceId`, `label`, `fingerprintPrefix`, `boundAt`, `lastTokenIssuedAt`). |
-| `POST` | `/license-tokens/self` | Body `{ productKey, fingerprint, licenseId?, label?, keyWrap? }`. Resolves the caller's license (newest active for the product when `licenseId` is omitted), binds a device on first use or reuses the active device for that fingerprint, and returns a freshly signed token.                                   |
+| Method | Path                   | Semantics                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET`  | `/licenses/self`       | Returns the caller's own licenses (newest first): `licenseId`, `productKey`, `displayName`, derived `status` (`active` / `expired` / `revoked`), `expiresAt`, `revokedAt`, `maxDevices`, `activeDevices` and active device summaries (`deviceId`, `label`, `fingerprintPrefix`, `boundAt`, `lastTokenIssuedAt`).                                                                           |
+| `POST` | `/license-tokens/self` | Body `{ productKey, fingerprint, licenseId?, label?, keyWrap?, term? }`. Resolves the caller's license (newest active for the product when `licenseId` is omitted), binds a device on first use or reuses the active device for that fingerprint, and returns a freshly signed token. With `term` (`month` / `quarter` / `year`) the license is provisioned or extended first (see below). |
 
 `GET /licenses` accepts an optional `status` filter (`active` / `expired` /
 `revoked`): revocation wins over expiry and `expiresAt <= now` counts as
@@ -83,6 +83,17 @@ Renewal contract: `POST /license-tokens/self` with the same `productKey` and
 epoch second (`issuedAt` is nudged past the device's last issuance), so a client
 can treat "token string changed" as "freshly issued". Device and license
 revocation or expiry refuse issuance with 400.
+
+Self-service provisioning contract: when `term` (`month` / `quarter` / `year`) is
+given, the caller's license for the product is extended by the term
+(`1` / `3` / `12` calendar months, clamped to the last day of the target month)
+or created when none exists. An unexpired license stacks the term on its current
+`expiresAt`; an expired one restarts from now. A newly created license uses the
+provisioning defaults (`tokenTtlHours` 72, `minAppVersion` `0.1.0`, `maxDevices`
+1, `entitlements` `[]`) and can be tuned later through the admin API. A revoked
+license — the caller's only license for the product — is never reopened by
+self-apply (400). Signing capability is checked before any write, so missing or
+undecryptable key material returns 503 without creating or extending a license.
 
 ## Audit
 

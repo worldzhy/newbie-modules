@@ -255,6 +255,7 @@ export class LicenseController {
       fingerprint: body.fingerprint,
       label: body.label,
       keyWrap: body.keyWrap,
+      term: body.term,
     });
   }
 }

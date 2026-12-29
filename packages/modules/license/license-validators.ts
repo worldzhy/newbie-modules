@@ -2,7 +2,9 @@ import {
   LICENSE_MIN_APP_VERSION_PATTERN,
   LICENSE_PRODUCT_KEY_MAX_LENGTH,
   LICENSE_PRODUCT_KEY_PATTERN,
+  LICENSE_TERMS,
   LICENSE_TOKEN_TTL_HOURS_MAX,
+  type LicenseTermValue,
 } from "./license.constants";
 
 const BASE64URL_NO_PAD_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -16,6 +18,11 @@ export function isDottedNumericVersion(value: string): boolean {
 /** Product keys are lowercase words joined by hyphens and bounded in length. */
 export function isValidProductKey(value: string): boolean {
   return value.length <= LICENSE_PRODUCT_KEY_MAX_LENGTH && LICENSE_PRODUCT_KEY_PATTERN.test(value);
+}
+
+/** Whether the value names a self-service plan term. */
+export function isLicenseTerm(value: string): value is LicenseTermValue {
+  return (LICENSE_TERMS as readonly string[]).includes(value);
 }
 
 /**

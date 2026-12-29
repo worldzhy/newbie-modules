@@ -108,3 +108,11 @@
 ## 补记（2026-12-29，验签公钥常量改名）
 
 ledger 客户端验签公钥常量由 `LICENSE_PUBLIC_KEY` 改名为 `LICENSE_SIGNING_PUBLIC_KEY`，与服务端 `LicenseSigningKey` / `LICENSE_SIGNING_KEY_ENCRYPTION_KEY` 对齐；公钥交付 ledger 时填入新常量（模块侧无代码改动）。
+
+## 补记（2026-12-29，自助开通：term 选择即开通）
+
+- `POST /license-tokens/self` 新增可选 `term`（`month` / `quarter` / `year`，`@IsIn` 校验）：携带时先为调用者开通或延长许可证，再绑定/复用设备并签发令牌；不带时保持原语义（必须已有有效许可证）。返回仍为 `LicenseTokenResponseDto`。
+- 开通语义：调用者在该产品下按 `createdAt` 取最新一张非吊销许可证——未过期则在其 `expiresAt` 上叠加 1 / 3 / 12 个日历月（UTC，月末截断：`1-31 + 1 月 = 2-28/29`），已过期则从 `now` 重新起算；没有任何许可证则按自助默认值新建（`tokenTtlHours` 72、`minAppVersion` `0.1.0`、`maxDevices` 1、`entitlements` `[]`），之后仍可由管理端调整。吊销的许可证不可被自助开通重新打开：显式 `licenseId` 吊销直接 400；隐式查询只要该用户名下该产品存在已吊销许可证（且没有非吊销许可证）即 400，避免吊销被申请入口绕过。
+- 签名能力预检：`LicenseTokenSigner.assertProductCanSign` 在新建/延长写入之前校验存在 `ACTIVE` 密钥、私钥可解密且 `tokenFormat` 受支持；缺密钥材料返回 503 且不产生任何写入。
+- 审计：新建发 `license.created`，延长发 `license.updated`（detail 含 `expiresAt` / `term`），随后照常 `license.device_bound` 与 `license.issued` / `license.refreshed`。
+- 日期计算独立在 `license-terms.ts`（`addCalendarMonths` / `expiryForTerm`），`license-terms.test.ts` 锁定月末截断、叠加与过期重算；常量 `LICENSE_TERMS` / `LICENSE_TERM_MONTHS` / `LICENSE_SELF_PROVISION_DEFAULTS` 在 `license.constants.ts`。

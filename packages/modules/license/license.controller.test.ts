@@ -115,12 +115,14 @@ void describe("LicenseController", () => {
       productKey: "example-product",
       fingerprint: "fingerprint-a",
       label: "Laptop",
+      term: "quarter",
     });
 
     assert.equal(calls.length, 1);
     assert.ok(calls[0].startsWith("issueSelfToken:"));
     assert.ok(calls[0].includes('"ownerUserId":"user-1"'));
     assert.ok(calls[0].includes('"productKey":"example-product"'));
+    assert.ok(calls[0].includes('"term":"quarter"'));
   });
 
   void it("scopes the self license list by the resolved caller identity", async () => {
