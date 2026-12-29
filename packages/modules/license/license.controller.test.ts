@@ -30,7 +30,7 @@ const ADMIN_ROUTES = [
   "issueToken",
 ] as const;
 
-const SELF_ROUTES = ["issueSelfToken"] as const;
+const SELF_ROUTES = ["listSelfLicenses", "issueSelfToken"] as const;
 
 function buildController() {
   const calls: string[] = [];
@@ -102,6 +102,7 @@ void describe("LicenseController", () => {
         }),
       UnauthorizedException,
     );
+    await assert.rejects(async () => controller.listSelfLicenses(anonymous), UnauthorizedException);
     await assert.rejects(async () => controller.revokeLicense(anonymous, "license-1"), UnauthorizedException);
     assert.deepEqual(calls, []);
   });
@@ -120,5 +121,15 @@ void describe("LicenseController", () => {
     assert.ok(calls[0].startsWith("issueSelfToken:"));
     assert.ok(calls[0].includes('"ownerUserId":"user-1"'));
     assert.ok(calls[0].includes('"productKey":"example-product"'));
+  });
+
+  void it("scopes the self license list by the resolved caller identity", async () => {
+    const { controller, calls } = buildController();
+    const request = { user: { userId: "user-1" } } as UserRequest;
+
+    await controller.listSelfLicenses(request);
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0], 'listSelfLicenses:["user-1"]');
   });
 });

@@ -25,6 +25,10 @@ export const LICENSE_MIN_APP_VERSION_PATTERN = /^\d+(\.\d+)*$/;
 
 export const LICENSE_TOKEN_TTL_HOURS_MAX = 8760;
 
+/** Derived license status filter values (`GET /licenses?status=...`). */
+export const LICENSE_STATUSES = ["active", "expired", "revoked"] as const;
+export type LicenseStatusValue = (typeof LICENSE_STATUSES)[number];
+
 /**
  * Audit events emitted by this module (`license.*`). The action column always
  * uses a finite `AuditAction` verb; rows carry only ids and the operator, never

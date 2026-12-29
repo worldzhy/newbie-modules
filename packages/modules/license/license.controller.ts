@@ -20,6 +20,7 @@ import {
   ListLicensesResponseDto,
   ListLicenseDevicesRequestDto,
   ListLicenseDevicesResponseDto,
+  SelfLicenseResponseDto,
   UpdateLicenseProductRequestDto,
   UpdateLicenseRequestDto,
 } from "./license.dto";
@@ -123,6 +124,14 @@ export class LicenseController {
       entitlements: body.entitlements,
       maxDevices: body.maxDevices,
     });
+  }
+
+  @Get("licenses/self")
+  @RequireOwner()
+  @ApiOperation({ summary: "List licenses owned by the caller with product and active device summary" })
+  @ApiResponse({ status: 200, type: SelfLicenseResponseDto, isArray: true })
+  listSelfLicenses(@Req() req: UserRequest): Promise<SelfLicenseResponseDto[]> {
+    return this.licenseService.listSelfLicenses(requireUserId(req));
   }
 
   @Get("licenses/:licenseId")

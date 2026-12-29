@@ -98,3 +98,9 @@
 - 环境变量 `LICENSE_KEY_ENCRYPTION_KEY` → `LICENSE_SIGNING_KEY_ENCRYPTION_KEY`；`requires.config` 路径 `license.keyEncryptionKey` → `license.signingKeyEncryptionKey`。
 - 模块常量 `LICENSE_KEY_ENCRYPTION_ENV` / `LICENSE_KEY_ENCRYPTION_CONFIG_PATH` → `LICENSE_SIGNING_KEY_ENCRYPTION_ENV` / `LICENSE_SIGNING_KEY_ENCRYPTION_CONFIG_PATH`；解析函数 `parseLicenseKeyEncryptionKey` → `parseLicenseSigningKeyEncryptionKey`。
 - 同步：manifest、README、CLI 注释与测试；nightwatch-backend 重新装配并更新 `.env.example` / `deploy/stack.yml` / `modules.config.ts` 与宿主 ADR-103 补记；ledger 无引用。
+
+## 补记（2026-12-29，P1：自助许可证列表与状态筛选）
+
+- 新增自助只读端点 `GET /licenses/self`（`@RequireOwner()`，按 `ownerUserId` 收窄）：返回调用者名下许可证（按创建时间倒序），字段 `licenseId`、`productKey`、`displayName`、派生 `status`（`active` / `expired` / `revoked`）、`expiresAt`、`revokedAt`、`maxDevices`、`activeDevices` 与活跃设备摘要（`deviceId`、`label`、`fingerprintPrefix`、`boundAt`、`lastTokenIssuedAt`）；别人的许可证与不存在的同样不可见。
+- `GET /licenses` 增加可选 `status` query 筛选：`revoked`（`revokedAt` 非空）优先于 `expired`（`revokedAt` 为空且 `expiresAt <= now`），其余为 `active`；未知值返回 400。状态始终派生，不落库。
+- 无 schema / migration 变更；管理端路由权限点不变（自助路由只挂 `@RequireOwner`）。

@@ -49,7 +49,7 @@ Admin routes require `@RequirePermission(PermissionAction.*, Prisma.ModelName.Li
 | `POST`   | `/license-products`                                       | `LicenseProduct`    |
 | `GET`    | `/license-products/:productKey`                           | `LicenseProduct`    |
 | `PATCH`  | `/license-products/:productKey`                           | `LicenseProduct`    |
-| `GET`    | `/licenses` (`?productId=&ownerUserId=`)                  | `License`           |
+| `GET`    | `/licenses` (`?productId=&ownerUserId=&status=`)          | `License`           |
 | `POST`   | `/licenses`                                               | `License`           |
 | `GET`    | `/licenses/:licenseId`                                    | `License`           |
 | `PATCH`  | `/licenses/:licenseId`                                    | `License`           |
@@ -63,9 +63,14 @@ Admin routes require `@RequirePermission(PermissionAction.*, Prisma.ModelName.Li
 Self-service routes use `@RequireOwner()` (any authenticated caller, scoped to
 `ownerUserId = req.user.userId`):
 
-| Method | Path                   | Semantics                                                                                                                                                                                                                                                                      |
-| ------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `POST` | `/license-tokens/self` | Body `{ productKey, fingerprint, licenseId?, label?, keyWrap? }`. Resolves the caller's license (newest active for the product when `licenseId` is omitted), binds a device on first use or reuses the active device for that fingerprint, and returns a freshly signed token. |
+| Method | Path                   | Semantics                                                                                                                                                                                                                                                                                                        |
+| ------ | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/licenses/self`       | Returns the caller's own licenses (newest first): `licenseId`, `productKey`, `displayName`, derived `status` (`active` / `expired` / `revoked`), `expiresAt`, `revokedAt`, `maxDevices`, `activeDevices` and active device summaries (`deviceId`, `label`, `fingerprintPrefix`, `boundAt`, `lastTokenIssuedAt`). |
+| `POST` | `/license-tokens/self` | Body `{ productKey, fingerprint, licenseId?, label?, keyWrap? }`. Resolves the caller's license (newest active for the product when `licenseId` is omitted), binds a device on first use or reuses the active device for that fingerprint, and returns a freshly signed token.                                   |
+
+`GET /licenses` accepts an optional `status` filter (`active` / `expired` /
+`revoked`): revocation wins over expiry and `expiresAt <= now` counts as
+expired; an unknown value is rejected with 400. Status is derived, never stored.
 
 `licenseId` in paths and payloads is the public `License.licenseId`, not the
 internal row id. Permission decisions live only in the controller; the service

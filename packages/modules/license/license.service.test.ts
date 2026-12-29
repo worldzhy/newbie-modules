@@ -97,7 +97,16 @@ interface Seed {
 }
 
 function matches(row: Record<string, unknown>, where: Record<string, unknown> | undefined): boolean {
-  return Object.entries(where ?? {}).every(([key, value]) => row[key] === value);
+  return Object.entries(where ?? {}).every(([key, value]) => {
+    if (value !== null && typeof value === "object" && !(value instanceof Date)) {
+      const condition = value as { not?: unknown; lte?: Date; gt?: Date };
+      if ("not" in condition) return row[key] !== condition.not;
+      if (condition.lte !== undefined && !((row[key] as Date) <= condition.lte)) return false;
+      if (condition.gt !== undefined && !((row[key] as Date) > condition.gt)) return false;
+      return true;
+    }
+    return row[key] === value;
+  });
 }
 
 function sortRows(rows: Record<string, unknown>[], orderBy: Record<string, string> | undefined) {
@@ -169,6 +178,21 @@ function createFakePrisma(seed: Seed = {}) {
             orderBy,
           )[0] ?? null;
         return withProduct(row, include);
+      },
+      findMany: async ({ where, orderBy, include }: any) => {
+        const rows = sortRows(
+          licenses.filter((candidate) => matches(candidate, where)),
+          orderBy,
+        );
+        return rows.map((row) => {
+          const withProductRow = withProduct(row, include) as Record<string, unknown>;
+          if (!include?.devices) return withProductRow;
+          const deviceRows = sortRows(
+            devices.filter((candidate) => matches(candidate, include.devices.where)),
+            include.devices.orderBy,
+          );
+          return { ...withProductRow, devices: deviceRows };
+        });
       },
       create: async ({ data }: any) => {
         const row = {
@@ -471,6 +495,84 @@ test("listLicenses filters by productId and ownerUserId through the pagination h
   assert.equal(page.records.length, 1);
   assert.equal(page.records[0].ownerUserId, "user-2");
   assert.equal(page.pagination.countOfTotal, 1);
+});
+
+test("listLicenses filters by derived status and rejects unknown status values", async () => {
+  const { service } = buildService({
+    products: [productRow()],
+    licenses: [
+      licenseRow({ id: "license-active", licenseId: "11111111-1111-4111-8111-111111111113" }),
+      licenseRow({ id: "license-expired", licenseId: "11111111-1111-4111-8111-111111111114", expiresAt: PAST }),
+      licenseRow({ id: "license-revoked", licenseId: "11111111-1111-4111-8111-111111111115", revokedAt: NOW }),
+    ],
+  });
+
+  const active = await service.listLicenses({ status: "active" });
+  assert.deepEqual(
+    active.records.map((record) => record.id),
+    ["license-active"],
+  );
+  const expired = await service.listLicenses({ status: "expired" });
+  assert.deepEqual(
+    expired.records.map((record) => record.id),
+    ["license-expired"],
+  );
+  const revoked = await service.listLicenses({ status: "revoked" });
+  assert.deepEqual(
+    revoked.records.map((record) => record.id),
+    ["license-revoked"],
+  );
+  await assert.rejects(() => service.listLicenses({ status: "paused" }), BadRequestException);
+});
+
+test("listSelfLicenses returns only the caller's licenses with active device summaries", async () => {
+  const { service } = buildService({
+    products: [productRow()],
+    licenses: [
+      licenseRow({ id: "license-own-active", licenseId: "11111111-1111-4111-8111-111111111121" }),
+      licenseRow({ id: "license-own-expired", licenseId: "11111111-1111-4111-8111-111111111122", expiresAt: PAST }),
+      licenseRow({ id: "license-own-revoked", licenseId: "11111111-1111-4111-8111-111111111123", revokedAt: NOW }),
+      licenseRow({
+        id: "license-foreign",
+        licenseId: "11111111-1111-4111-8111-111111111124",
+        ownerUserId: "user-2",
+      }),
+    ],
+    devices: [
+      deviceRow({ id: "device-active", licenseId: "11111111-1111-4111-8111-111111111121" }),
+      deviceRow({
+        id: "device-revoked",
+        deviceId: "22222222-2222-4222-8222-222222222229",
+        licenseId: "11111111-1111-4111-8111-111111111121",
+        fingerprint: "fingerprint-revoked",
+        revokedAt: NOW,
+      }),
+    ],
+  });
+
+  const own = await service.listSelfLicenses("user-1");
+  assert.equal(own.length, 3);
+  assert.equal(
+    own.some((license) => license.licenseId === "11111111-1111-4111-8111-111111111124"),
+    false,
+  );
+
+  const active = own.find((license) => license.licenseId === "11111111-1111-4111-8111-111111111121");
+  assert.ok(active);
+  assert.equal(active.status, "active");
+  assert.equal(active.productKey, "example-product");
+  assert.equal(active.displayName, "Example Product");
+  assert.equal(active.activeDevices, 1);
+  assert.equal(active.devices.length, 1);
+  assert.equal(active.devices[0].deviceId, "22222222-2222-4222-8222-222222222222");
+  assert.equal(active.devices[0].fingerprintPrefix, "fingerprint-");
+  assert.equal(active.devices[0].label, null);
+
+  const expired = own.find((license) => license.licenseId === "11111111-1111-4111-8111-111111111122");
+  assert.equal(expired?.status, "expired");
+  const revoked = own.find((license) => license.licenseId === "11111111-1111-4111-8111-111111111123");
+  assert.equal(revoked?.status, "revoked");
+  assert.deepEqual(await service.listSelfLicenses("nobody"), []);
 });
 
 // --- Devices -------------------------------------------------------------------

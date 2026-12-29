@@ -5,8 +5,10 @@ import { Prisma, type License, type LicenseProduct, type LicenseDevice } from "@
 import { AuditAction, AuditActorType, AuditLogService } from "@modules/audit/audit-log.service";
 import {
   DEFAULT_LICENSE_TOKEN_FORMAT,
+  LICENSE_STATUSES,
   LICENSE_TOKEN_FORMATS,
   LicenseAuditEvent,
+  type LicenseStatusValue,
   type LicenseTokenFormatValue,
 } from "./license.constants";
 import type { LicenseTokenClaims } from "./license-token-claims";
@@ -59,6 +61,32 @@ export interface IssueSelfTokenInput {
   fingerprint: string;
   label?: string;
   keyWrap?: string;
+}
+
+export interface SelfLicenseDeviceView {
+  deviceId: string;
+  label: string | null;
+  fingerprintPrefix: string;
+  boundAt: Date;
+  lastTokenIssuedAt: Date | null;
+}
+
+export interface SelfLicenseView {
+  licenseId: string;
+  productKey: string;
+  displayName: string;
+  status: LicenseStatusValue;
+  expiresAt: Date;
+  revokedAt: Date | null;
+  maxDevices: number;
+  activeDevices: number;
+  devices: SelfLicenseDeviceView[];
+}
+
+/** Derived status: revocation wins over expiry; expiry at `now` is already expired. */
+function licenseStatusOf(license: { revokedAt: Date | null; expiresAt: Date }, now: Date): LicenseStatusValue {
+  if (license.revokedAt) return "revoked";
+  return license.expiresAt <= now ? "expired" : "active";
 }
 
 /**
@@ -179,15 +207,65 @@ export class LicenseService {
     pageSize?: number;
     productId?: string;
     ownerUserId?: string;
+    status?: string;
   }): Promise<CommonListResponseDto<License>> {
     const where: Prisma.LicenseWhereInput = {};
     if (query.productId) where.productId = query.productId;
     if (query.ownerUserId) where.ownerUserId = query.ownerUserId;
+    if (query.status !== undefined) {
+      if (!(LICENSE_STATUSES as readonly string[]).includes(query.status)) {
+        throw new BadRequestException(`Unsupported status '${query.status}'.`);
+      }
+      const now = new Date();
+      if (query.status === "revoked") {
+        where.revokedAt = { not: null };
+      } else if (query.status === "expired") {
+        where.revokedAt = null;
+        where.expiresAt = { lte: now };
+      } else {
+        where.revokedAt = null;
+        where.expiresAt = { gt: now };
+      }
+    }
     return this.prisma.findManyInManyPages({
       model: Prisma.ModelName.License,
       pagination: { page: query.page, pageSize: query.pageSize },
       findManyArgs: { where, orderBy: { createdAt: "desc" } },
     });
+  }
+
+  /**
+   * List the caller's own licenses (newest first) with product metadata and
+   * active device summaries. Scoped strictly by `ownerUserId`; never returns a
+   * license owned by someone else.
+   */
+  async listSelfLicenses(ownerUserId: string): Promise<SelfLicenseView[]> {
+    const licenses = await this.prisma.license.findMany({
+      where: { ownerUserId },
+      orderBy: { createdAt: "desc" },
+      include: {
+        product: true,
+        devices: { where: { revokedAt: null }, orderBy: { boundAt: "desc" } },
+      },
+    });
+    const now = new Date();
+    return licenses.map((license) => ({
+      licenseId: license.licenseId,
+      productKey: license.product.productKey,
+      displayName: license.product.displayName,
+      status: licenseStatusOf(license, now),
+      expiresAt: license.expiresAt,
+      revokedAt: license.revokedAt,
+      maxDevices: license.maxDevices,
+      activeDevices: license.devices.length,
+      devices: license.devices.map((device) => ({
+        deviceId: device.deviceId,
+        label: device.label,
+        fingerprintPrefix: device.fingerprint.slice(0, 12),
+        boundAt: device.boundAt,
+        lastTokenIssuedAt: device.lastTokenIssuedAt,
+      })),
+    }));
   }
 
   async getLicense(licenseId: string): Promise<License> {

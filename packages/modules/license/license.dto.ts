@@ -19,6 +19,7 @@ import {
   LICENSE_MIN_APP_VERSION_PATTERN,
   LICENSE_PRODUCT_KEY_MAX_LENGTH,
   LICENSE_PRODUCT_KEY_PATTERN,
+  LICENSE_STATUSES,
   LICENSE_TOKEN_FORMATS,
   LICENSE_TOKEN_TTL_HOURS_MAX,
 } from "./license.constants";
@@ -233,11 +234,67 @@ export class ListLicensesRequestDto extends CommonListRequestDto {
   @IsString()
   @MaxLength(64)
   ownerUserId?: string;
+
+  @ApiPropertyOptional({
+    enum: LICENSE_STATUSES,
+    description: "Filter by derived status (revoked wins over expired; expiresAt <= now is expired)",
+  })
+  @IsOptional()
+  @IsIn(LICENSE_STATUSES as unknown as string[])
+  status?: string;
 }
 
 export class ListLicensesResponseDto extends CommonListResponseDto<LicenseResponseDto> {
   @ApiProperty({ type: LicenseResponseDto, isArray: true })
   declare records: LicenseResponseDto[];
+}
+
+// --- Self-service -------------------------------------------------------------
+
+export class SelfLicenseDeviceSummaryResponseDto {
+  @ApiProperty({ type: String })
+  deviceId!: string;
+
+  @ApiPropertyOptional({ type: String, nullable: true })
+  label?: string | null;
+
+  @ApiProperty({ type: String, description: "First 12 characters of the machine fingerprint" })
+  fingerprintPrefix!: string;
+
+  @ApiProperty({ type: Date })
+  boundAt!: Date;
+
+  @ApiPropertyOptional({ type: Date, nullable: true })
+  lastTokenIssuedAt?: Date | null;
+}
+
+export class SelfLicenseResponseDto {
+  @ApiProperty({ type: String })
+  licenseId!: string;
+
+  @ApiProperty({ type: String })
+  productKey!: string;
+
+  @ApiProperty({ type: String })
+  displayName!: string;
+
+  @ApiProperty({ enum: LICENSE_STATUSES })
+  status!: string;
+
+  @ApiProperty({ type: Date })
+  expiresAt!: Date;
+
+  @ApiPropertyOptional({ type: Date, nullable: true })
+  revokedAt?: Date | null;
+
+  @ApiProperty({ type: Number })
+  maxDevices!: number;
+
+  @ApiProperty({ type: Number })
+  activeDevices!: number;
+
+  @ApiProperty({ type: SelfLicenseDeviceSummaryResponseDto, isArray: true })
+  devices!: SelfLicenseDeviceSummaryResponseDto[];
 }
 
 // --- Devices -------------------------------------------------------------------
