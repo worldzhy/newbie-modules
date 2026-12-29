@@ -104,3 +104,7 @@
 - 新增自助只读端点 `GET /licenses/self`（`@RequireOwner()`，按 `ownerUserId` 收窄）：返回调用者名下许可证（按创建时间倒序），字段 `licenseId`、`productKey`、`displayName`、派生 `status`（`active` / `expired` / `revoked`）、`expiresAt`、`revokedAt`、`maxDevices`、`activeDevices` 与活跃设备摘要（`deviceId`、`label`、`fingerprintPrefix`、`boundAt`、`lastTokenIssuedAt`）；别人的许可证与不存在的同样不可见。
 - `GET /licenses` 增加可选 `status` query 筛选：`revoked`（`revokedAt` 非空）优先于 `expired`（`revokedAt` 为空且 `expiresAt <= now`），其余为 `active`；未知值返回 400。状态始终派生，不落库。
 - 无 schema / migration 变更；管理端路由权限点不变（自助路由只挂 `@RequireOwner`）。
+
+## 补记（2026-12-29，验签公钥常量改名）
+
+ledger 客户端验签公钥常量由 `LICENSE_PUBLIC_KEY` 改名为 `LICENSE_SIGNING_PUBLIC_KEY`，与服务端 `LicenseSigningKey` / `LICENSE_SIGNING_KEY_ENCRYPTION_KEY` 对齐；公钥交付 ledger 时填入新常量（模块侧无代码改动）。
