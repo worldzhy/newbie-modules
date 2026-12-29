@@ -107,3 +107,7 @@ Unfinished engineering tasks. Completed items are deleted (git history is the ar
 - [ ] **不建议拆**：`security-evaluation/judgment/aws-config/security-evaluation-aws-config.rulebook.ts`（1085）是声明式规则表，按规则条目拆反而割裂数据。模块总量参考：security-evaluation 10410、account 8171、frontend-monitor 6170、penetration-testing 4464（排除 `message-tracker/sst/**` vendored 代码）。
 
 
+
+## 待办补充（2026-12-29，license 模块落地后的余项）
+
+- [ ] [可选] **license token fixture 与 ledger Verifier 跨仓互认**：`packages/modules/license/license-ed25519-json-token-codec.test.ts` 已用 seed `[7u8;32]` 复刻 ledger 测试的同一 payload 字节；可用 ledger `crates/ledger-license` 的 `Verifier` 对本模块签出的 token 跑一次验签互认（需要跨仓夹具，非阻塞）。
