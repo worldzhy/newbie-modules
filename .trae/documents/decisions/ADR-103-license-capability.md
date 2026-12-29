@@ -72,3 +72,10 @@
 - nightwatch-backend：`NEWBIE_MODULES_REF=origin/dev npx newbie modules add license` 装配；配置主密钥环境变量并生成 Verdatis 的 staging/production 密钥；生成并提交 `module/license` schema 的 Prisma migration；出宿主装配 ADR-103；保留 `src/application/license/` 仅做产品自身 UI/订单/资产发布胶水。
 - ledger：从模块交付的公钥填入 `LICENSE_PUBLIC_KEY`；另开任务补机器指纹展示与 `license_token_refresh`；后续按模块续期契约消费，不改令牌 schema。
 - 测试：模块单测需覆盖签名 fixture、密钥加密/解密、非法状态拒绝、权限分层（service 不接受身份参数）、审计事件覆盖；注册表 manifest 需通过 CLI 严格 whitelist 与 env/config 双向校验。
+
+## 补记（2026-12-29，落地口径）
+
+- `LicenseSeat` 增加 `lastTokenIssuedAt` 可空列：续期必须返回一枚**字符串不同**的令牌（消费方以「令牌字符串变化」判定新签发并重置离线窗口），而 v1 payload 只有固定十字段。签发时 `issuedAt` 取 `max(now, lastTokenIssuedAt + 1 秒)` 并回写该列，保证同一秒内连续签发也得到不同令牌。
+- `LicenseSeat.licenseId` 外键指向 `License.licenseId`（对外唯一、不可猜的公开标识），不是内部 `License.id`；API 路径 `/licenses/:licenseId`、审计 `resourceId` 与令牌 `licenseId` 因此是同一个值。
+- 活跃席位「同 license 同 fingerprint 唯一」与「同 product 至多一个 ACTIVE 密钥」均由 service 在事务内检查（Prisma schema 无法表达 partial unique index），schema 注释已写明。
+- 自助签发/续期入口定为 `POST /license-tokens/self`（`@RequireOwner()`，按 `ownerUserId` 收窄）；管理端签发为 `POST /license-tokens`（`Create License` 权限点）。两者共用同一 `LicenseTokenSigner` 派生链。

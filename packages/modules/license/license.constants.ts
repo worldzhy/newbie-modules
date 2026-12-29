@@ -1,0 +1,41 @@
+/**
+ * Wire formats this module can sign. The enum value is stored on
+ * `LicenseProduct.tokenFormat` and selects the codec; adding a format means
+ * adding an enum value plus a codec implementation, never changing an
+ * existing codec's semantics.
+ */
+export const LICENSE_TOKEN_FORMATS = ["ED25519_JSON_V1"] as const;
+export type LicenseTokenFormatValue = (typeof LICENSE_TOKEN_FORMATS)[number];
+
+/** Module configuration path generated from `requires.config` (ADR-033). */
+export const LICENSE_KEY_ENCRYPTION_CONFIG_PATH = "modules.license.keyEncryptionKey";
+
+/** Environment variable holding the base64-encoded 32-byte master key. */
+export const LICENSE_KEY_ENCRYPTION_ENV = "LICENSE_KEY_ENCRYPTION_KEY";
+
+/** Product key shape: lowercase words separated by single hyphens. */
+export const LICENSE_PRODUCT_KEY_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const LICENSE_PRODUCT_KEY_MAX_LENGTH = 64;
+
+/** `minAppVersion` accepts dotted numeric versions only (e.g. `0.1.0`). */
+export const LICENSE_MIN_APP_VERSION_PATTERN = /^\d+(\.\d+)*$/;
+
+export const LICENSE_TOKEN_TTL_HOURS_MAX = 8760;
+
+/**
+ * Audit events emitted by this module (`license.*`). The action column always
+ * uses a finite `AuditAction` verb; rows carry only ids and the operator, never
+ * token strings, wrapped keys or private key material.
+ */
+export const LicenseAuditEvent = {
+  PRODUCT_CREATED: "license.product_created",
+  PRODUCT_UPDATED: "license.product_updated",
+  LICENSE_CREATED: "license.created",
+  LICENSE_UPDATED: "license.updated",
+  LICENSE_REVOKED: "license.revoked",
+  SEAT_BOUND: "license.seat_bound",
+  SEAT_REVOKED: "license.seat_revoked",
+  TOKEN_ISSUED: "license.issued",
+  TOKEN_REFRESHED: "license.refreshed",
+  SIGNING_KEY_CREATED: "license.signing_key_created",
+} as const;

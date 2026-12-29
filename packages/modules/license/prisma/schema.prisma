@@ -1,0 +1,108 @@
+// !! ------------------------------------------------------------ //
+// !!                  [Module] License models                    //
+// !! ------------------------------------------------------------ //
+// * LicenseProduct                                                //
+// * License                                                       //
+// * LicenseSeat                                                   //
+// * LicenseSigningKey                                             //
+// !! ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ //
+
+/// A product whose licenses and signing keys are isolated from every other
+/// product: a token signed for product A can never verify under product B.
+/// `productKey` is the stable external identity and is never rewritten.
+model LicenseProduct {
+  id          String                 @id @default(cuid())
+  productKey  String                 @unique
+  displayName String
+  tokenFormat LicenseTokenFormat
+  isActive    Boolean                @default(true)
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+  licenses    License[]
+  signingKeys LicenseSigningKey[]
+
+  @@schema("module/license")
+}
+
+/// One issued entitlement grant. `licenseId` is the unguessable public
+/// identity used by API paths and token payloads; expiry and revocation are
+/// derived facts (`expiresAt`, `revokedAt`), never stored as a status column.
+model License {
+  id            String         @id @default(cuid())
+  licenseId     String         @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  productId     String
+  product       LicenseProduct @relation(fields: [productId], references: [id], onDelete: Restrict)
+  // Host user identity as a plain scalar: the module never depends on the
+  // host's account table (order.userId precedent).
+  ownerUserId   String?
+  expiresAt     DateTime
+  tokenTtlHours Int
+  minAppVersion String
+  entitlements  String[]       @default([])
+  maxSeats      Int
+  revokedAt     DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  seats         LicenseSeat[]
+
+  @@index([productId])
+  @@index([ownerUserId])
+  @@schema("module/license")
+}
+
+/// One machine binding. `seatId` is the unguessable public identity; the
+/// fingerprint is opaque to the module. At most one active (non-revoked) seat
+/// per fingerprint within a license is enforced by the service inside a
+/// transaction — Prisma cannot express the partial unique index this needs.
+/// `lastTokenIssuedAt` makes a refreshed token differ from the previous one
+/// even when both are issued within the same epoch second.
+model LicenseSeat {
+  id                String    @id @default(cuid())
+  seatId            String    @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  licenseId         String    @db.Uuid
+  license           License   @relation(fields: [licenseId], references: [licenseId], onDelete: Cascade)
+  fingerprint       String    @db.VarChar(255)
+  label             String?   @db.VarChar(255)
+  boundAt           DateTime  @default(now())
+  revokedAt         DateTime?
+  lastTokenIssuedAt DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([licenseId])
+  @@index([fingerprint])
+  @@schema("module/license")
+}
+
+/// Ed25519 signing key pair of one product. The private key is stored only as
+/// AES-256-GCM ciphertext (`v1:<iv>:<tag>:<ciphertext>`, base64 parts) under
+/// the module's single master key environment variable. At most one ACTIVE
+/// key per product is enforced by the service transaction; issuance reads only
+/// that key.
+model LicenseSigningKey {
+  id               String                  @id @default(cuid())
+  productId        String
+  product          LicenseProduct          @relation(fields: [productId], references: [id], onDelete: Restrict)
+  // Raw 32-byte Ed25519 public key, lowercase hex.
+  publicKey        String
+  privateKeyCipher String
+  status           LicenseSigningKeyStatus @default(ACTIVE)
+  createdAt        DateTime                @default(now())
+  retiredAt        DateTime?
+
+  @@index([productId, status])
+  @@schema("module/license")
+}
+
+enum LicenseTokenFormat {
+  ED25519_JSON_V1
+
+  @@schema("module/license")
+}
+
+enum LicenseSigningKeyStatus {
+  ACTIVE
+  RETIRED
+
+  @@schema("module/license")
+}

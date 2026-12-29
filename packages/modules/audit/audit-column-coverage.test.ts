@@ -49,6 +49,7 @@ const EMITTER_MODULES = [
   "module-hub",
   "aws-secrets-manager",
   "security",
+  "license",
 ];
 
 /**
