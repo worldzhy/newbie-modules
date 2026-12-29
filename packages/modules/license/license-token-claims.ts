@@ -1,4 +1,4 @@
-import { LICENSE_TOKEN_FORMATS, type LicenseTokenFormatValue } from "./license.constants";
+import type { LicenseTokenFormatValue } from "./license.constants";
 
 /**
  * Token payload contract shared by every codec (ADR-103 D3). Times are epoch
@@ -20,9 +20,6 @@ export interface LicenseTokenClaims {
 
 /** The payload schema version understood by the `ED25519_JSON_V1` codec. */
 export const LICENSE_TOKEN_SCHEMA_VERSION = 1;
-
-/** The first token format; named in ADR-103 D3 and stored on the product row. */
-export const DEFAULT_LICENSE_TOKEN_FORMAT: LicenseTokenFormatValue = LICENSE_TOKEN_FORMATS[0];
 
 export interface LicenseTokenCodec {
   readonly format: LicenseTokenFormatValue;

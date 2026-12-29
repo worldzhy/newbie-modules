@@ -7,6 +7,9 @@
 export const LICENSE_TOKEN_FORMATS = ["ED25519_JSON_V1"] as const;
 export type LicenseTokenFormatValue = (typeof LICENSE_TOKEN_FORMATS)[number];
 
+/** The first token format; named in ADR-103 D3 and stored on the product row. */
+export const DEFAULT_LICENSE_TOKEN_FORMAT: LicenseTokenFormatValue = LICENSE_TOKEN_FORMATS[0];
+
 /** Module configuration path generated from `requires.config` (ADR-033). */
 export const LICENSE_KEY_ENCRYPTION_CONFIG_PATH = "modules.license.keyEncryptionKey";
 

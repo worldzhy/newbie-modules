@@ -3,7 +3,12 @@ import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import type { CommonListResponseDto } from "@devbie/newbie/common.dto";
 import { Prisma, type License, type LicenseProduct, type LicenseSeat } from "@generated/prisma/client";
 import { AuditAction, AuditActorType, AuditLogService } from "@modules/audit/audit-log.service";
-import { DEFAULT_LICENSE_TOKEN_FORMAT, LICENSE_TOKEN_FORMATS, LicenseAuditEvent } from "./license.constants";
+import {
+  DEFAULT_LICENSE_TOKEN_FORMAT,
+  LICENSE_TOKEN_FORMATS,
+  LicenseAuditEvent,
+  type LicenseTokenFormatValue,
+} from "./license.constants";
 import type { LicenseTokenClaims } from "./license-token-claims";
 import { LicenseTokenSigner } from "./license-token-signer";
 import { isValidKeyWrap, isValidProductKey, licenseSettingsProblems } from "./license-validators";
@@ -107,10 +112,11 @@ export class LicenseService {
     if (!displayName) {
       throw new BadRequestException("displayName must not be blank.");
     }
-    const tokenFormat = params.tokenFormat ?? DEFAULT_LICENSE_TOKEN_FORMAT;
-    if (!(LICENSE_TOKEN_FORMATS as readonly string[]).includes(tokenFormat)) {
-      throw new BadRequestException(`Unsupported tokenFormat '${tokenFormat}'.`);
+    const requestedFormat = params.tokenFormat ?? DEFAULT_LICENSE_TOKEN_FORMAT;
+    if (!(LICENSE_TOKEN_FORMATS as readonly string[]).includes(requestedFormat)) {
+      throw new BadRequestException(`Unsupported tokenFormat '${requestedFormat}'.`);
     }
+    const tokenFormat = requestedFormat as LicenseTokenFormatValue;
     const existing = await this.prisma.licenseProduct.findUnique({ where: { productKey } });
     if (existing) {
       throw new ConflictException(`License product '${productKey}' already exists.`);

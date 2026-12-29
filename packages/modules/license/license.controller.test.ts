@@ -87,7 +87,7 @@ void describe("LicenseController", () => {
     const anonymous = {} as UserRequest;
 
     await assert.rejects(
-      () =>
+      async () =>
         controller.createProduct(anonymous, {
           productKey: "example-product",
           displayName: "Example Product",
@@ -95,14 +95,14 @@ void describe("LicenseController", () => {
       UnauthorizedException,
     );
     await assert.rejects(
-      () =>
+      async () =>
         controller.issueSelfToken(anonymous, {
           productKey: "example-product",
           fingerprint: "fingerprint-a",
         }),
       UnauthorizedException,
     );
-    await assert.rejects(() => controller.revokeLicense(anonymous, "license-1"), UnauthorizedException);
+    await assert.rejects(async () => controller.revokeLicense(anonymous, "license-1"), UnauthorizedException);
     assert.deepEqual(calls, []);
   });
 

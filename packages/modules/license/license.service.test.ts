@@ -747,11 +747,23 @@ test("issueSelfToken is scoped by ownerUserId and productKey", async () => {
 
 test("issueSelfToken rejects revoked/expired licenses and a full seat cap", async () => {
   const revoked = buildService({ ...BASE_SEED, licenses: [licenseRow({ revokedAt: NOW })] });
+  // Implicit lookup only considers active licenses, so a revoked one is not found.
   await assert.rejects(
     () =>
       revoked.service.issueSelfToken({
         ownerUserId: "user-1",
         productKey: "example-product",
+        fingerprint: "fingerprint-new",
+      }),
+    NotFoundException,
+  );
+  // An explicit license id surfaces the revocation as a 400.
+  await assert.rejects(
+    () =>
+      revoked.service.issueSelfToken({
+        ownerUserId: "user-1",
+        productKey: "example-product",
+        licenseId: "11111111-1111-4111-8111-111111111111",
         fingerprint: "fingerprint-new",
       }),
     BadRequestException,
