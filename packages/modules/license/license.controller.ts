@@ -5,21 +5,21 @@ import { RequireOwner } from "@modules/security/authorization/require-owner.deco
 import { RequirePermission } from "@modules/security/authorization/require-permission.decorator";
 import { UserRequest } from "@modules/security/security.interface";
 import {
-  BindLicenseSeatRequestDto,
+  BindLicenseDeviceRequestDto,
   CreateLicenseProductRequestDto,
   CreateLicenseRequestDto,
   IssueLicenseTokenRequestDto,
   IssueSelfLicenseTokenRequestDto,
   LicenseProductResponseDto,
   LicenseResponseDto,
-  LicenseSeatResponseDto,
+  LicenseDeviceResponseDto,
   LicenseTokenResponseDto,
   ListLicenseProductsRequestDto,
   ListLicenseProductsResponseDto,
   ListLicensesRequestDto,
   ListLicensesResponseDto,
-  ListLicenseSeatsRequestDto,
-  ListLicenseSeatsResponseDto,
+  ListLicenseDevicesRequestDto,
+  ListLicenseDevicesResponseDto,
   UpdateLicenseProductRequestDto,
   UpdateLicenseRequestDto,
 } from "./license.dto";
@@ -121,7 +121,7 @@ export class LicenseController {
       tokenTtlHours: body.tokenTtlHours,
       minAppVersion: body.minAppVersion,
       entitlements: body.entitlements,
-      maxSeats: body.maxSeats,
+      maxDevices: body.maxDevices,
     });
   }
 
@@ -135,7 +135,7 @@ export class LicenseController {
 
   @Patch("licenses/:licenseId")
   @RequirePermission(PermissionAction.Update, Prisma.ModelName.License)
-  @ApiOperation({ summary: "Update a license's expiry, TTL, version floor, entitlements or seat cap" })
+  @ApiOperation({ summary: "Update a license's expiry, TTL, version floor, entitlements or device cap" })
   @ApiResponse({ status: 200, type: LicenseResponseDto })
   updateLicense(
     @Req() req: UserRequest,
@@ -148,77 +148,80 @@ export class LicenseController {
       tokenTtlHours: body.tokenTtlHours,
       minAppVersion: body.minAppVersion,
       entitlements: body.entitlements,
-      maxSeats: body.maxSeats,
+      maxDevices: body.maxDevices,
     });
   }
 
   @Delete("licenses/:licenseId")
   @RequirePermission(PermissionAction.Delete, Prisma.ModelName.License)
-  @ApiOperation({ summary: "Revoke a license and its active seats" })
+  @ApiOperation({ summary: "Revoke a license and its active devices" })
   @ApiResponse({ status: 200, type: LicenseResponseDto })
   revokeLicense(@Req() req: UserRequest, @Param("licenseId") licenseId: string): Promise<LicenseResponseDto> {
     return this.licenseService.revokeLicense(licenseId, { actorId: requireUserId(req) });
   }
 
-  // --- Seats -----------------------------------------------------------------
+  // --- Devices -----------------------------------------------------------------
 
-  @Get("licenses/:licenseId/seats")
-  @RequirePermission(PermissionAction.List, Prisma.ModelName.LicenseSeat)
-  @ApiOperation({ summary: "List seats of one license" })
-  @ApiResponse({ status: 200, type: ListLicenseSeatsResponseDto })
-  listSeats(
+  @Get("licenses/:licenseId/devices")
+  @RequirePermission(PermissionAction.List, Prisma.ModelName.LicenseDevice)
+  @ApiOperation({ summary: "List devices of one license" })
+  @ApiResponse({ status: 200, type: ListLicenseDevicesResponseDto })
+  listDevices(
     @Param("licenseId") licenseId: string,
-    @Query() query: ListLicenseSeatsRequestDto,
-  ): Promise<ListLicenseSeatsResponseDto> {
-    return this.licenseService.listSeats(licenseId, query);
+    @Query() query: ListLicenseDevicesRequestDto,
+  ): Promise<ListLicenseDevicesResponseDto> {
+    return this.licenseService.listDevices(licenseId, query);
   }
 
-  @Post("licenses/:licenseId/seats")
-  @RequirePermission(PermissionAction.Create, Prisma.ModelName.LicenseSeat)
-  @ApiOperation({ summary: "Bind a seat to a machine fingerprint" })
-  @ApiResponse({ status: 201, type: LicenseSeatResponseDto })
-  bindSeat(
+  @Post("licenses/:licenseId/devices")
+  @RequirePermission(PermissionAction.Create, Prisma.ModelName.LicenseDevice)
+  @ApiOperation({ summary: "Bind a device to a machine fingerprint" })
+  @ApiResponse({ status: 201, type: LicenseDeviceResponseDto })
+  bindDevice(
     @Req() req: UserRequest,
     @Param("licenseId") licenseId: string,
-    @Body() body: BindLicenseSeatRequestDto,
-  ): Promise<LicenseSeatResponseDto> {
-    return this.licenseService.bindSeat(licenseId, {
+    @Body() body: BindLicenseDeviceRequestDto,
+  ): Promise<LicenseDeviceResponseDto> {
+    return this.licenseService.bindDevice(licenseId, {
       actorId: requireUserId(req),
       fingerprint: body.fingerprint,
       label: body.label,
     });
   }
 
-  @Get("licenses/:licenseId/seats/:seatId")
-  @RequirePermission(PermissionAction.Get, Prisma.ModelName.LicenseSeat)
-  @ApiOperation({ summary: "Get one seat of a license" })
-  @ApiResponse({ status: 200, type: LicenseSeatResponseDto })
-  getSeat(@Param("licenseId") licenseId: string, @Param("seatId") seatId: string): Promise<LicenseSeatResponseDto> {
-    return this.licenseService.getSeat(licenseId, seatId);
+  @Get("licenses/:licenseId/devices/:deviceId")
+  @RequirePermission(PermissionAction.Get, Prisma.ModelName.LicenseDevice)
+  @ApiOperation({ summary: "Get one device of a license" })
+  @ApiResponse({ status: 200, type: LicenseDeviceResponseDto })
+  getDevice(
+    @Param("licenseId") licenseId: string,
+    @Param("deviceId") deviceId: string,
+  ): Promise<LicenseDeviceResponseDto> {
+    return this.licenseService.getDevice(licenseId, deviceId);
   }
 
-  @Delete("licenses/:licenseId/seats/:seatId")
-  @RequirePermission(PermissionAction.Delete, Prisma.ModelName.LicenseSeat)
-  @ApiOperation({ summary: "Revoke one seat" })
-  @ApiResponse({ status: 200, type: LicenseSeatResponseDto })
-  revokeSeat(
+  @Delete("licenses/:licenseId/devices/:deviceId")
+  @RequirePermission(PermissionAction.Delete, Prisma.ModelName.LicenseDevice)
+  @ApiOperation({ summary: "Revoke one device" })
+  @ApiResponse({ status: 200, type: LicenseDeviceResponseDto })
+  revokeDevice(
     @Req() req: UserRequest,
     @Param("licenseId") licenseId: string,
-    @Param("seatId") seatId: string,
-  ): Promise<LicenseSeatResponseDto> {
-    return this.licenseService.revokeSeat(licenseId, seatId, { actorId: requireUserId(req) });
+    @Param("deviceId") deviceId: string,
+  ): Promise<LicenseDeviceResponseDto> {
+    return this.licenseService.revokeDevice(licenseId, deviceId, { actorId: requireUserId(req) });
   }
 
   // --- Tokens ----------------------------------------------------------------
 
   @Post("license-tokens")
   @RequirePermission(PermissionAction.Create, Prisma.ModelName.License)
-  @ApiOperation({ summary: "Issue a signed license token for an existing seat" })
+  @ApiOperation({ summary: "Issue a signed license token for an existing device" })
   @ApiResponse({ status: 201, type: LicenseTokenResponseDto })
   issueToken(@Req() req: UserRequest, @Body() body: IssueLicenseTokenRequestDto): Promise<LicenseTokenResponseDto> {
     return this.licenseService.issueToken({
       actorId: requireUserId(req),
-      seatId: body.seatId,
+      deviceId: body.deviceId,
       keyWrap: body.keyWrap,
     });
   }
@@ -230,7 +233,7 @@ export class LicenseController {
    */
   @Post("license-tokens/self")
   @RequireOwner()
-  @ApiOperation({ summary: "Bind or reuse a seat for the caller's license and issue a signed token" })
+  @ApiOperation({ summary: "Bind or reuse a device for the caller's license and issue a signed token" })
   @ApiResponse({ status: 201, type: LicenseTokenResponseDto })
   issueSelfToken(
     @Req() req: UserRequest,

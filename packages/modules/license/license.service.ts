@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
 import type { CommonListResponseDto } from "@devbie/newbie/common.dto";
-import { Prisma, type License, type LicenseProduct, type LicenseSeat } from "@generated/prisma/client";
+import { Prisma, type License, type LicenseProduct, type LicenseDevice } from "@generated/prisma/client";
 import { AuditAction, AuditActorType, AuditLogService } from "@modules/audit/audit-log.service";
 import {
   DEFAULT_LICENSE_TOKEN_FORMAT,
@@ -16,7 +16,7 @@ import { isValidKeyWrap, isValidProductKey, licenseSettingsProblems } from "./li
 export interface IssuedLicenseToken {
   token: string;
   licenseId: string;
-  seatId: string;
+  deviceId: string;
   fingerprint: string;
   issuedAt: number;
   expiresAt: number;
@@ -33,7 +33,7 @@ export interface CreateLicenseInput {
   tokenTtlHours: number;
   minAppVersion: string;
   entitlements?: string[];
-  maxSeats: number;
+  maxDevices: number;
 }
 
 export interface UpdateLicenseInput {
@@ -42,10 +42,10 @@ export interface UpdateLicenseInput {
   tokenTtlHours?: number;
   minAppVersion?: string;
   entitlements?: string[];
-  maxSeats?: number;
+  maxDevices?: number;
 }
 
-export interface BindSeatInput {
+export interface BindDeviceInput {
   actorId: string;
   fingerprint: string;
   label?: string;
@@ -213,7 +213,7 @@ export class LicenseService {
       tokenTtlHours: params.tokenTtlHours,
       minAppVersion: params.minAppVersion,
       entitlements,
-      maxSeats: params.maxSeats,
+      maxDevices: params.maxDevices,
     });
     if (problems.length > 0) {
       throw new BadRequestException(problems.join("; "));
@@ -227,7 +227,7 @@ export class LicenseService {
         tokenTtlHours: params.tokenTtlHours,
         minAppVersion: params.minAppVersion,
         entitlements,
-        maxSeats: params.maxSeats,
+        maxDevices: params.maxDevices,
       },
     });
     await this.auditLogService.record(LicenseAuditEvent.LICENSE_CREATED, {
@@ -236,7 +236,7 @@ export class LicenseService {
       action: AuditAction.CREATE,
       resourceType: Prisma.ModelName.License,
       resourceId: license.licenseId,
-      detail: { productId: product.id, ownerUserId, maxSeats: license.maxSeats },
+      detail: { productId: product.id, ownerUserId, maxDevices: license.maxDevices },
     });
     return license;
   }
@@ -252,7 +252,7 @@ export class LicenseService {
     if (params.tokenTtlHours !== undefined) data.tokenTtlHours = params.tokenTtlHours;
     if (params.minAppVersion !== undefined) data.minAppVersion = params.minAppVersion;
     if (params.entitlements !== undefined) data.entitlements = params.entitlements;
-    if (params.maxSeats !== undefined) data.maxSeats = params.maxSeats;
+    if (params.maxDevices !== undefined) data.maxDevices = params.maxDevices;
     if (Object.keys(data).length === 0) {
       throw new BadRequestException("No updatable field was provided.");
     }
@@ -262,18 +262,18 @@ export class LicenseService {
       tokenTtlHours: params.tokenTtlHours ?? license.tokenTtlHours,
       minAppVersion: params.minAppVersion ?? license.minAppVersion,
       entitlements: params.entitlements ?? license.entitlements,
-      maxSeats: params.maxSeats ?? license.maxSeats,
+      maxDevices: params.maxDevices ?? license.maxDevices,
     });
     if (problems.length > 0) {
       throw new BadRequestException(problems.join("; "));
     }
-    if (params.maxSeats !== undefined) {
-      const activeSeats = await this.prisma.licenseSeat.count({
+    if (params.maxDevices !== undefined) {
+      const activeDevices = await this.prisma.licenseDevice.count({
         where: { licenseId, revokedAt: null },
       });
-      if (params.maxSeats < activeSeats) {
+      if (params.maxDevices < activeDevices) {
         throw new BadRequestException(
-          `maxSeats (${params.maxSeats}) cannot be lower than the ${activeSeats} active seat(s) on this license.`,
+          `maxDevices (${params.maxDevices}) cannot be lower than the ${activeDevices} active device(s) on this license.`,
         );
       }
     }
@@ -289,13 +289,13 @@ export class LicenseService {
         expiresAt: updated.expiresAt.toISOString(),
         tokenTtlHours: updated.tokenTtlHours,
         minAppVersion: updated.minAppVersion,
-        maxSeats: updated.maxSeats,
+        maxDevices: updated.maxDevices,
       },
     });
     return updated;
   }
 
-  /** Revoke a whole license and its active seats; already revoked is returned unchanged. */
+  /** Revoke a whole license and its active devices; already revoked is returned unchanged. */
   async revokeLicense(licenseId: string, params: { actorId: string }): Promise<License> {
     const license = await this.getLicense(licenseId);
     if (license.revokedAt) {
@@ -305,7 +305,7 @@ export class LicenseService {
     const revokedAt = new Date();
     const [updated] = await this.prisma.$transaction([
       this.prisma.license.update({ where: { licenseId }, data: { revokedAt } }),
-      this.prisma.licenseSeat.updateMany({
+      this.prisma.licenseDevice.updateMany({
         where: { licenseId, revokedAt: null },
         data: { revokedAt },
       }),
@@ -321,85 +321,87 @@ export class LicenseService {
     return updated;
   }
 
-  // --- Seats -----------------------------------------------------------------
+  // --- Devices -----------------------------------------------------------------
 
-  async listSeats(
+  async listDevices(
     licenseId: string,
     query: { page?: number; pageSize?: number },
-  ): Promise<CommonListResponseDto<LicenseSeat>> {
+  ): Promise<CommonListResponseDto<LicenseDevice>> {
     await this.getLicense(licenseId);
     return this.prisma.findManyInManyPages({
-      model: Prisma.ModelName.LicenseSeat,
+      model: Prisma.ModelName.LicenseDevice,
       pagination: { page: query.page, pageSize: query.pageSize },
       findManyArgs: { where: { licenseId }, orderBy: { boundAt: "desc" } },
     });
   }
 
-  async getSeat(licenseId: string, seatId: string): Promise<LicenseSeat> {
-    const seat = await this.prisma.licenseSeat.findUnique({ where: { seatId } });
-    if (!seat || seat.licenseId !== licenseId) {
-      throw new NotFoundException(`Seat '${seatId}' does not exist on license '${licenseId}'.`);
+  async getDevice(licenseId: string, deviceId: string): Promise<LicenseDevice> {
+    const device = await this.prisma.licenseDevice.findUnique({ where: { deviceId } });
+    if (!device || device.licenseId !== licenseId) {
+      throw new NotFoundException(`Device '${deviceId}' does not exist on license '${licenseId}'.`);
     }
-    return seat;
+    return device;
   }
 
-  async bindSeat(licenseId: string, params: BindSeatInput): Promise<LicenseSeat> {
+  async bindDevice(licenseId: string, params: BindDeviceInput): Promise<LicenseDevice> {
     const fingerprint = params.fingerprint.trim();
     if (!fingerprint) {
       throw new BadRequestException("fingerprint must not be empty.");
     }
     const label = params.label?.trim() || null;
 
-    const seat = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const device = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const license = await tx.license.findUnique({ where: { licenseId } });
       if (!license) {
         throw new NotFoundException(`License '${licenseId}' does not exist.`);
       }
       if (license.revokedAt) {
-        throw new BadRequestException("A revoked license cannot bind seats.");
+        throw new BadRequestException("A revoked license cannot bind devices.");
       }
       if (license.expiresAt <= new Date()) {
-        throw new BadRequestException("An expired license cannot bind seats.");
+        throw new BadRequestException("An expired license cannot bind devices.");
       }
-      const existing = await tx.licenseSeat.findFirst({
+      const existing = await tx.licenseDevice.findFirst({
         where: { licenseId, fingerprint, revokedAt: null },
       });
       if (existing) {
-        throw new ConflictException(`Fingerprint is already bound to active seat '${existing.seatId}'.`);
+        throw new ConflictException(`Fingerprint is already bound to active device '${existing.deviceId}'.`);
       }
-      const activeSeats = await tx.licenseSeat.count({ where: { licenseId, revokedAt: null } });
-      if (activeSeats >= license.maxSeats) {
-        throw new BadRequestException(`License '${licenseId}' has reached its maxSeats limit (${license.maxSeats}).`);
+      const activeDevices = await tx.licenseDevice.count({ where: { licenseId, revokedAt: null } });
+      if (activeDevices >= license.maxDevices) {
+        throw new BadRequestException(
+          `License '${licenseId}' has reached its maxDevices limit (${license.maxDevices}).`,
+        );
       }
-      return tx.licenseSeat.create({ data: { licenseId, fingerprint, label } });
+      return tx.licenseDevice.create({ data: { licenseId, fingerprint, label } });
     });
 
-    await this.auditLogService.record(LicenseAuditEvent.SEAT_BOUND, {
+    await this.auditLogService.record(LicenseAuditEvent.DEVICE_BOUND, {
       actorType: AuditActorType.USER,
       actorId: params.actorId,
       action: AuditAction.CREATE,
-      resourceType: Prisma.ModelName.LicenseSeat,
-      resourceId: seat.seatId,
+      resourceType: Prisma.ModelName.LicenseDevice,
+      resourceId: device.deviceId,
       detail: { licenseId },
     });
-    return seat;
+    return device;
   }
 
-  async revokeSeat(licenseId: string, seatId: string, params: { actorId: string }): Promise<LicenseSeat> {
-    const seat = await this.getSeat(licenseId, seatId);
-    if (seat.revokedAt) {
-      return seat;
+  async revokeDevice(licenseId: string, deviceId: string, params: { actorId: string }): Promise<LicenseDevice> {
+    const device = await this.getDevice(licenseId, deviceId);
+    if (device.revokedAt) {
+      return device;
     }
-    const updated = await this.prisma.licenseSeat.update({
-      where: { seatId },
+    const updated = await this.prisma.licenseDevice.update({
+      where: { deviceId },
       data: { revokedAt: new Date() },
     });
-    await this.auditLogService.record(LicenseAuditEvent.SEAT_REVOKED, {
+    await this.auditLogService.record(LicenseAuditEvent.DEVICE_REVOKED, {
       actorType: AuditActorType.USER,
       actorId: params.actorId,
       action: AuditAction.REVOKE,
-      resourceType: Prisma.ModelName.LicenseSeat,
-      resourceId: seatId,
+      resourceType: Prisma.ModelName.LicenseDevice,
+      resourceId: deviceId,
       detail: { licenseId },
     });
     return updated;
@@ -407,24 +409,24 @@ export class LicenseService {
 
   // --- Tokens ----------------------------------------------------------------
 
-  /** Issue a token for an existing seat; the seat's license/product/key are derived. */
-  async issueToken(params: { actorId: string; seatId: string; keyWrap?: string }): Promise<IssuedLicenseToken> {
+  /** Issue a token for an existing device; the device's license/product/key are derived. */
+  async issueToken(params: { actorId: string; deviceId: string; keyWrap?: string }): Promise<IssuedLicenseToken> {
     const keyWrap = params.keyWrap ?? "";
     if (!isValidKeyWrap(keyWrap)) {
       throw new BadRequestException("keyWrap must be empty or base64url (no padding) decoding to exactly 32 bytes.");
     }
-    const seat = await this.prisma.licenseSeat.findUnique({
-      where: { seatId: params.seatId },
+    const device = await this.prisma.licenseDevice.findUnique({
+      where: { deviceId: params.deviceId },
       include: { license: { include: { product: true } } },
     });
-    if (!seat) {
-      throw new NotFoundException(`Seat '${params.seatId}' does not exist.`);
+    if (!device) {
+      throw new NotFoundException(`Device '${params.deviceId}' does not exist.`);
     }
 
-    const signed = await this.signSeatToken({
-      seat,
-      license: seat.license,
-      product: seat.license.product,
+    const signed = await this.signDeviceToken({
+      device,
+      license: device.license,
+      product: device.license.product,
       keyWrap,
     });
     await this.auditLogService.record(LicenseAuditEvent.TOKEN_ISSUED, {
@@ -432,15 +434,15 @@ export class LicenseService {
       actorId: params.actorId,
       action: AuditAction.ISSUE,
       resourceType: Prisma.ModelName.License,
-      resourceId: seat.license.licenseId,
-      detail: { seatId: seat.seatId },
+      resourceId: device.license.licenseId,
+      detail: { deviceId: device.deviceId },
     });
     return this.toIssuedToken(signed.token, signed.claims);
   }
 
   /**
    * Self-service activation and renewal (Bearer session): the caller submits
-   * the machine fingerprint for one of their own licenses. The seat is bound on
+   * the machine fingerprint for one of their own licenses. The device is bound on
    * first use and reused afterwards; every call returns a freshly signed token.
    */
   async issueSelfToken(params: IssueSelfTokenInput): Promise<IssuedLicenseToken> {
@@ -482,59 +484,59 @@ export class LicenseService {
       throw new BadRequestException(`License product '${product.productKey}' is inactive.`);
     }
 
-    let seat = await this.prisma.licenseSeat.findFirst({
+    let device = await this.prisma.licenseDevice.findFirst({
       where: { licenseId: license.licenseId, fingerprint, revokedAt: null },
     });
     let refreshed = true;
-    if (!seat) {
-      const activeSeats = await this.prisma.licenseSeat.count({
+    if (!device) {
+      const activeDevices = await this.prisma.licenseDevice.count({
         where: { licenseId: license.licenseId, revokedAt: null },
       });
-      if (activeSeats >= license.maxSeats) {
+      if (activeDevices >= license.maxDevices) {
         throw new BadRequestException(
-          `License '${license.licenseId}' has reached its maxSeats limit (${license.maxSeats}).`,
+          `License '${license.licenseId}' has reached its maxDevices limit (${license.maxDevices}).`,
         );
       }
-      seat = await this.prisma.licenseSeat.create({
+      device = await this.prisma.licenseDevice.create({
         data: { licenseId: license.licenseId, fingerprint, label: params.label?.trim() || null },
       });
       refreshed = false;
-      await this.auditLogService.record(LicenseAuditEvent.SEAT_BOUND, {
+      await this.auditLogService.record(LicenseAuditEvent.DEVICE_BOUND, {
         actorType: AuditActorType.USER,
         actorId: params.ownerUserId,
         action: AuditAction.CREATE,
-        resourceType: Prisma.ModelName.LicenseSeat,
-        resourceId: seat.seatId,
+        resourceType: Prisma.ModelName.LicenseDevice,
+        resourceId: device.deviceId,
         detail: { licenseId: license.licenseId },
       });
     }
 
-    const signed = await this.signSeatToken({ seat, license, product, keyWrap });
+    const signed = await this.signDeviceToken({ device, license, product, keyWrap });
     await this.auditLogService.record(refreshed ? LicenseAuditEvent.TOKEN_REFRESHED : LicenseAuditEvent.TOKEN_ISSUED, {
       actorType: AuditActorType.USER,
       actorId: params.ownerUserId,
       action: AuditAction.ISSUE,
       resourceType: Prisma.ModelName.License,
       resourceId: license.licenseId,
-      detail: { seatId: seat.seatId },
+      detail: { deviceId: device.deviceId },
     });
     return this.toIssuedToken(signed.token, signed.claims);
   }
 
   /**
-   * Sign a token for one seat. `issuedAt` is nudged past the seat's previous
+   * Sign a token for one device. `issuedAt` is nudged past the device's previous
    * issuance so a renewal always yields a different token string, even when
    * two calls land in the same epoch second.
    */
-  private async signSeatToken(params: {
-    seat: LicenseSeat;
+  private async signDeviceToken(params: {
+    device: LicenseDevice;
     license: License;
     product: LicenseProduct;
     keyWrap: string;
   }): Promise<{ token: string; claims: LicenseTokenClaims }> {
-    const { seat, license, product } = params;
-    if (seat.revokedAt) {
-      throw new BadRequestException(`Seat '${seat.seatId}' is revoked and cannot receive a token.`);
+    const { device, license, product } = params;
+    if (device.revokedAt) {
+      throw new BadRequestException(`Device '${device.deviceId}' is revoked and cannot receive a token.`);
     }
     if (license.revokedAt) {
       throw new BadRequestException(`License '${license.licenseId}' is revoked and cannot issue tokens.`);
@@ -547,16 +549,16 @@ export class LicenseService {
       throw new BadRequestException(`License '${license.licenseId}' has expired.`);
     }
 
-    const issuedAtSeconds = nextIssuedAtSeconds(seat.lastTokenIssuedAt, now);
-    const signed = await this.tokenSigner.signForSeat({
+    const issuedAtSeconds = nextIssuedAtSeconds(device.lastTokenIssuedAt, now);
+    const signed = await this.tokenSigner.signForDevice({
       product,
       license,
-      seat,
+      device,
       keyWrap: params.keyWrap,
       issuedAtSeconds,
     });
-    await this.prisma.licenseSeat.update({
-      where: { seatId: seat.seatId },
+    await this.prisma.licenseDevice.update({
+      where: { deviceId: device.deviceId },
       data: { lastTokenIssuedAt: new Date(issuedAtSeconds * 1000) },
     });
     return signed;
@@ -566,7 +568,7 @@ export class LicenseService {
     return {
       token,
       licenseId: claims.licenseId,
-      seatId: claims.seatId,
+      deviceId: claims.deviceId,
       fingerprint: claims.fingerprint,
       issuedAt: claims.issuedAt,
       expiresAt: claims.expiresAt,
@@ -577,7 +579,7 @@ export class LicenseService {
   }
 }
 
-/** Epoch seconds for the next token: strictly later than the seat's last issuance. */
+/** Epoch seconds for the next token: strictly later than the device's last issuance. */
 function nextIssuedAtSeconds(lastTokenIssuedAt: Date | null, now: Date): number {
   const nowSeconds = Math.floor(now.getTime() / 1000);
   if (!lastTokenIssuedAt) return nowSeconds;

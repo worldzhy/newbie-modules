@@ -49,14 +49,14 @@ test("keyWrap is empty or base64url without padding decoding to exactly 32 bytes
   }
 });
 
-test("license settings problems cover date, TTL, version, entitlements and seats", () => {
+test("license settings problems cover date, TTL, version, entitlements and devices", () => {
   assert.deepEqual(
     licenseSettingsProblems({
       expiresAt: new Date("2030-01-01T00:00:00Z"),
       tokenTtlHours: 72,
       minAppVersion: "0.1.0",
       entitlements: ["licensed.run"],
-      maxSeats: 1,
+      maxDevices: 1,
     }),
     [],
   );
@@ -66,7 +66,7 @@ test("license settings problems cover date, TTL, version, entitlements and seats
     tokenTtlHours: 0,
     minAppVersion: "0.1.0-beta",
     entitlements: ["licensed.run"],
-    maxSeats: 0,
+    maxDevices: 0,
   });
   assert.equal(problems.length, 4);
 });
@@ -75,7 +75,7 @@ test("token claims problems enforce the pre-sign contract", () => {
   const valid: LicenseTokenClaimsShape = {
     schemaVersion: 1,
     licenseId: "lic-1",
-    seatId: "seat-1",
+    deviceId: "device-1",
     fingerprint: "machine-a",
     issuedAt: 1_700_000_000,
     expiresAt: 1_700_086_400,

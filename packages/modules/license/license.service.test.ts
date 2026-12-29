@@ -13,7 +13,7 @@ import { LicenseService } from "./license.service";
 /**
  * Behavior tests for LicenseService + LicenseTokenSigner (ADR-103). Prisma is
  * replaced by an in-memory fake so the tests exercise validation, scope
- * scoping, seat binding limits, token issuance and audit payloads without a
+ * scoping, device binding limits, token issuance and audit payloads without a
  * database. Real Ed25519 signing runs against a generated key pair.
  */
 
@@ -52,7 +52,7 @@ function licenseRow(overrides: Record<string, unknown> = {}) {
     tokenTtlHours: 72,
     minAppVersion: "0.1.0",
     entitlements: ["licensed.run"],
-    maxSeats: 2,
+    maxDevices: 2,
     revokedAt: null,
     createdAt: NOW,
     updatedAt: NOW,
@@ -60,10 +60,10 @@ function licenseRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function seatRow(overrides: Record<string, unknown> = {}) {
+function deviceRow(overrides: Record<string, unknown> = {}) {
   return {
-    id: "seat-row-1",
-    seatId: "22222222-2222-4222-8222-222222222222",
+    id: "device-row-1",
+    deviceId: "22222222-2222-4222-8222-222222222222",
     licenseId: "11111111-1111-4111-8111-111111111111",
     fingerprint: "fingerprint-a",
     label: null,
@@ -92,7 +92,7 @@ function signingKeyRow(overrides: Record<string, unknown> = {}) {
 interface Seed {
   products?: Record<string, unknown>[];
   licenses?: Record<string, unknown>[];
-  seats?: Record<string, unknown>[];
+  devices?: Record<string, unknown>[];
   signingKeys?: Record<string, unknown>[];
 }
 
@@ -115,7 +115,7 @@ function sortRows(rows: Record<string, unknown>[], orderBy: Record<string, strin
 function createFakePrisma(seed: Seed = {}) {
   const products = (seed.products ?? []).map((row) => ({ ...row }));
   const licenses = (seed.licenses ?? []).map((row) => ({ ...row }));
-  const seats = (seed.seats ?? []).map((row) => ({ ...row }));
+  const devices = (seed.devices ?? []).map((row) => ({ ...row }));
   const signingKeys = (seed.signingKeys ?? []).map((row) => ({ ...row }));
   let sequence = 0;
   const nextId = (prefix: string) => `${prefix}-${++sequence}`;
@@ -124,10 +124,10 @@ function createFakePrisma(seed: Seed = {}) {
     if (!license || !include?.product) return license;
     return { ...license, product: products.find((product) => product.id === license.productId) ?? null };
   };
-  const withLicense = (seat: Record<string, unknown> | null, include: any) => {
-    if (!seat || !include?.license) return seat;
-    const license = licenses.find((row) => row.licenseId === seat.licenseId) ?? null;
-    return { ...seat, license: withProduct(license, include.license.include) };
+  const withLicense = (device: Record<string, unknown> | null, include: any) => {
+    if (!device || !include?.license) return device;
+    const license = licenses.find((row) => row.licenseId === device.licenseId) ?? null;
+    return { ...device, license: withProduct(license, include.license.include) };
   };
 
   const prisma: any = {
@@ -190,25 +190,26 @@ function createFakePrisma(seed: Seed = {}) {
         return row;
       },
     },
-    licenseSeat: {
+    licenseDevice: {
       findUnique: async ({ where, include }: any) => {
         const row =
-          seats.find((candidate) => (where.seatId ? candidate.seatId === where.seatId : candidate.id === where.id)) ??
-          null;
+          devices.find((candidate) =>
+            where.deviceId ? candidate.deviceId === where.deviceId : candidate.id === where.id,
+          ) ?? null;
         return withLicense(row, include);
       },
       findFirst: async ({ where, orderBy, include }: any) => {
         const row =
           sortRows(
-            seats.filter((candidate) => matches(candidate, where)),
+            devices.filter((candidate) => matches(candidate, where)),
             orderBy,
           )[0] ?? null;
         return withLicense(row, include);
       },
       create: async ({ data }: any) => {
         const row = {
-          id: nextId("seat-row"),
-          seatId: `44444444-4444-4444-8444-${String(++sequence).padStart(12, "0")}`,
+          id: nextId("device-row"),
+          deviceId: `44444444-4444-4444-8444-${String(++sequence).padStart(12, "0")}`,
           boundAt: new Date(),
           revokedAt: null,
           lastTokenIssuedAt: null,
@@ -216,28 +217,28 @@ function createFakePrisma(seed: Seed = {}) {
           updatedAt: new Date(),
           ...data,
         };
-        seats.push(row);
+        devices.push(row);
         return row;
       },
       update: async ({ where, data }: any) => {
-        const row = seats.find((candidate) => candidate.seatId === where.seatId);
-        if (!row) throw new Error("licenseSeat not found");
+        const row = devices.find((candidate) => candidate.deviceId === where.deviceId);
+        if (!row) throw new Error("licenseDevice not found");
         Object.assign(row, data, { updatedAt: new Date() });
         return row;
       },
       updateMany: async ({ where, data }: any) => {
-        const targets = seats.filter((candidate) => matches(candidate, where));
+        const targets = devices.filter((candidate) => matches(candidate, where));
         for (const row of targets) Object.assign(row, data, { updatedAt: new Date() });
         return { count: targets.length };
       },
-      count: async ({ where }: any) => seats.filter((candidate) => matches(candidate, where)).length,
+      count: async ({ where }: any) => devices.filter((candidate) => matches(candidate, where)).length,
     },
     licenseSigningKey: {
       findFirst: async ({ where }: any) => signingKeys.find((candidate) => matches(candidate, where)) ?? null,
     },
     findManyInManyPages: async ({ model, pagination, findManyArgs }: any) => {
       const table =
-        model === Prisma.ModelName.LicenseProduct ? products : model === Prisma.ModelName.License ? licenses : seats;
+        model === Prisma.ModelName.LicenseProduct ? products : model === Prisma.ModelName.License ? licenses : devices;
       const rows = sortRows(
         table.filter((candidate) => matches(candidate, findManyArgs?.where)),
         findManyArgs?.orderBy,
@@ -275,7 +276,7 @@ function buildService(seed: Seed = {}, masterKey = MASTER_KEY_BASE64) {
 const BASE_SEED: Seed = {
   products: [productRow()],
   licenses: [licenseRow()],
-  seats: [seatRow()],
+  devices: [deviceRow()],
   signingKeys: [signingKeyRow()],
 };
 
@@ -341,7 +342,7 @@ test("createLicense persists a license with defaults and audits it", async () =>
     expiresAt: FUTURE,
     tokenTtlHours: 72,
     minAppVersion: "0.1.0",
-    maxSeats: 1,
+    maxDevices: 1,
   });
 
   assert.equal(license.ownerUserId, null);
@@ -365,7 +366,7 @@ test("createLicense rejects unknown or inactive products and invalid settings", 
         expiresAt: FUTURE,
         tokenTtlHours: 72,
         minAppVersion: "0.1.0",
-        maxSeats: 1,
+        maxDevices: 1,
       }),
     NotFoundException,
   );
@@ -377,7 +378,7 @@ test("createLicense rejects unknown or inactive products and invalid settings", 
         expiresAt: FUTURE,
         tokenTtlHours: 72,
         minAppVersion: "0.1.0",
-        maxSeats: 1,
+        maxDevices: 1,
       }),
     BadRequestException,
   );
@@ -389,19 +390,19 @@ test("createLicense rejects unknown or inactive products and invalid settings", 
         expiresAt: FUTURE,
         tokenTtlHours: 72,
         minAppVersion: "0.1.0-beta",
-        maxSeats: 1,
+        maxDevices: 1,
       }),
     BadRequestException,
   );
 });
 
-test("updateLicense patches settings and refuses a seat cap below active seats", async () => {
+test("updateLicense patches settings and refuses a device cap below active devices", async () => {
   const { service, auditRecords } = buildService({
     products: [productRow()],
-    licenses: [licenseRow({ maxSeats: 2 })],
-    seats: [
-      seatRow(),
-      seatRow({ id: "seat-row-2", seatId: "22222222-2222-4222-8222-222222222223", fingerprint: "fingerprint-b" }),
+    licenses: [licenseRow({ maxDevices: 2 })],
+    devices: [
+      deviceRow(),
+      deviceRow({ id: "device-row-2", deviceId: "22222222-2222-4222-8222-222222222223", fingerprint: "fingerprint-b" }),
     ],
   });
 
@@ -418,7 +419,7 @@ test("updateLicense patches settings and refuses a seat cap below active seats",
     () =>
       service.updateLicense("11111111-1111-4111-8111-111111111111", {
         actorId: "admin-1",
-        maxSeats: 1,
+        maxDevices: 1,
       }),
     BadRequestException,
   );
@@ -434,12 +435,12 @@ test("updateLicense refuses a revoked license", async () => {
     licenses: [licenseRow({ revokedAt: NOW })],
   });
   await assert.rejects(
-    () => service.updateLicense("11111111-1111-4111-8111-111111111111", { actorId: "admin-1", maxSeats: 3 }),
+    () => service.updateLicense("11111111-1111-4111-8111-111111111111", { actorId: "admin-1", maxDevices: 3 }),
     BadRequestException,
   );
 });
 
-test("revokeLicense revokes the license and its active seats once", async () => {
+test("revokeLicense revokes the license and its active devices once", async () => {
   const { service, prisma, auditRecords } = buildService(BASE_SEED);
   const revoked = await service.revokeLicense("11111111-1111-4111-8111-111111111111", { actorId: "admin-1" });
 
@@ -447,9 +448,9 @@ test("revokeLicense revokes the license and its active seats once", async () => 
   assert.equal(auditRecords.length, 1);
   assert.equal(auditRecords[0].event, "license.revoked");
   assert.equal(auditRecords[0].params.action, "revoke");
-  const seats = await prisma.licenseSeat.count({ where: { licenseId: "11111111-1111-4111-8111-111111111111" } });
-  assert.equal(seats, 1);
-  const active = await prisma.licenseSeat.count({
+  const devices = await prisma.licenseDevice.count({ where: { licenseId: "11111111-1111-4111-8111-111111111111" } });
+  assert.equal(devices, 1);
+  const active = await prisma.licenseDevice.count({
     where: { licenseId: "11111111-1111-4111-8111-111111111111", revokedAt: null },
   });
   assert.equal(active, 0);
@@ -472,31 +473,31 @@ test("listLicenses filters by productId and ownerUserId through the pagination h
   assert.equal(page.pagination.countOfTotal, 1);
 });
 
-// --- Seats -------------------------------------------------------------------
+// --- Devices -------------------------------------------------------------------
 
-test("bindSeat creates a seat, audits ids only, and enforces fingerprint and maxSeats", async () => {
+test("bindDevice creates a device, audits ids only, and enforces fingerprint and maxDevices", async () => {
   const { service, auditRecords } = buildService({
     products: [productRow()],
-    licenses: [licenseRow({ maxSeats: 1 })],
-    seats: [],
+    licenses: [licenseRow({ maxDevices: 1 })],
+    devices: [],
   });
 
-  const seat = await service.bindSeat("11111111-1111-4111-8111-111111111111", {
+  const device = await service.bindDevice("11111111-1111-4111-8111-111111111111", {
     actorId: "admin-1",
     fingerprint: "fingerprint-a",
     label: "Workstation",
   });
-  assert.equal(seat.fingerprint, "fingerprint-a");
-  assert.equal(seat.label, "Workstation");
-  assert.equal(auditRecords[0].event, "license.seat_bound");
-  assert.equal(auditRecords[0].params.resourceType, Prisma.ModelName.LicenseSeat);
-  assert.equal(auditRecords[0].params.resourceId, seat.seatId);
+  assert.equal(device.fingerprint, "fingerprint-a");
+  assert.equal(device.label, "Workstation");
+  assert.equal(auditRecords[0].event, "license.device_bound");
+  assert.equal(auditRecords[0].params.resourceType, Prisma.ModelName.LicenseDevice);
+  assert.equal(auditRecords[0].params.resourceId, device.deviceId);
   assert.deepEqual(auditRecords[0].params.detail, { licenseId: "11111111-1111-4111-8111-111111111111" });
   assert.equal(JSON.stringify(auditRecords[0].params.detail).includes("fingerprint-a"), false);
 
   await assert.rejects(
     () =>
-      service.bindSeat("11111111-1111-4111-8111-111111111111", {
+      service.bindDevice("11111111-1111-4111-8111-111111111111", {
         actorId: "admin-1",
         fingerprint: "fingerprint-a",
       }),
@@ -504,7 +505,7 @@ test("bindSeat creates a seat, audits ids only, and enforces fingerprint and max
   );
   await assert.rejects(
     () =>
-      service.bindSeat("11111111-1111-4111-8111-111111111111", {
+      service.bindDevice("11111111-1111-4111-8111-111111111111", {
         actorId: "admin-1",
         fingerprint: "fingerprint-b",
       }),
@@ -512,46 +513,46 @@ test("bindSeat creates a seat, audits ids only, and enforces fingerprint and max
   );
 });
 
-test("bindSeat refuses revoked and expired licenses", async () => {
+test("bindDevice refuses revoked and expired licenses", async () => {
   const { service } = buildService({
     products: [productRow()],
     licenses: [licenseRow({ revokedAt: NOW })],
   });
   await assert.rejects(
     () =>
-      service.bindSeat("11111111-1111-4111-8111-111111111111", { actorId: "admin-1", fingerprint: "fingerprint-a" }),
+      service.bindDevice("11111111-1111-4111-8111-111111111111", { actorId: "admin-1", fingerprint: "fingerprint-a" }),
     BadRequestException,
   );
 
   const expired = buildService({ products: [productRow()], licenses: [licenseRow({ expiresAt: PAST })] });
   await assert.rejects(
     () =>
-      expired.service.bindSeat("11111111-1111-4111-8111-111111111111", {
+      expired.service.bindDevice("11111111-1111-4111-8111-111111111111", {
         actorId: "admin-1",
         fingerprint: "fingerprint-a",
       }),
     BadRequestException,
   );
   await assert.rejects(
-    () => service.bindSeat("missing-license", { actorId: "admin-1", fingerprint: "fingerprint-a" }),
+    () => service.bindDevice("missing-license", { actorId: "admin-1", fingerprint: "fingerprint-a" }),
     NotFoundException,
   );
 });
 
-test("revokeSeat revokes one seat and keeps foreign seat ids indistinguishable from missing", async () => {
+test("revokeDevice revokes one device and keeps foreign device ids indistinguishable from missing", async () => {
   const { service, auditRecords } = buildService(BASE_SEED);
-  const revoked = await service.revokeSeat(
+  const revoked = await service.revokeDevice(
     "11111111-1111-4111-8111-111111111111",
     "22222222-2222-4222-8222-222222222222",
     { actorId: "admin-1" },
   );
   assert.ok(revoked.revokedAt);
-  assert.equal(auditRecords[0].event, "license.seat_revoked");
+  assert.equal(auditRecords[0].event, "license.device_revoked");
   assert.equal(auditRecords[0].params.action, "revoke");
 
   await assert.rejects(
     () =>
-      service.revokeSeat("99999999-9999-4999-8999-999999999999", "22222222-2222-4222-8222-222222222222", {
+      service.revokeDevice("99999999-9999-4999-8999-999999999999", "22222222-2222-4222-8222-222222222222", {
         actorId: "admin-1",
       }),
     NotFoundException,
@@ -560,12 +561,12 @@ test("revokeSeat revokes one seat and keeps foreign seat ids indistinguishable f
 
 // --- Token issuance ----------------------------------------------------------
 
-test("issueToken signs a verifiable token from the seat's license and audits ids only", async () => {
+test("issueToken signs a verifiable token from the device's license and audits ids only", async () => {
   const { service, auditRecords } = buildService(BASE_SEED);
   const keyWrap = Buffer.alloc(32, 2).toString("base64url");
   const issued = await service.issueToken({
     actorId: "admin-1",
-    seatId: "22222222-2222-4222-8222-222222222222",
+    deviceId: "22222222-2222-4222-8222-222222222222",
     keyWrap,
   });
 
@@ -573,7 +574,7 @@ test("issueToken signs a verifiable token from the seat's license and audits ids
   assert.deepEqual(claims, {
     schemaVersion: 1,
     licenseId: "11111111-1111-4111-8111-111111111111",
-    seatId: "22222222-2222-4222-8222-222222222222",
+    deviceId: "22222222-2222-4222-8222-222222222222",
     fingerprint: "fingerprint-a",
     issuedAt: issued.issuedAt,
     expiresAt: Math.floor(FUTURE.getTime() / 1000),
@@ -583,7 +584,7 @@ test("issueToken signs a verifiable token from the seat's license and audits ids
     keyWrap,
   });
   assert.equal(issued.licenseId, claims.licenseId);
-  assert.equal(issued.seatId, claims.seatId);
+  assert.equal(issued.deviceId, claims.deviceId);
   assert.equal(issued.expiresAt, claims.expiresAt);
 
   assert.equal(auditRecords.length, 1);
@@ -591,7 +592,7 @@ test("issueToken signs a verifiable token from the seat's license and audits ids
   assert.equal(auditRecords[0].params.action, "issue");
   assert.equal(auditRecords[0].params.resourceType, Prisma.ModelName.License);
   assert.equal(auditRecords[0].params.resourceId, claims.licenseId);
-  assert.deepEqual(auditRecords[0].params.detail, { seatId: claims.seatId });
+  assert.deepEqual(auditRecords[0].params.detail, { deviceId: claims.deviceId });
   const auditText = JSON.stringify(auditRecords);
   assert.equal(auditText.includes(issued.token), false);
   assert.equal(auditText.includes(keyWrap), false);
@@ -601,37 +602,37 @@ test("issueToken signs a verifiable token from the seat's license and audits ids
 test("issueToken validates keyWrap and fails closed on missing or undecryptable keys", async () => {
   const { service } = buildService(BASE_SEED);
   await assert.rejects(
-    () => service.issueToken({ actorId: "admin-1", seatId: "22222222-2222-4222-8222-222222222222", keyWrap: "AAAA" }),
+    () => service.issueToken({ actorId: "admin-1", deviceId: "22222222-2222-4222-8222-222222222222", keyWrap: "AAAA" }),
     BadRequestException,
   );
-  await assert.rejects(() => service.issueToken({ actorId: "admin-1", seatId: "missing-seat" }), NotFoundException);
+  await assert.rejects(() => service.issueToken({ actorId: "admin-1", deviceId: "missing-device" }), NotFoundException);
 
   const noKey = buildService({ ...BASE_SEED, signingKeys: [] });
   await assert.rejects(
-    () => noKey.service.issueToken({ actorId: "admin-1", seatId: "22222222-2222-4222-8222-222222222222" }),
+    () => noKey.service.issueToken({ actorId: "admin-1", deviceId: "22222222-2222-4222-8222-222222222222" }),
     ServiceUnavailableException,
   );
 
   const wrongMasterKey = buildService(BASE_SEED, OTHER_MASTER_KEY_BASE64);
   await assert.rejects(
-    () => wrongMasterKey.service.issueToken({ actorId: "admin-1", seatId: "22222222-2222-4222-8222-222222222222" }),
+    () => wrongMasterKey.service.issueToken({ actorId: "admin-1", deviceId: "22222222-2222-4222-8222-222222222222" }),
     ServiceUnavailableException,
   );
 
   const missingMasterKey = buildService(BASE_SEED, "");
   await assert.rejects(
-    () => missingMasterKey.service.issueToken({ actorId: "admin-1", seatId: "22222222-2222-4222-8222-222222222222" }),
+    () => missingMasterKey.service.issueToken({ actorId: "admin-1", deviceId: "22222222-2222-4222-8222-222222222222" }),
     ServiceUnavailableException,
   );
 });
 
-test("issueToken refuses revoked seats, revoked or expired licenses and inactive products", async () => {
-  const revokedSeat = buildService({
+test("issueToken refuses revoked devices, revoked or expired licenses and inactive products", async () => {
+  const revokedDevice = buildService({
     ...BASE_SEED,
-    seats: [seatRow({ revokedAt: NOW })],
+    devices: [deviceRow({ revokedAt: NOW })],
   });
   await assert.rejects(
-    () => revokedSeat.service.issueToken({ actorId: "admin-1", seatId: "22222222-2222-4222-8222-222222222222" }),
+    () => revokedDevice.service.issueToken({ actorId: "admin-1", deviceId: "22222222-2222-4222-8222-222222222222" }),
     BadRequestException,
   );
 
@@ -640,7 +641,7 @@ test("issueToken refuses revoked seats, revoked or expired licenses and inactive
     licenses: [licenseRow({ revokedAt: NOW })],
   });
   await assert.rejects(
-    () => revokedLicense.service.issueToken({ actorId: "admin-1", seatId: "22222222-2222-4222-8222-222222222222" }),
+    () => revokedLicense.service.issueToken({ actorId: "admin-1", deviceId: "22222222-2222-4222-8222-222222222222" }),
     BadRequestException,
   );
 
@@ -649,7 +650,7 @@ test("issueToken refuses revoked seats, revoked or expired licenses and inactive
     licenses: [licenseRow({ expiresAt: PAST })],
   });
   await assert.rejects(
-    () => expiredLicense.service.issueToken({ actorId: "admin-1", seatId: "22222222-2222-4222-8222-222222222222" }),
+    () => expiredLicense.service.issueToken({ actorId: "admin-1", deviceId: "22222222-2222-4222-8222-222222222222" }),
     BadRequestException,
   );
 
@@ -658,7 +659,7 @@ test("issueToken refuses revoked seats, revoked or expired licenses and inactive
     products: [productRow({ isActive: false })],
   });
   await assert.rejects(
-    () => inactiveProduct.service.issueToken({ actorId: "admin-1", seatId: "22222222-2222-4222-8222-222222222222" }),
+    () => inactiveProduct.service.issueToken({ actorId: "admin-1", deviceId: "22222222-2222-4222-8222-222222222222" }),
     BadRequestException,
   );
 });
@@ -669,16 +670,16 @@ test("issueToken refuses to sign persisted claims that break the pre-sign rules"
     licenses: [licenseRow({ minAppVersion: "0.1.0-beta" })],
   });
   await assert.rejects(
-    () => service.issueToken({ actorId: "admin-1", seatId: "22222222-2222-4222-8222-222222222222" }),
+    () => service.issueToken({ actorId: "admin-1", deviceId: "22222222-2222-4222-8222-222222222222" }),
     BadRequestException,
   );
 });
 
-test("issueSelfToken binds on first use, reuses the seat afterwards and always returns a new token", async () => {
+test("issueSelfToken binds on first use, reuses the device afterwards and always returns a new token", async () => {
   const { service, auditRecords } = buildService({
     products: [productRow()],
-    licenses: [licenseRow({ maxSeats: 2 })],
-    seats: [],
+    licenses: [licenseRow({ maxDevices: 2 })],
+    devices: [],
     signingKeys: [signingKeyRow()],
   });
 
@@ -690,10 +691,10 @@ test("issueSelfToken binds on first use, reuses the seat afterwards and always r
   });
   const firstClaims = verifyEd25519JsonV1Token(first.token, KEYPAIR.publicKey);
   assert.equal(firstClaims.fingerprint, "fingerprint-a");
-  assert.equal(firstClaims.seatId, first.seatId);
+  assert.equal(firstClaims.deviceId, first.deviceId);
   assert.deepEqual(
     auditRecords.map((entry) => entry.event),
-    ["license.seat_bound", "license.issued"],
+    ["license.device_bound", "license.issued"],
   );
 
   const second = await service.issueSelfToken({
@@ -702,12 +703,12 @@ test("issueSelfToken binds on first use, reuses the seat afterwards and always r
     fingerprint: "fingerprint-a",
   });
   assert.notEqual(second.token, first.token);
-  assert.equal(second.seatId, first.seatId);
+  assert.equal(second.deviceId, first.deviceId);
   const secondClaims = verifyEd25519JsonV1Token(second.token, KEYPAIR.publicKey);
   assert.ok(secondClaims.issuedAt > firstClaims.issuedAt);
   assert.deepEqual(
     auditRecords.map((entry) => entry.event),
-    ["license.seat_bound", "license.issued", "license.refreshed"],
+    ["license.device_bound", "license.issued", "license.refreshed"],
   );
   assert.equal(auditRecords[2].params.action, "issue");
 });
@@ -745,7 +746,7 @@ test("issueSelfToken is scoped by ownerUserId and productKey", async () => {
   );
 });
 
-test("issueSelfToken rejects revoked/expired licenses and a full seat cap", async () => {
+test("issueSelfToken rejects revoked/expired licenses and a full device cap", async () => {
   const revoked = buildService({ ...BASE_SEED, licenses: [licenseRow({ revokedAt: NOW })] });
   // Implicit lookup only considers active licenses, so a revoked one is not found.
   await assert.rejects(
@@ -782,8 +783,8 @@ test("issueSelfToken rejects revoked/expired licenses and a full seat cap", asyn
 
   const full = buildService({
     ...BASE_SEED,
-    licenses: [licenseRow({ maxSeats: 1 })],
-    seats: [seatRow()],
+    licenses: [licenseRow({ maxDevices: 1 })],
+    devices: [deviceRow()],
   });
   await assert.rejects(
     () =>

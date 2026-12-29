@@ -1,7 +1,7 @@
 # license
 
 Generic license capability module (ADR-103): products, licenses, machine-bound
-seats, per-product Ed25519 signing keys and offline-verifiable license tokens.
+devices, per-product Ed25519 signing keys and offline-verifiable license tokens.
 No host product name, wire field interpretation or sealed-asset semantics live
 here; consumers add those in their own application layer.
 
@@ -15,12 +15,12 @@ here; consumers add those in their own application layer.
 
 ## Data model (`@@schema("module/license")`)
 
-| Model               | Purpose                                                                                                                                                                                                                                            |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LicenseProduct`    | One product per `productKey` (immutable, unique); `tokenFormat` selects the codec; inactive products cannot issue tokens.                                                                                                                          |
-| `License`           | One grant: unguessable public `licenseId`, required `productId`, optional scalar `ownerUserId`, `expiresAt`, `tokenTtlHours`, `minAppVersion`, `entitlements`, `maxSeats`, `revokedAt`. Expiry and revocation are derived facts; no status column. |
-| `LicenseSeat`       | One machine binding: unguessable `seatId`, `fingerprint`, optional `label`, `revokedAt`, `lastTokenIssuedAt`. At most one active seat per fingerprint within a license (enforced in a transaction).                                                |
-| `LicenseSigningKey` | Per-product Ed25519 key pair: raw 32-byte `publicKey` (hex), AES-256-GCM `privateKeyCipher`, `status` `ACTIVE` / `RETIRED`. Issuance reads only the product's single active key.                                                                   |
+| Model               | Purpose                                                                                                                                                                                                                                              |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LicenseProduct`    | One product per `productKey` (immutable, unique); `tokenFormat` selects the codec; inactive products cannot issue tokens.                                                                                                                            |
+| `License`           | One grant: unguessable public `licenseId`, required `productId`, optional scalar `ownerUserId`, `expiresAt`, `tokenTtlHours`, `minAppVersion`, `entitlements`, `maxDevices`, `revokedAt`. Expiry and revocation are derived facts; no status column. |
+| `LicenseDevice`     | One machine binding: unguessable `deviceId`, `fingerprint`, optional `label`, `revokedAt`, `lastTokenIssuedAt`. At most one active device per fingerprint within a license (enforced in a transaction).                                              |
+| `LicenseSigningKey` | Per-product Ed25519 key pair: raw 32-byte `publicKey` (hex), AES-256-GCM `privateKeyCipher`, `status` `ACTIVE` / `RETIRED`. Issuance reads only the product's single active key.                                                                     |
 
 ## Token format `ED25519_JSON_V1`
 
@@ -29,7 +29,7 @@ v1.<base64url-no-pad payload>.<base64url-no-pad signature>
 ```
 
 The payload is UTF-8 JSON with fixed field order:
-`schemaVersion`, `licenseId`, `seatId`, `fingerprint`, `issuedAt` (epoch
+`schemaVersion`, `licenseId`, `deviceId`, `fingerprint`, `issuedAt` (epoch
 seconds), `expiresAt` (epoch seconds), `tokenTtlHours`, `minAppVersion`,
 `entitlements`, `keyWrap`. The Ed25519 signature covers the raw payload bytes.
 `keyWrap` is an opaque claim: empty or base64url of exactly 32 bytes; the
@@ -43,29 +43,29 @@ Missing, malformed or undecryptable key material returns 503.
 
 Admin routes require `@RequirePermission(PermissionAction.*, Prisma.ModelName.License*)`:
 
-| Method   | Path                                                    | Permission resource |
-| -------- | ------------------------------------------------------- | ------------------- |
-| `GET`    | `/license-products`                                     | `LicenseProduct`    |
-| `POST`   | `/license-products`                                     | `LicenseProduct`    |
-| `GET`    | `/license-products/:productKey`                         | `LicenseProduct`    |
-| `PATCH`  | `/license-products/:productKey`                         | `LicenseProduct`    |
-| `GET`    | `/licenses` (`?productId=&ownerUserId=`)                | `License`           |
-| `POST`   | `/licenses`                                             | `License`           |
-| `GET`    | `/licenses/:licenseId`                                  | `License`           |
-| `PATCH`  | `/licenses/:licenseId`                                  | `License`           |
-| `DELETE` | `/licenses/:licenseId` (revokes license + active seats) | `License`           |
-| `GET`    | `/licenses/:licenseId/seats`                            | `LicenseSeat`       |
-| `POST`   | `/licenses/:licenseId/seats`                            | `LicenseSeat`       |
-| `GET`    | `/licenses/:licenseId/seats/:seatId`                    | `LicenseSeat`       |
-| `DELETE` | `/licenses/:licenseId/seats/:seatId`                    | `LicenseSeat`       |
-| `POST`   | `/license-tokens` (`{ seatId, keyWrap? }`)              | `License`           |
+| Method   | Path                                                      | Permission resource |
+| -------- | --------------------------------------------------------- | ------------------- |
+| `GET`    | `/license-products`                                       | `LicenseProduct`    |
+| `POST`   | `/license-products`                                       | `LicenseProduct`    |
+| `GET`    | `/license-products/:productKey`                           | `LicenseProduct`    |
+| `PATCH`  | `/license-products/:productKey`                           | `LicenseProduct`    |
+| `GET`    | `/licenses` (`?productId=&ownerUserId=`)                  | `License`           |
+| `POST`   | `/licenses`                                               | `License`           |
+| `GET`    | `/licenses/:licenseId`                                    | `License`           |
+| `PATCH`  | `/licenses/:licenseId`                                    | `License`           |
+| `DELETE` | `/licenses/:licenseId` (revokes license + active devices) | `License`           |
+| `GET`    | `/licenses/:licenseId/devices`                            | `LicenseDevice`     |
+| `POST`   | `/licenses/:licenseId/devices`                            | `LicenseDevice`     |
+| `GET`    | `/licenses/:licenseId/devices/:deviceId`                  | `LicenseDevice`     |
+| `DELETE` | `/licenses/:licenseId/devices/:deviceId`                  | `LicenseDevice`     |
+| `POST`   | `/license-tokens` (`{ deviceId, keyWrap? }`)              | `License`           |
 
 Self-service routes use `@RequireOwner()` (any authenticated caller, scoped to
 `ownerUserId = req.user.userId`):
 
-| Method | Path                   | Semantics                                                                                                                                                                                                                                                                  |
-| ------ | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST` | `/license-tokens/self` | Body `{ productKey, fingerprint, licenseId?, label?, keyWrap? }`. Resolves the caller's license (newest active for the product when `licenseId` is omitted), binds a seat on first use or reuses the active seat for that fingerprint, and returns a freshly signed token. |
+| Method | Path                   | Semantics                                                                                                                                                                                                                                                                      |
+| ------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST` | `/license-tokens/self` | Body `{ productKey, fingerprint, licenseId?, label?, keyWrap? }`. Resolves the caller's license (newest active for the product when `licenseId` is omitted), binds a device on first use or reuses the active device for that fingerprint, and returns a freshly signed token. |
 
 `licenseId` in paths and payloads is the public `License.licenseId`, not the
 internal row id. Permission decisions live only in the controller; the service
@@ -75,8 +75,8 @@ a scope mismatch is indistinguishable from not found).
 
 Renewal contract: `POST /license-tokens/self` with the same `productKey` and
 `fingerprint` returns a new token string even when called twice within the same
-epoch second (`issuedAt` is nudged past the seat's last issuance), so a client
-can treat "token string changed" as "freshly issued". Seat and license
+epoch second (`issuedAt` is nudged past the device's last issuance), so a client
+can treat "token string changed" as "freshly issued". Device and license
 revocation or expiry refuse issuance with 400.
 
 ## Audit
@@ -84,7 +84,7 @@ revocation or expiry refuse issuance with 400.
 Audit rows go through the `audit` module (`AuditLogService.record`) with finite
 `AuditAction` verbs and events `license.product_created`,
 `license.product_updated`, `license.created`, `license.updated`,
-`license.revoked`, `license.seat_bound`, `license.seat_revoked`,
+`license.revoked`, `license.device_bound`, `license.device_revoked`,
 `license.issued`, `license.refreshed`, `license.signing_key_created`. Rows carry
 ids and the operator only — never a token string, wrapped key or private key.
 

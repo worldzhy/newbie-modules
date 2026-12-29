@@ -23,7 +23,7 @@ export function serializeEd25519JsonV1Payload(claims: LicenseTokenClaims): Buffe
   const payload = {
     schemaVersion: claims.schemaVersion,
     licenseId: claims.licenseId,
-    seatId: claims.seatId,
+    deviceId: claims.deviceId,
     fingerprint: claims.fingerprint,
     issuedAt: claims.issuedAt,
     expiresAt: claims.expiresAt,

@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "@devbie/newbie/prisma/prisma.service";
-import type { License, LicenseProduct, LicenseSeat } from "@generated/prisma/client";
+import type { License, LicenseProduct, LicenseDevice } from "@generated/prisma/client";
 import { LICENSE_KEY_ENCRYPTION_CONFIG_PATH } from "./license.constants";
 import { decryptLicenseSigningPrivateKey, parseLicenseKeyEncryptionKey } from "./license-signing-key-cipher";
 import { resolveLicenseTokenCodec, UnsupportedLicenseTokenFormatError } from "./license-token-codec";
@@ -14,10 +14,10 @@ export interface SignedLicenseToken {
 }
 
 /**
- * Signs license tokens for one seat (ADR-103 D3).
+ * Signs license tokens for one device (ADR-103 D3).
  *
  * The signing key, codec and payload are all derived from
- * `LicenseSeat -> License -> LicenseProduct`: callers never pick a key or a
+ * `LicenseDevice -> License -> LicenseProduct`: callers never pick a key or a
  * codec. Missing, malformed or undecryptable key material fails closed with a
  * 503, and neither the private key nor the signed token ever enters a log.
  */
@@ -28,10 +28,10 @@ export class LicenseTokenSigner {
     private readonly config: ConfigService,
   ) {}
 
-  async signForSeat(params: {
+  async signForDevice(params: {
     product: LicenseProduct;
     license: License;
-    seat: LicenseSeat;
+    device: LicenseDevice;
     keyWrap: string;
     issuedAtSeconds: number;
   }): Promise<SignedLicenseToken> {
@@ -47,7 +47,7 @@ export class LicenseTokenSigner {
     const privateKeyDer = this.decryptPrivateKey(signingKey.privateKeyCipher);
     const claims = buildLicenseTokenClaims({
       license: params.license,
-      seat: params.seat,
+      device: params.device,
       keyWrap: params.keyWrap,
       issuedAtSeconds: params.issuedAtSeconds,
     });

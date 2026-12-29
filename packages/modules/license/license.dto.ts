@@ -144,10 +144,10 @@ export class CreateLicenseRequestDto {
   @IsString({ each: true })
   entitlements?: string[];
 
-  @ApiProperty({ type: Number, description: "Maximum concurrently active seats", example: 1 })
+  @ApiProperty({ type: Number, description: "Maximum concurrently active devices", example: 1 })
   @IsInt()
   @Min(1)
-  maxSeats!: number;
+  maxDevices!: number;
 }
 
 export class UpdateLicenseRequestDto {
@@ -176,11 +176,11 @@ export class UpdateLicenseRequestDto {
   @IsString({ each: true })
   entitlements?: string[];
 
-  @ApiPropertyOptional({ type: Number, description: "Maximum concurrently active seats" })
+  @ApiPropertyOptional({ type: Number, description: "Maximum concurrently active devices" })
   @IsOptional()
   @IsInt()
   @Min(1)
-  maxSeats?: number;
+  maxDevices?: number;
 }
 
 export class LicenseResponseDto {
@@ -209,7 +209,7 @@ export class LicenseResponseDto {
   entitlements!: string[];
 
   @ApiProperty({ type: Number })
-  maxSeats!: number;
+  maxDevices!: number;
 
   @ApiPropertyOptional({ type: Date, nullable: true })
   revokedAt?: Date | null;
@@ -240,10 +240,10 @@ export class ListLicensesResponseDto extends CommonListResponseDto<LicenseRespon
   declare records: LicenseResponseDto[];
 }
 
-// --- Seats -------------------------------------------------------------------
+// --- Devices -------------------------------------------------------------------
 
-export class BindLicenseSeatRequestDto {
-  @ApiProperty({ type: String, description: "Opaque machine fingerprint bound to the seat", maxLength: 255 })
+export class BindLicenseDeviceRequestDto {
+  @ApiProperty({ type: String, description: "Opaque machine fingerprint bound to the device", maxLength: 255 })
   @IsString()
   @IsNotEmpty()
   @MaxLength(255)
@@ -256,14 +256,14 @@ export class BindLicenseSeatRequestDto {
   label?: string;
 }
 
-export class LicenseSeatResponseDto {
+export class LicenseDeviceResponseDto {
   @ApiProperty({ type: String })
   id!: string;
 
-  @ApiProperty({ type: String, description: "Unguessable public seat id" })
-  seatId!: string;
+  @ApiProperty({ type: String, description: "Unguessable public device id" })
+  deviceId!: string;
 
-  @ApiProperty({ type: String, description: "Public license id this seat belongs to" })
+  @ApiProperty({ type: String, description: "Public license id this device belongs to" })
   licenseId!: string;
 
   @ApiProperty({ type: String })
@@ -278,7 +278,7 @@ export class LicenseSeatResponseDto {
   @ApiPropertyOptional({ type: Date, nullable: true })
   revokedAt?: Date | null;
 
-  @ApiPropertyOptional({ type: Date, nullable: true, description: "Last token issuance for this seat" })
+  @ApiPropertyOptional({ type: Date, nullable: true, description: "Last token issuance for this device" })
   lastTokenIssuedAt?: Date | null;
 
   @ApiProperty({ type: Date })
@@ -288,21 +288,21 @@ export class LicenseSeatResponseDto {
   updatedAt!: Date;
 }
 
-export class ListLicenseSeatsRequestDto extends CommonListRequestDto {}
+export class ListLicenseDevicesRequestDto extends CommonListRequestDto {}
 
-export class ListLicenseSeatsResponseDto extends CommonListResponseDto<LicenseSeatResponseDto> {
-  @ApiProperty({ type: LicenseSeatResponseDto, isArray: true })
-  declare records: LicenseSeatResponseDto[];
+export class ListLicenseDevicesResponseDto extends CommonListResponseDto<LicenseDeviceResponseDto> {
+  @ApiProperty({ type: LicenseDeviceResponseDto, isArray: true })
+  declare records: LicenseDeviceResponseDto[];
 }
 
 // --- Tokens ------------------------------------------------------------------
 
 export class IssueLicenseTokenRequestDto {
-  @ApiProperty({ type: String, description: "Seat id the token is issued for" })
+  @ApiProperty({ type: String, description: "Device id the token is issued for" })
   @IsString()
   @IsNotEmpty()
   @MaxLength(64)
-  seatId!: string;
+  deviceId!: string;
 
   @ApiPropertyOptional({
     type: String,
@@ -331,13 +331,13 @@ export class IssueSelfLicenseTokenRequestDto {
   @MaxLength(64)
   licenseId?: string;
 
-  @ApiProperty({ type: String, description: "Machine fingerprint to bind or reuse a seat for", maxLength: 255 })
+  @ApiProperty({ type: String, description: "Machine fingerprint to bind or reuse a device for", maxLength: 255 })
   @IsString()
   @IsNotEmpty()
   @MaxLength(255)
   fingerprint!: string;
 
-  @ApiPropertyOptional({ type: String, description: "Device label used when a new seat is bound", maxLength: 255 })
+  @ApiPropertyOptional({ type: String, description: "Device label used when a new device is bound", maxLength: 255 })
   @IsOptional()
   @IsString()
   @MaxLength(255)
@@ -361,7 +361,7 @@ export class LicenseTokenResponseDto {
   licenseId!: string;
 
   @ApiProperty({ type: String })
-  seatId!: string;
+  deviceId!: string;
 
   @ApiProperty({ type: String })
   fingerprint!: string;

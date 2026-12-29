@@ -79,3 +79,14 @@
 - `LicenseSeat.licenseId` 外键指向 `License.licenseId`（对外唯一、不可猜的公开标识），不是内部 `License.id`；API 路径 `/licenses/:licenseId`、审计 `resourceId` 与令牌 `licenseId` 因此是同一个值。
 - 活跃席位「同 license 同 fingerprint 唯一」与「同 product 至多一个 ACTIVE 密钥」均由 service 在事务内检查（Prisma schema 无法表达 partial unique index），schema 注释已写明。
 - 自助签发/续期入口定为 `POST /license-tokens/self`（`@RequireOwner()`，按 `ownerUserId` 收窄）；管理端签发为 `POST /license-tokens`（`Create License` 权限点）。两者共用同一 `LicenseTokenSigner` 派生链。
+
+## 补记（2026-12-29，概念改名 seat → device）
+
+系统尚未上线，无兼容层；模块内「席位 / seat」概念整体改名为「设备 / device」，语义不变（一个 device 仍是一条机器绑定：fingerprint + label）：
+
+- 模型 `LicenseSeat` → `LicenseDevice`，字段 `seatId` → `deviceId`、`maxSeats` → `maxDevices`，`License` 关系 `seats` → `devices`；`boundAt`、`label` 不变。
+- API `/licenses/:licenseId/seats[/:seatId]` → `/licenses/:licenseId/devices[/:deviceId]`，`POST /license-tokens` body `seatId` → `deviceId`，响应字段 `seatId` → `deviceId`。
+- 审计事件 `license.seat_bound` / `license.seat_revoked` → `license.device_bound` / `license.device_revoked`（`LicenseAuditEvent.DEVICE_BOUND` / `DEVICE_REVOKED`）。
+- 令牌 payload `seatId` → `deviceId`；`schemaVersion` 保持 `1`（未上线直接改字段，不升版本）。
+- 文案口径：`label` 中文「设备名称」、`maxDevices` 中文「设备上限」。
+- 同步范围：模块 README、DTO/Swagger 描述、service/controller 方法名（`listDevices` / `bindDevice` / `getDevice` / `revokeDevice` / `signForDevice`）、测试夹具；消费方同批改名（nightwatch-backend 装配与 migration、ledger 客户端 `device_id` / `DeviceMismatch`），见各自 ADR 补记。

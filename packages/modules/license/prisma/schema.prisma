@@ -3,7 +3,7 @@
 // !! ------------------------------------------------------------ //
 // * LicenseProduct                                                //
 // * License                                                       //
-// * LicenseSeat                                                   //
+// * LicenseDevice                                                   //
 // * LicenseSigningKey                                             //
 // !! ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ ⌄ //
 
@@ -39,26 +39,26 @@ model License {
   tokenTtlHours Int
   minAppVersion String
   entitlements  String[]       @default([])
-  maxSeats      Int
+  maxDevices      Int
   revokedAt     DateTime?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
-  seats         LicenseSeat[]
+  devices         LicenseDevice[]
 
   @@index([productId])
   @@index([ownerUserId])
   @@schema("module/license")
 }
 
-/// One machine binding. `seatId` is the unguessable public identity; the
-/// fingerprint is opaque to the module. At most one active (non-revoked) seat
+/// One machine binding. `deviceId` is the unguessable public identity; the
+/// fingerprint is opaque to the module. At most one active (non-revoked) device
 /// per fingerprint within a license is enforced by the service inside a
 /// transaction — Prisma cannot express the partial unique index this needs.
 /// `lastTokenIssuedAt` makes a refreshed token differ from the previous one
 /// even when both are issued within the same epoch second.
-model LicenseSeat {
+model LicenseDevice {
   id                String    @id @default(cuid())
-  seatId            String    @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  deviceId            String    @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   licenseId         String    @db.Uuid
   license           License   @relation(fields: [licenseId], references: [licenseId], onDelete: Cascade)
   fingerprint       String    @db.VarChar(255)

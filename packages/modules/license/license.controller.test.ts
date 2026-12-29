@@ -23,10 +23,10 @@ const ADMIN_ROUTES = [
   "getLicense",
   "updateLicense",
   "revokeLicense",
-  "listSeats",
-  "bindSeat",
-  "getSeat",
-  "revokeSeat",
+  "listDevices",
+  "bindDevice",
+  "getDevice",
+  "revokeDevice",
   "issueToken",
 ] as const;
 
@@ -60,7 +60,7 @@ void describe("LicenseController", () => {
         { action: string; resource: string } | undefined;
       assert.ok(permission, `${method} must declare @RequirePermission`);
       assert.match(permission.action, /^(List|Get|Create|Update|Delete)$/);
-      assert.match(permission.resource, /^License(Product|Seat)?$/);
+      assert.match(permission.resource, /^License(Product|Device)?$/);
       assert.equal(
         Reflect.getMetadata(OWNER_KEY, prototype[method] as object),
         undefined,

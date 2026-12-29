@@ -8,7 +8,7 @@ import type { LicenseTokenFormatValue } from "./license.constants";
 export interface LicenseTokenClaims {
   schemaVersion: number;
   licenseId: string;
-  seatId: string;
+  deviceId: string;
   fingerprint: string;
   issuedAt: number;
   expiresAt: number;
@@ -35,21 +35,21 @@ export interface LicenseTokenSource {
     minAppVersion: string;
     entitlements: string[];
   };
-  seat: {
-    seatId: string;
+  device: {
+    deviceId: string;
     fingerprint: string;
   };
   keyWrap: string;
   issuedAtSeconds: number;
 }
 
-/** Build the claim set a token for `seat` carries; no field is left to a default. */
+/** Build the claim set a token for `device` carries; no field is left to a default. */
 export function buildLicenseTokenClaims(source: LicenseTokenSource): LicenseTokenClaims {
   return {
     schemaVersion: LICENSE_TOKEN_SCHEMA_VERSION,
     licenseId: source.license.licenseId,
-    seatId: source.seat.seatId,
-    fingerprint: source.seat.fingerprint,
+    deviceId: source.device.deviceId,
+    fingerprint: source.device.fingerprint,
     issuedAt: source.issuedAtSeconds,
     expiresAt: Math.floor(source.license.expiresAt.getTime() / 1000),
     tokenTtlHours: source.license.tokenTtlHours,

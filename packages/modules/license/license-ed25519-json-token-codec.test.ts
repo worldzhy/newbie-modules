@@ -33,7 +33,7 @@ function publicKeyHex(seed: Buffer): string {
 const CLAIMS: LicenseTokenClaims = {
   schemaVersion: 1,
   licenseId: "lic-1",
-  seatId: "seat-1",
+  deviceId: "device-1",
   fingerprint: "machine-a",
   issuedAt: 1_700_000_000,
   expiresAt: 1_700_086_400,
@@ -44,7 +44,7 @@ const CLAIMS: LicenseTokenClaims = {
 };
 
 const EXPECTED_PAYLOAD =
-  '{"schemaVersion":1,"licenseId":"lic-1","seatId":"seat-1","fingerprint":"machine-a","issuedAt":1700000000,' +
+  '{"schemaVersion":1,"licenseId":"lic-1","deviceId":"device-1","fingerprint":"machine-a","issuedAt":1700000000,' +
   '"expiresAt":1700086400,"tokenTtlHours":72,"minAppVersion":"0.1.0","entitlements":["licensed.run"],"keyWrap":"AAAA"}';
 
 test("the payload serializes to the frozen camelCase JSON bytes in fixed field order", () => {

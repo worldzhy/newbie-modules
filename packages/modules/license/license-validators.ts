@@ -35,7 +35,7 @@ export interface LicenseSettingsInput {
   tokenTtlHours: number;
   minAppVersion: string;
   entitlements: string[];
-  maxSeats: number;
+  maxDevices: number;
 }
 
 /** Problems with the persisted license fields; empty means valid. */
@@ -59,8 +59,8 @@ export function licenseSettingsProblems(settings: LicenseSettingsInput): string[
   ) {
     problems.push("entitlements must be an array of strings");
   }
-  if (!Number.isInteger(settings.maxSeats) || settings.maxSeats < 1) {
-    problems.push("maxSeats must be a positive integer");
+  if (!Number.isInteger(settings.maxDevices) || settings.maxDevices < 1) {
+    problems.push("maxDevices must be a positive integer");
   }
   return problems;
 }
@@ -68,7 +68,7 @@ export function licenseSettingsProblems(settings: LicenseSettingsInput): string[
 export interface LicenseTokenClaimsShape {
   schemaVersion: number;
   licenseId: string;
-  seatId: string;
+  deviceId: string;
   fingerprint: string;
   issuedAt: number;
   expiresAt: number;
@@ -89,7 +89,7 @@ export function licenseTokenClaimsProblems(claims: LicenseTokenClaimsShape): str
     problems.push("schemaVersion must be a positive integer");
   }
   if (claims.licenseId.trim().length === 0) problems.push("licenseId must not be empty");
-  if (claims.seatId.trim().length === 0) problems.push("seatId must not be empty");
+  if (claims.deviceId.trim().length === 0) problems.push("deviceId must not be empty");
   if (claims.fingerprint.trim().length === 0) problems.push("fingerprint must not be empty");
   if (!Number.isInteger(claims.issuedAt) || claims.issuedAt <= 0) {
     problems.push("issuedAt must be a positive epoch-second integer");
